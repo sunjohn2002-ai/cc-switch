@@ -1,0 +1,578 @@
+# CC Switch 下游 · 开发方案与实施计划 / Development Approach & Implementation Plan
+
+> **文档定位 / Positioning**
+> 本文是**执行层**文档：把 [PLAN.md](./PLAN.md) 已确立的决策与方案，拆成可分派、可验收、可追溯的工作。
+> 决策与理由（**为什么**这样做）见 PLAN.md；本文只讲**做什么、按什么顺序、做到什么程度算完**。
+> 冲突时以 PLAN.md 的不变量为准，本文不得静默推翻它。
+>
+> **状态 / Status**：草案 v0.1。依赖 4 个未决决策（[§11](#11-决策门与假设--decision-gates--assumptions)），其中 D-1 未定则 M3 不可启动。
+> **约定 / Convention**：散文中英各一段；表格、DDL、伪码、命令面只写一次（内容基本语言中立）。引用他人/文件行号处均已 grep 核实，规范见 [§8 A-8](#8-ai-协作开发规范--ai-assisted-development-norms)。
+
+---
+
+## 目录
+
+1. [范围与非目标](#1-范围与非目标--scope--non-goals)
+2. [需求与追溯](#2-需求与追溯--requirements--traceability)
+3. [不变量](#3-不变量--invariants)
+4. [开发方案](#4-开发方案--development-approach)
+5. [工作分解 WBS](#5-工作分解-wbs--work-breakdown)
+6. [里程碑与退出判据](#6-里程碑与退出判据--milestones--exit-criteria)
+7. [工程规范](#7-工程规范--engineering-conventions)
+8. [AI 协作开发规范](#8-ai-协作开发规范--ai-assisted-development-norms)
+9. [风险登记册](#9-风险登记册--risk-register)
+10. [变更控制](#10-变更控制--change-control)
+11. [决策门与假设](#11-决策门与假设--decision-gates--assumptions)
+12. [附录：验证命令与术语](#12-附录verification-命令与术语--appendix-commands--glossary)
+
+---
+
+## 1. 范围与非目标 / Scope & non-goals
+
+**中文**
+
+**范围内**：PLAN.md [§7](./PLAN.md) 的 P0–P3 —— Provider Pool 数据层、指派服务层、右侧栏 UI、存量收拢与凭据安全。
+
+**非目标（明确不做，违反者视为缺陷）**
+
+| # | 非目标 | 理由 |
+| --- | --- | --- |
+| N-1 | 不修改 `services/provider/` 下 19 个 editor / direct 模块 | 改动面 = fork 的合并地狱（PLAN §6） |
+| N-2 | 不修改 `providers` / `provider_endpoints` 表结构 | 投影层的前提 |
+| N-3 | 不进入 `SCHEMA_VERSION` 编号梯（当前 31） | 上游把版本号视为维护者专属（PLAN §10） |
+| N-4 | 不修改 `src/i18n/locales/*.json` 九份文件 | 18.8% 命中率，最贵热区（PLAN §5） |
+| N-5 | 不实现协议转换 | 上游本地路由已实现四向转换，重复实现即双倍维护 |
+| N-6 | 不实现系统 keyring 集成 | 推迟到 Pool 稳定后；v1 沿用现状（明文 SQLite） |
+| N-7 | 不实现多用户 / 并发写 / 远程协作 | 桌面单用户应用 |
+| N-8 | 不修改上游 `UniversalProvider` 结构体 | 只退役其 UI 入口，结构体留待上游自行处理（线 A 素材） |
+| N-9 | 不把 Pool 作为整体 PR 提交上游 | PLAN §10 |
+
+**English**
+
+**In scope**: P0–P3 of PLAN §7 — Provider Pool data layer, assignment service, right-rail UI, consolidation and credential safety.
+
+**Non-goals (explicitly not doing; doing them is a defect)**: N-1 do not touch the 19 editor/direct modules under `services/provider/` (that diff *is* the merge hell); N-2 do not change `providers` / `provider_endpoints` schema (the projection premise); N-3 stay out of the `SCHEMA_VERSION` ladder (currently 31 — a maintainer-only resource); N-4 do not touch the 9 locale files (18.8% hit rate, the costliest hot zone); N-5 do not implement protocol translation (upstream's router already does four-way); N-6 no OS keyring in v1, keep today's plaintext SQLite; N-7 no multi-user/concurrency/remote collaboration (single-user desktop app); N-8 do not modify upstream's `UniversalProvider` struct (retire only its UI entry; the struct is Line-A upstream material); N-9 never submit the Pool as a single upstream PR.
+
+---
+
+## 2. 需求与追溯 / Requirements & traceability
+
+**中文**
+
+每条需求有 ID、来源、验收判据。代码 / PR 描述必须引用 FR/NFR ID，无 ID 不写代码（[§8 A-1](#8-ai-协作开发规范--ai-assisted-development-norms)）。
+
+### 功能需求
+
+| ID | 需求 | 来源 | 验收判据（摘要） |
+| --- | --- | --- | --- |
+| FR-1 | 池条目 CRUD（与 agent 无关的一份凭据） | PLAN §6 | 创建/编辑/删除后 `provider_pool` 与 UI 一致；删除不级联（FR-6） |
+| FR-2 | 把池条目指派给任意 agent | PLAN §6 | 同一池条目同时生效于 ≥3 个 agent，Key 只存一份（FR-10） |
+| FR-3 | 协议不匹配时自动经该 agent 的本地路由 | PLAN §6 | 判定表全覆盖，见 §4.4；有表驱动单测 |
+| FR-4 | 不可指派时置灰并说明原因 | PLAN §6 | 理由码枚举齐备，每种有 i18n key 与测试 |
+| FR-5 | 扇出可见 + 修改 Key/URL 前显示受影响 agent 清单 | PLAN §6 安全语义 2 | 改动前必须出现"正被 N 个 agent 使用"确认，可取消 |
+| FR-6 | 撤销指派不删凭据 | PLAN §6 安全语义 1 | 撤销后 `provider_pool` 行仍在，重新指派即恢复 |
+| FR-7 | 右侧栏 UI + 拖拽指派 | PLAN §6 | 左栏选 agent 即切换指派上下文；拖入=指派、拖出=撤销 |
+| FR-8 | 存量重复配置收拢向导（不自动） | PLAN §6 | 默认不勾选；逐组确认；收拢前自动 `create_db_backup` |
+| FR-9 | 导出脱敏 | PLAN §6 凭据集中 | 导出文件默认不含 pool key，需显式勾选 |
+| FR-10 | 单一事实源 | 用户原始需求 | 同一供应商跨 agent 的 key/URL 在库中只有一份权威值 |
+
+### 关键验收场景（Given / When / Then）
+
+```
+AC-2.1  Given 池条目 P(wire=openai_chat, key=K) 已指派给 Claude Code 与 Codex
+        When   在 Codex 页面编辑 P 的 apiKey 为 K'
+        Then   弹出扇出确认（列出 Claude Code、Codex）
+        And    确认后两个 agent 的后续请求都用 K'，provider_pool 仍只有 1 行
+
+AC-4.1  Given agent X 的 AppSpec.route_mode=false 且 P.wire=X 不原生支持的格式
+        When   尝试把 P 指派给 X
+        Then   该 agent 图标置灰，理由码 PROTOCOL_UNSUPPORTED_NO_ROUTER
+
+AC-6.1  Given P 已指派给 Claude Code
+        When   撤销指派
+        Then   assignment 行消失，provider_pool 行保留，Claude Code 的配置回到撤销前状态
+        And    重新指派后无需重填 Key
+
+AC-8.1  Given 库中存在同一 URL+Key 在 3 个 agent 下的 3 行 providers
+        When   运行收拢向导
+        Then   默认全不勾选；用户只勾其中 2 行 → 生成 1 池条目 + 2 指派，未勾选行原样保留
+
+AC-10.1 Given 任意时刻 pool 功能被关闭（kill switch）
+        When   启动应用
+        Then   providers 表仍是完整可用状态，19 个 editor 与切换功能行为与今天一致
+```
+
+### 非功能需求
+
+| ID | 要求 | 判据 |
+| --- | --- | --- |
+| NFR-1 | 上游可合并性 | 自有代码 ≥90% 落在新增文件；触碰上游文件 ≤5 个且均为加性（M1 出口核算） |
+| NFR-2 | 崩溃安全 | 指派/撤销必须复用既有 live 写锁与写前意图日志，不自造写路径 |
+| NFR-3 | 投影幂等 | `project()` 同一输入重复执行产生字节级相同的 `providers` 集合（属性测试） |
+| NFR-4 | 可回滚 | kill switch 关闭后系统行为等于未部署本功能（AC-10.1） |
+| NFR-5 | 交互时延 | 指派/撤销为纯本地操作（不含网络），目标 P95 < 300 ms；超出即视为缺陷 |
+| NFR-6 | 零数据丢失 | 升级后既有配置可逐字节回退（既有 `create_db_backup`） |
+| NFR-7 | 测试可隔离 | 全部集成测试在临时 HOME 下运行，不读写 `~/.cc-switch/` |
+
+**English**
+
+Every requirement has an ID, a source and acceptance criteria; commits and PRs must cite an FR/NFR ID — no ID, no code ([§8 A-1](#8-ai-协作开发规范--ai-assisted-development-norms)).
+
+FR-1 pool CRUD (agent-agnostic credential) · FR-2 assign a pool entry to any agent (one key, ≥3 agents live) · FR-3 auto-route on protocol mismatch, full decision table with table-driven tests · FR-4 grey out impossible assignments with an enumerated reason code + i18n key + test · FR-5 blast radius visible and confirmed before changing key/URL · FR-6 unassigning never deletes the credential · FR-7 right rail + drag-to-assign (drop=assign, drag-out=unassign) · FR-8 duplicate-consolidation wizard, off by default, per-group confirm, `create_db_backup` first · FR-9 exports redact pool keys unless explicitly opted in · FR-10 single source of truth: one authoritative key/URL per vendor across agents.
+
+NFR-1 upstream-mergeability: ≥90% of our code in new files, ≤5 upstream files touched and all additively (counted at M1 exit). NFR-2 crash safety: assignment must reuse the existing live write lock and pre-write intent log — no bespoke write path. NFR-3 projection is idempotent (property test, byte-identical on re-run). NFR-4 kill switch restores pre-feature behavior exactly (AC-10.1). NFR-5 assign/unassign are local-only, target P95 < 300 ms, overruns are defects. NFR-6 byte-level rollback available via existing `create_db_backup`. NFR-7 all integration tests run under a temporary HOME, never touching `~/.cc-switch/`.
+
+The five Given/When/Then scenarios above (AC-2.1, AC-4.1, AC-6.1, AC-8.1, AC-10.1) are the M1–M3 exit gate.
+
+---
+
+## 3. 不变量 / Invariants
+
+**中文**
+
+不变量是硬约束，评审时优先级高于任何进度压力。破坏任一不变量的 PR 一律不合。
+
+| ID | 不变量 | 由谁保证 |
+| --- | --- | --- |
+| I-1 | Pool 只写 `providers` 表的**行**，永不改其结构 | 代码评审 + 不出现 `ALTER TABLE providers` |
+| I-2 | `project(pool, assignments)` 对同一输入产生同一结果（幂等、无隐藏状态） | 属性测试 |
+| I-3 | Pool **永不直接写客户端配置文件**；生效必须经既有 `sync_current_to_live(state)`（[live.rs:1049](../src-tauri/src/services/provider/live.rs)） | 单测断言：指派后走该函数才产生 live 变更 |
+| I-4 | 自有表不进 `SCHEMA_VERSION` 梯 | CI 守卫（PLAN §5 规则 4） |
+| I-5 | `src/i18n/locales/*.json` 九份文件 diff 恒为空 | CI 守卫：`git diff --quiet -- src/i18n/locales` |
+| I-6 | 自有代码 ≥90% 落在新增文件 | M1 出口按 LOC 核算 |
+| I-7 | 删除池条目不得级联影响任何 agent 的既有 live 配置 | 集成测试：删池后客户端文件字节不变 |
+| I-8 | 前端 `APP_SPECS` 与后端 `AppType::spec()` 一致性测试必须为绿 | 复用上游既有 `frontend_parity_tests.rs` + `tests/config/appSpecs.json` |
+| I-9 | Pool 关闭 / 数据损坏时，既有配置仍可正常切换 | AC-10.1 |
+
+**English**
+
+Invariants outrank schedule; a PR that breaks one is not merged.
+
+I-1 Pool writes only **rows** of `providers`, never its schema. I-2 `project(pool, assignments)` is a pure function of its inputs (idempotent, no hidden state), enforced by a property test. I-3 Pool **never writes client config files directly** — effects must go through the existing `sync_current_to_live(state)` at [live.rs:1049](../src-tauri/src/services/provider/live.rs); a unit test asserts that live changes only appear via that path. I-4 our tables stay out of the `SCHEMA_VERSION` ladder, CI-guarded. I-5 the nine `src/i18n/locales/*.json` files always have an empty diff, CI-guarded. I-6 ≥90% of our code lives in new files, counted by LOC at M1 exit. I-7 deleting a pool entry never cascades into any agent's existing live config (integration test: client files byte-identical after delete). I-8 the frontend `APP_SPECS` / backend `AppType::spec()` parity test stays green — reuse upstream's existing `frontend_parity_tests.rs` and `tests/config/appSpecs.json`. I-9 with the Pool disabled or its data corrupted, existing provider switching still works.
+
+---
+
+## 4. 开发方案 / Development approach
+
+**中文**
+
+### 4.1 分层
+
+```
+新增（零冲突）                                   改上游文件（受控触点）
+─────────────────────────────────────────       ────────────────────────
+src/components/pool/**          右栏 UI
+src/types/pool.ts               类型
+src/lib/api/pool.ts             invoke 封装
+src/lib/query/pool.ts           TanStack Query
+i18n bundle: downstream.*       自有文案
+src-tauri/src/downstream_schema.rs   建表 + 自有版本键
+src-tauri/src/services/pool/**  投影 + 判定 + 指派
+src-tauri/src/commands/pool.rs  Tauri 命令
+        │
+        ▼ 只写行
+   providers 表 ──► 19 个既有 editor ──► 客户端配置文件
+```
+
+受控触点只有 3 处，全为加性：`lib.rs` 的 `generate_handler!` 末尾（[lib.rs:1640](../src-tauri/src/lib.rs)，113 条）+ `downstream_schema::ensure()` 调用；`App.tsx` 挂载右栏；`AppSpec` 若需加位则枚举末尾追加。
+
+### 4.2 数据设计
+
+```sql
+-- downstream_schema.rs 内，全部 CREATE TABLE IF NOT EXISTS，幂等
+CREATE TABLE IF NOT EXISTS provider_pool (
+  id            TEXT PRIMARY KEY,
+  name          TEXT NOT NULL,
+  base_url      TEXT NOT NULL,
+  api_key       TEXT NOT NULL,
+  wire_protocol TEXT NOT NULL,          -- anthropic|openai_chat|openai_responses|gemini_native
+  category      TEXT,
+  icon          TEXT, icon_color TEXT, notes TEXT, website_url TEXT,
+  meta          TEXT NOT NULL DEFAULT '{}',
+  sort_index    INTEGER,
+  created_at    INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS provider_assignment (
+  pool_id       TEXT NOT NULL,
+  app_id        TEXT NOT NULL,          -- 与 AppSpec.id 同一命名空间："claude","codex",...
+  enabled       BOOLEAN NOT NULL DEFAULT 1,
+  is_current    BOOLEAN NOT NULL DEFAULT 0,
+  sort_index    INTEGER,
+  in_failover_queue BOOLEAN NOT NULL DEFAULT 0,
+  override_json TEXT NOT NULL DEFAULT '{}',   -- 仅该 agent 需要的差异：模型档位映射、thinking、别名
+  projected_hash TEXT,                        -- 上次投影指纹，用于漂移检测（§4.3）
+  PRIMARY KEY (pool_id, app_id)
+);
+CREATE INDEX IF NOT EXISTS idx_assign_app ON provider_assignment(app_id, enabled);
+```
+
+**刻意不建外键指向 `providers`**：`providers` 是投影产物、可被重建，外键会把派生数据的生命周期反绑到源上，破坏 I-2 与 FR-6。
+
+版本记录不占 `SCHEMA_VERSION`：在既有 `settings` 表写 `downstream_schema_version`，与上游梯子在两个命名空间里。
+
+### 4.3 投影与漂移检测（本节是本功能最大的风险点）
+
+```
+project(pool_row, assignments_for_app) -> Provider 行：
+  以该 app 的 preset 模板为底，用 pool 的 base_url / api_key / wire_protocol
+  覆盖连接字段，再套 override_json
+```
+
+**问题**：`providers` 行今天允许用户在全页编辑器里手改。Pool 化后，用户手改投影行、下次投影就会被覆盖——这正是上游 `live` 所有权层花大力气避免的事故（PLAN §2）。
+
+**策略**：投影完成后计算该行内容指纹写入 `projected_hash`。下次投影前重读该行：
+
+- 指纹相符 → 无人手改，安全覆盖
+- 指纹不符 → 标 `DRIFT`，**停止自动投影**，UI 显式提示「该 agent 的配置已被手工修改，Pool 不再自动覆盖它」，并给两个出口：把手改吸收进 `override_json`，或放弃手改回到 Pool 值
+
+理由与上游一致：**宁可停下来问，不可静默覆盖用户手写内容**。
+
+### 4.4 协议判定（纯函数，表驱动测试）
+
+```rust
+fn decide(app: &AppSpec, pool_wire: Wire, app_native: &[Wire]) -> Decision
+```
+
+| 条件（按序短路） | 结果 | 理由码 |
+| --- | --- | --- |
+| 池条目为官方订阅卡 | Blocked | `OFFICIAL_NOT_POOLABLE` |
+| `pool_wire ∈ app_native` | Direct | — |
+| `app.route_mode == false` | Blocked | `PROTOCOL_UNSUPPORTED_NO_ROUTER` |
+| `app.route_mode == true` | Routed | `PROTOCOL_VIA_ROUTER` |
+| 其余（新增 AppSpec 未登记能力） | Blocked | `CAPABILITY_UNKNOWN` |
+
+判定只读 `AppSpec` 的四个既有位（`additive` / `local_proxy` / `route_mode` / `stack`，[app_config.rs:351](../src-tauri/src/app_config.rs)）与 pool 的 `wire_protocol`。**不新增能力字段**——需要加位时在枚举末尾追加，并保持 I-8 绿。
+
+`additive`（共存式）与启动式卡片的写入语义差异不由本判定处理，交由既有 editor：本函数只决定 direct / routed / blocked。
+
+### 4.5 Tauri 命令面（命名沿用仓库 snake_case 惯例）
+
+```
+pool_list() -> Vec<PoolEntry>              pool_create(input) -> PoolEntry
+pool_update(input) -> PoolEntry            pool_delete(id, force: bool) -> bool
+pool_blast_radius(id) -> Vec<AppId>        pool_assign(pool_id, app_id, override)
+pool_unassign(pool_id, app_id)             pool_assignment_list(app_id) -> Vec<Assignment>
+pool_decide(pool_id, app_id) -> Decision   pool_detect_duplicates() -> Vec<DupGroup>
+pool_consolidate(groups, keys) -> Report   pool_set_enabled(bool) / pool_get_enabled()
+```
+
+前端对应 `src/lib/api/pool.ts`（invoke 封装）与 `src/lib/query/pool.ts`（Query key 与失效策略），沿用现有 `src/lib/api/providers.ts` + `src/lib/query/` 的分层，不新造范式。
+
+### 4.6 UI 状态
+
+- 折叠态 56px 图标列，展开态 320–380px；状态存 `settings`，不进 localStorage
+- 指派上下文 = 左栏当前 agent；rail 顶部显示「指派到：<agent> · <模式>」
+- 拖拽复用现有 `@dnd-kit`；拖入合法 agent 高亮，非法目标显示理由码 tooltip
+- 关键状态：空态 / 全指派 / 部分指派 / DRIFT / Pool 关闭 —— 五态各有文案
+- 破坏性确认：FR-5 的扇出确认必须显示**具体 agent 名清单**，不接受"确定吗"式泛化文案
+
+### 4.7 安全规格
+
+1. **扇出确认**：文案含 agent 名列表与数量；数量 >0 时不可静默通过
+2. **导出路径（FR-9 的落点）**：`export_config_to_file` → `db.export_sql()` → `export_sql_string()` → `dump_sql(&snapshot, &[])`，**全量 SQL dump，零脱敏**（[backup.rs:201-221](../src-tauri/src/database/backup.rs)）。现状唯一的保护是文件权限 `0600`（`atomic_write_private`，且有测试 `export_sql_sets_private_0600_permissions`）——**保护的是文件模式，不是内容**。
+3. **同步与备份：今天不脱敏，而且不应脱敏（T-03 已核实，结论取代原假设）**
+
+   | 路径 | 实现 | 含 key？ | 判定 |
+   | --- | --- | :--: | --- |
+   | 导出 | `export_sql_string()` → `dump_sql(_, &[])` | 是 | 唯一可合理脱敏的路径 → FR-9 |
+   | WebDAV / S3 同步 | 共用 `build_local_snapshot`（[sync_protocol.rs:384-394](../src-tauri/src/services/sync_protocol.rs)）→ `export_sql_string_for_sync()` → `dump_sql(_, SYNC_SKIP_TABLES)` | **是** | `SYNC_SKIP_TABLES` 只跳 7 张本地态表（日志 / 健康 / rollup / dedup，[backup.rs:145-153](../src-tauri/src/database/backup.rs)）；`providers` 与 `settings` 均在同步内容内 |
+   | `create_db_backup` | `backup_database_file()` 直接复制 `.db` | 是 | 本地全量副本 |
+
+   **不脱敏同步是正确设计**：不携带凭据则换设备无法恢复，那是它们的存在理由。据此三条处置：
+   - (a) `provider_pool` / `provider_assignment` **保持在同步范围内**——跨设备同步供应商本就是需求
+   - (b) FR-9 **复用 `dump_sql` 已有的 `skip_tables` 机制**扩展为值级替换（在内存快照中把 `api_key` 改写为占位符），不新造导出通路 → T-42 规模因此可能小于 2d
+   - (c) **加密是既有但可选的**：`encrypt_artifact_for_upload` 在 `settings.encryption_key` 为空时**明文上传**（[sync_protocol.rs:161-173](../src-tauri/src/services/sync_protocol.rs)）。这是上游现状、非本功能引入，但 Pool 提高了集中度 → 开启 Pool 且 `encryption_key` 为空时，UI 必须提示先设置同步加密密钥
+   - 先例：`UniversalProvider.apiKey` 今天已随 `settings` blob 经同步路径外发，池化不是首例，只是放大幅度
+4. **测试夹具**：一律手写假 Key；禁止从 `~/.cc-switch/cc-switch.db` 取真实数据入仓（[§8 A-5](#8-ai-协作开发规范--ai-assisted-development-norms)）
+
+### 4.8 迁移与回滚
+
+| 项 | 做法 |
+| --- | --- |
+| Kill switch | `settings.pool_enabled`；关闭后 rail 隐藏、投影停摆，`providers` 保持最后一次投影结果可用（I-9） |
+| 升级 | 首次建表 + `pool_enabled=false`，用户主动开启才生效——**不做静默启用** |
+| 回滚 | 关掉开关 + 删两张自有表即可；`providers` 从未被改结构，故无需逆向迁移 |
+| `UniversalProvider` 退役 | 顺序严格：先加 Pool → Pool 通过 AC → 才在 `AddProviderDialog.tsx:672` 撤其入口 → 保留其数据与结构体至少一个大版本 |
+| 存量收拢 | 独立向导，默认不勾选（AC-8.1）；实现可参考上游既有 `import_*_providers_from_live` 的"从 live 反向导入"模式 |
+
+### 4.9 测试策略
+
+| 层 | 范围 | 工具 |
+| --- | --- | --- |
+| 单元 | `decide()` 全表驱动、`project()` 纯函数、漂移指纹 | Rust `#[test]`，`src-tauri/src/services/pool/tests.rs` |
+| 属性 | NFR-3 投影幂等：随机 pool/assignment 重放两次比对 | quickcheck 风格属性测试 |
+| 集成 | 指派→`sync_current_to_live`→临时 HOME 下客户端文件断言；I-7 删池字节不变 | Rust + 临时 HOME（NFR-7） |
+| 契约 | I-8 AppSpec 前后端一致 | 复用 `frontend_parity_tests.rs` + 重新生成 `tests/config/appSpecs.json` |
+| 前端 | rail 五态、拖拽合法性、扇出确认 | vitest + Testing Library + msw |
+| 守卫 | I-4 / I-5（locale 零 diff、schema 梯零 diff） | 自有 CI job |
+| 手工 | AC-2.1 / 4.1 / 6.1 / 8.1 / 10.1 | 真机清单，M 出口逐条签核 |
+
+**English**
+
+**4.1 Layering** — everything we own sits in new files (`src/components/pool/`, `src/types/pool.ts`, `src/lib/api/pool.ts`, `src/lib/query/pool.ts`, our own i18n bundle, `downstream_schema.rs`, `src-tauri/src/services/pool/`, `src-tauri/src/commands/pool.rs`) and writes only *rows* into `providers`, which the 19 existing editors consume unchanged. Exactly three controlled upstream touches, all additive: `generate_handler!` at `lib.rs:1640` + a `downstream_schema::ensure()` call; mounting the rail in `App.tsx`; appending an `AppSpec` variant only if a new bit is truly required.
+
+**4.2 Data design** — the two DDL blocks above, all `CREATE TABLE IF NOT EXISTS`. Deliberately **no foreign key into `providers`**: that table is a rebuildable projection, and an FK would bind the source's lifetime to its own derivative, breaking I-2 and FR-6. Versioning lives in `settings.downstream_schema_version`, a different namespace from upstream's ladder.
+
+**4.3 Projection and drift detection — the biggest risk in this feature.** `providers` rows are today hand-editable in the full-page editor; after pooling, the next projection would silently overwrite those edits — precisely the failure upstream's `live` ownership layer works hard to avoid. Mitigation: store a content fingerprint in `projected_hash` after each projection; before the next one, re-read the row. Match → safe overwrite. Mismatch → mark `DRIFT`, **stop auto-projecting**, tell the user which agent was hand-edited, and offer two exits: absorb the edit into `override_json`, or discard it and return to the Pool value. Same principle as upstream: stop and ask rather than silently overwrite.
+
+**4.4 Protocol decision** — a pure function `decide(app: &AppSpec, pool_wire, app_native) -> Decision`, short-circuiting in order: official card → `OFFICIAL_NOT_POOLABLE`; wire supported natively → Direct; `route_mode == false` → `PROTOCOL_UNSUPPORTED_NO_ROUTER`; routing available → `PROTOCOL_VIA_ROUTER`; otherwise `CAPABILITY_UNKNOWN`. It reads only the four existing `AppSpec` bits — no new capability fields. Coexist/launch-only write semantics stay with the existing editors; this function only yields direct / routed / blocked.
+
+**4.5 Command surface** — thirteen snake_case `pool_*` commands as listed; frontend mirrors them through `pool.ts` api + query modules, reusing the repo's existing api/query split rather than inventing a new pattern.
+
+**4.6 UI states** — collapsed 56px icon column / expanded 320–380px, persisted in `settings`; assignment context equals the selected left-rail agent; reuse `@dnd-kit`, illegal drop targets show a reason-code tooltip; five states (empty / all-assigned / partially-assigned / DRIFT / Pool-off) each with copy; destructive confirmations must list **concrete agent names**, never a generic "are you sure".
+
+**4.7 Safety — T-03 resolved, and it overturns the original assumption.** The blast-radius confirm lists names and counts. The export path is `export_config_to_file` → `db.export_sql()` → `export_sql_string()` → `dump_sql(&snapshot, &[])`: a **full SQL dump with zero redaction** ([backup.rs:201-221](../src-tauri/src/database/backup.rs)); its only protection today is the `0600` file mode from `atomic_write_private` (tested by `export_sql_sets_private_0600_permissions`) — it protects the file mode, not the contents. Sync and backup carry keys too: WebDAV and S3 share `build_local_snapshot` ([sync_protocol.rs:384-394](../src-tauri/src/services/sync_protocol.rs)) → `export_sql_string_for_sync()` → `dump_sql(_, SYNC_SKIP_TABLES)`, and that skip list covers only seven local-state tables (logs / health / rollups / dedup, [backup.rs:145-153](../src-tauri/src/database/backup.rs)) — `providers` and `settings` are inside the sync payload; `create_db_backup` copies the `.db` file outright. **Not redacting sync is correct design**: without credentials a new device cannot restore, which is the whole point of those paths. Therefore (a) keep `provider_pool` / `provider_assignment` **inside** the sync scope — cross-device vendor sync is the requirement; (b) FR-9 **extends `dump_sql`'s existing `skip_tables` mechanism to value-level substitution** (rewrite `api_key` to a placeholder in the in-memory snapshot) rather than building a second export path, which may shrink T-42 below 2d; (c) encryption is existing but **optional** — `encrypt_artifact_for_upload` uploads **in plaintext when `settings.encryption_key` is empty** ([sync_protocol.rs:161-173](../src-tauri/src/services/sync_protocol.rs)). That is upstream's status quo, not something this feature introduces, but the Pool concentrates credentials, so enabling the Pool with an empty `encryption_key` must prompt the user to set a sync encryption key first. Precedent: `UniversalProvider.apiKey` already leaves via the sync path inside the `settings` blob today — pooling is not the first instance, only a larger one. Fixtures use hand-written fake keys, never data pulled from `~/.cc-switch/cc-switch.db`.
+
+**4.8 Migration & rollback** — kill switch `settings.pool_enabled`; first launch creates tables **disabled**, no silent enablement; rollback is switch-off plus dropping two tables, and since `providers` was never re-shaped there is no reverse migration; retire `UniversalProvider` in strict order (Pool passes AC → remove its entry at `AddProviderDialog.tsx:672` → keep its data and struct for at least one major version); consolidation is a separate opt-in wizard, mirroring upstream's existing `import_*_providers_from_live` reverse-import pattern.
+
+**4.9 Test strategy** — table-driven unit tests for `decide()`; property test for NFR-3; integration tests under a temporary HOME (NFR-7) asserting client files after `sync_current_to_live` and byte-stability under delete (I-7); contract reuse of `frontend_parity_tests.rs`; vitest + Testing Library + msw for the rail's five states, drag legality and the confirm dialog; own CI guards for I-4/I-5; manual checklist for the five AC scenarios, signed off per milestone.
+
+---
+
+## 5. 工作分解 WBS / Work breakdown
+
+**中文**
+
+估算为**粗估人日**，不含评审与上游同步开销；S/M/L/XL 为相对规模。"层"列标明是否触碰上游文件——评审时先看这一列。
+
+| ID | 任务 | 依赖 | 层 | 规模 | 粗估 | DoD（可验证） |
+| --- | --- | --- | --- | --- | --- | --- |
+| **M0** | **前置与守卫** | | | | | |
+| T-01 | 建 `downstream/` 骨架与本文件族入库 | — | 新增 | S | 0.5d | 文件存在，上游文件零 diff |
+| T-02 | 自有 CI：I-4/I-5 守卫 + `typecheck`/`test:unit`/`knip`/`cargo test` | — | 新增 | S | 1d | 故意改一个 locale 文件 → CI 红 |
+| T-03 | 核实 T-1：三条同步/导出路径是否脱敏 | — | 读码 | S | 0.5d | 结论回填 §4.7，附证据行号 |
+| T-04 | kill switch `pool_enabled` 贯穿读写两端 | — | 新增 | S | 1d | AC-10.1 通过 |
+| **M1** | **P0 数据层** | | | | | |
+| T-10 | `downstream_schema.rs` 建两张表 + 自有版本键 | T-04 | 新增 | S | 1d | 二次启动幂等；不触发上游迁移梯 |
+| T-11 | `pool` DAO 全套 CRUD | T-10 | 新增 | M | 2d | 单测覆盖 CRUD + 约束 |
+| T-12 | `decide()` 纯函数 + 全表驱动测试 | T-10 | 新增 | S | 1.5d | 5 条理由码路径全覆盖 |
+| T-13 | `project()` 投影纯函数 | T-11 | 新增 | L | 3d | I-2 属性测试绿 |
+| T-14 | 漂移指纹与 `DRIFT` 状态 | T-13 | 新增 | M | 2d | 手改投影行后停止自动覆盖 |
+| T-15 | 临时 HOME 集成测试骨架 | T-13 | 新增 | M | 2d | NFR-7：测试不读写真实配置目录 |
+| **M2** | **P1 服务层** | | | | | |
+| T-20 | `commands/pool.rs` 13 条命令 + `lib.rs` 注册 | T-11 | 新增+**改1处** | M | 2d | `pool_list` 端到端可 invoke |
+| T-21 | 指派/撤销接 `sync_current_to_live` | T-13,T-20 | 新增 | M | 2.5d | I-3 断言：不经该函数无 live 变更 |
+| T-22 | 扇出查询 + FR-5 确认数据 | T-21 | 新增 | S | 1d | AC-2.1 |
+| T-23 | 协议不匹配挂路由 | T-21 | 新增 | M | 2.5d | AC-4.1 + Routed 路径真机通 |
+| **M3** | **P2 右栏 UI**（受 D-1 门） | | | | | |
+| T-30 | `ProviderPoolRail` 骨架 + 五态 | T-21 | 新增 | M | 2d | 五态截图入 PR |
+| T-31 | `App.tsx` 挂载（受控触点 2） | T-30 | **改1处** | S | 0.5d | 折叠态不遮挡现有布局 |
+| T-32 | 拖拽指派 / 拖出撤销 | T-30 | 新增 | M | 2d | 非法目标显示理由码 |
+| T-33 | 扇出确认对话框 | T-22,T-30 | 新增 | S | 1d | AC-2.1 文案含具体 agent 名 |
+| T-34 | 自有 i18n bundle（`addResourceBundle`） | T-30 | 新增 | S | 1d | I-5 守卫绿（九份 locale 零 diff） |
+| **M4** | **P3 收拢与安全** | | | | | |
+| T-40 | 重复检测启发式（URL+Key 归一化） | T-11 | 新增 | M | 2d | 假阳性样本入测试 |
+| T-41 | 收拢向导 UI + 自动备份 | T-40 | 新增 | L | 3d | AC-8.1（默认不勾选） |
+| T-42 | 导出脱敏 + 显式含密勾选 | T-03 | 新增+**改1处** | M | 2d | 导出文件默认无 pool key |
+| T-43 | 退役 `UniversalProviderPanel` 入口 | AC 全绿 | **改1处** | S | 0.5d | 数据与结构体保留 ≥1 大版本 |
+
+**English**
+
+Estimates are **rough human-days excluding review and upstream-sync overhead**; S/M/L/XL are relative sizes. The "layer" column is what reviewers read first — it marks whether a task touches an upstream-tracked file at all.
+
+M0 lays the guardrails before any feature code: CI guards for I-4/I-5 (T-02 must go red when someone edits a locale file), the T-1 verification of redaction on the sync/export paths (T-03), and the kill switch threaded through both read and write (T-04 → AC-10.1). M1 is the pure-function core — schema (idempotent on second launch), DAOs, `decide()` with all five reason codes covered, `project()` with the I-2 property test, drift fingerprinting, and a temporary-HOME integration harness (NFR-7). M2 exposes thirteen commands and wires assignment through `sync_current_to_live` under the I-3 assertion. M3 (gated on D-1) builds the rail, mounts it, adds drag-to-assign, the blast-radius dialog and our own i18n bundle. M4 does duplicate detection with false-positive fixtures, the opt-in consolidation wizard, export redaction, and finally retires `UniversalProviderPanel`'s entry point while keeping its data and struct for at least one major version.
+
+Only five tasks touch upstream files at all: T-20 (`lib.rs`), T-31 (`App.tsx`), T-42 (export path), T-43 (`AddProviderDialog.tsx`), plus conditional `AppSpec` appends — which is how NFR-1 and I-6 are held.
+
+---
+
+## 6. 里程碑与退出判据 / Milestones & exit criteria
+
+**中文**
+
+| 里程碑 | 内容 | 退出判据（全部满足才算完） | 阻塞条件 |
+| --- | --- | --- | --- |
+| **M0 前置** | 骨架、守卫、核实、开关 | T-02 守卫能变红；T-03 结论回填；AC-10.1 通过 | — |
+| **M1 数据层** | P0 | `project()` 属性测试绿；临时 HOME 集成测试绿；**NFR-1 首次核算：新增文件 LOC 占比 ≥90%**；I-5 守卫绿 | — |
+| **M2 服务层** | P1 | AC-2.1、AC-4.1 通过；I-3 断言测试绿；T-1 结论已落实 | T-03 若发现同步路径不脱敏 → 先修再继续 |
+| **M3 右栏 UI** | P2 | AC-6.1 通过；rail 五态齐备；NFR-5 实测 P95 < 300 ms | **D-1 未定则 M3 不启动** |
+| **M4 收拢与安全** | P3 | AC-8.1 通过；导出默认脱敏有测试；`UniversalProvider` 入口退役但数据保留 | AC 未全绿不得退役 |
+
+**每个里程碑通用出口**：`cargo check` + `cargo test` + `pnpm typecheck` + `pnpm test:unit` 全绿；完成一次上游同步（[§4 of PLAN](./PLAN.md)）并记录 `downstream.merged-upstream`；不变量 I-1…I-9 逐条自查签核。
+
+**English**
+
+M0 exits when the guards can actually go red, T-03's verdict is written back, and AC-10.1 holds. M1 exits when the `project()` property test and temporary-HOME integration tests pass, **NFR-1 is measured for the first time (≥90% of new LOC in new files)** and the I-5 guard is green. M2 exits on AC-2.1 and AC-4.1 plus the I-3 assertion — and if T-03 found that sync paths do not redact, that fix blocks M2 completion. M3 exits on AC-6.1, all five rail states, and measured P95 < 300 ms; **M3 does not start while D-1 is undecided**. M4 exits on AC-8.1 with a tested default-redacted export; retiring `UniversalProviderPanel` requires every AC green beforehand.
+
+Standing exit criteria for every milestone: `cargo check`, `cargo test`, `pnpm typecheck`, `pnpm test:unit` all green; one upstream sync completed with `downstream.merged-upstream` recorded; invariants I-1…I-9 checked off individually.
+
+---
+
+## 7. 工程规范 / Engineering conventions
+
+**中文**
+
+| 项 | 规范 |
+| --- | --- |
+| 分支 | 三条 ref 布局见 PLAN §4。功能分支 `feat/pool-<topic>` 从 `downstream` 切出，合回 `downstream` |
+| 提交信息 | Conventional Commits；subject 引用 FR/NFR/AC ID，例 `feat(pool): assign via router on protocol mismatch [FR-3, AC-4.1]` |
+| 单次改动上限 | ≤400 行 diff 或 ≤10 文件，超出必须拆分；纯机械重命名另计 |
+| 评审门 | **每个 PR 两人**：一人看正确性，一人专看"是否破坏不变量与受控触点清单"。改上游文件的行必须在 PR 描述中逐行列出 |
+| DoD | 代码 + 测试 + 文档三件齐全：本文相应小节回写实际接口/状态；无测试的功能 PR 不合 |
+| 上游同步 | 每周一次（PLAN §4）；纯 merge 提交与适配修复分开提 |
+| 禁止 | rebase 已推送分支、force push、`--no-verify` 绕钩子、把真实 API Key 写进任何被跟踪文件 |
+| 依赖 | 新增 npm/crate 依赖须在 PR 描述说明理由与替代方案——45 万行上游项目的依赖面不由下游扩张 |
+
+**English**
+
+Branches: three-ref layout per PLAN §4; feature branches `feat/pool-<topic>` cut from and merged back to `downstream`. Commits: Conventional Commits, subject citing the FR/NFR/AC ID (e.g. `feat(pool): assign via router on protocol mismatch [FR-3, AC-4.1]`). Change size: ≤400 diff lines or ≤10 files per PR, otherwise split; pure mechanical renames are exempt. Review: **two reviewers per PR** — one for correctness, one solely for "does this break an invariant, and does the PR body list every upstream-file line changed" — and every upstream-file line must be enumerated in the PR description. Definition of done: code + tests + the corresponding section of this document updated; feature PRs without tests are not merged. Upstream sync: weekly (PLAN §4), with merge commits and adaptation fixes in separate commits. Forbidden: rebasing pushed branches, force pushes, `--no-verify`, and writing any real API key into a tracked file. Dependencies: new npm/crate deps need justification and alternatives in the PR body — the dependency surface of a 450k-LOC upstream is not ours to widen.
+
+---
+
+## 8. AI 协作开发规范 / AI-assisted development norms
+
+**中文**
+
+本项目会大量使用 AI 辅助编码，因此规范必须显式写出——上游 [CONTRIBUTING.md:501](../CONTRIBUTING.md) 明写"没有事先讨论的'路过式 PR'——**尤其是 AI 生成的**——可能会被直接关闭"。这套规范既是内部质量控制，也是日后回贡献时的自证材料。
+
+| ID | 规范 | 理由 |
+| --- | --- | --- |
+| A-1 | **规格先行**：改动必须引用 FR/NFR/AC ID；无 ID 不写代码 | 防止 AI 在模糊指令下自造范围 |
+| A-2 | **一次会话只做一层**（数据层 / 服务层 / UI 层其一）；跨层需重开会话并重新给上下文 | 降低跨层幻觉与无关改动 |
+| A-3 | **人工逐行审阅门**：AI 产出必须逐行读过再提交；"看起来对"不构成合入理由 | AI 输出的自信语气与正确率无关 |
+| A-4 | **验证必须是真实执行的命令输出**。禁止引用未运行过的测试结论；构建或测试失败必须原样上报，不得改写措辞 | 假"测试通过"是最昂贵的失败模式 |
+| A-5 | **禁止把真实 API Key、内网地址、`~/.cc-switch/cc-switch.db` 内容粘贴进 prompt、fixture、commit、issue 或对话**。夹具一律手写假 Key | 池化后凭据密度更高（PLAN §6）；对话与 issue 是外部面 |
+| A-6 | **事实核实门**：文档或代码中引用的函数名、文件行号、他人 handle、配置项，写入前必须 grep/读文件核实；**未核实必须显式标注"待核实"** | 本项目已有两例真实错误：维护者 ID 写成 `@YIZHEthefool`（实为 `@YUZHEthefool`）、接口写成 `Database::open`（实为 `Database::init()`）。两处都是凭印象写出的 |
+| A-7 | **不得声称做过没做的操作**（分支、tag、合并、发布）。执行与否以 `git status` / `git log` 实测为准 | 与 A-4 同源：状态陈述必须可验 |
+| A-8 | **测试先行**：`decide()`、`project()` 这类纯函数，先写失败测试再写实现 | 纯函数是 AI 最易写错又不报错的地方 |
+| A-9 | AI 参与不豁免 [§7](#7-工程规范--engineering-conventions) 任何一条。**本地 commit 的署名遵循仓库/工具的署名配置，不人为增删**（本项目的 harness 配置要求 `Co-Authored-By` trailer，就照它写）。回上游 PR 时按上游规则如实说明人审与测试覆盖 | 上游关心的是质量与来源，不是工具种类；隐瞒反而有害。署名策略属于配置，不属于个人判断 |
+| A-10 | 破坏性/不可逆操作（建仓库、推送、删除、改全局配置、发布）**必须先取得人类明确同意** | 与 PLAN §11 待批动作表一致 |
+
+**English**
+
+This project leans heavily on AI-assisted coding, so the norms must be explicit — upstream's [CONTRIBUTING.md:501](../CONTRIBUTING.md) states that drive-by PRs with no prior discussion, *"especially AI-generated ones"*, may be closed unreviewed. These rules are internal quality control and, later, the evidence we present when upstreaming.
+
+- **A-1 Spec first**: every change cites an FR/NFR/AC ID; no ID, no code — this stops an agent from inventing scope under a vague instruction.
+- **A-2 One layer per session** (data *or* service *or* UI); crossing layers means reopening with fresh context. Cuts cross-layer hallucination and drive-by edits.
+- **A-3 Line-by-line human review**: AI output is read line by line before committing; "looks right" is not a merge reason. An agent's confident tone carries no information about accuracy.
+- **A-4 Verification means actually run output.** Never cite the result of a test that was not run; report build/test failures verbatim without rephrasing. A fabricated "tests pass" is the costliest failure mode here.
+- **A-5 Never paste real API keys, internal addresses, or `~/.cc-switch/cc-switch.db` contents** into prompts, fixtures, commits, issues or chat. Hand-write fake keys in fixtures. Pooling raises credential density (PLAN §6), and prompts/issues are external surfaces.
+- **A-6 Fact-verification gate**: any function name, file line number, third-party handle or config key written into code or docs must be grep'd or read first; if unverified, it must be explicitly marked *unverified*. This project already produced two real errors of exactly this kind — maintainer `@YIZHEthefool` (actually `@YUZHEthefool`) and `Database::open` (actually `Database::init()`). Both were written from memory.
+- **A-7 Never claim an operation that did not happen** (branches, tags, merges, releases). Whether something exists is decided by `git status` / `git log`, not by narration.
+- **A-8 Test-first for pure functions**: write the failing test before `decide()` / `project()` — exactly the code an agent gets wrong without anything throwing an error.
+- **A-9 AI involvement grants no exemption from [§7](#7-工程规范--engineering-conventions).** Attribution on local commits follows the repo's/tooling's configured policy — neither added nor removed by hand (this project's harness config mandates a `Co-Authored-By` trailer, so it is written). When upstreaming, state human review and test coverage truthfully per upstream's rules. Upstream cares about quality and provenance, not which tool was used; hiding it harms more than disclosing. Attribution policy is a configuration matter, not a matter of personal judgment.
+- **A-10 Irreversible or outward-facing actions** (creating repos, pushing, deleting, changing global config, releasing) require explicit human consent first — matching PLAN §11's pending-actions table.
+
+---
+
+## 9. 风险登记册 / Risk register
+
+**中文**
+
+| ID | 风险 | 影响 | 概率 | 缓解 |
+| --- | --- | --- | --- | --- |
+| R-1 | 上游重构投影所依赖的文件（`services/provider/mod.rs` 近 800 提交改 39 次、`proxy/handlers.rs` 34 次） | 高 | 高 | 投影只依赖 `providers` 表结构与 `sync_current_to_live` 签名；每周同步 + `cargo check` 兜住；I-3 保证不深入其内部 |
+| R-2 | 静默覆盖用户手改的 `providers` 行 | 高 | 中 | §4.3 漂移检测；停下来问，不猜 |
+| R-3 | rerere 自动套用错误的历史解法 | 中 | 中 | 开启 `rerere.autoUpdate` 但**合并后必须 `git diff` 复核 rerere 产出**；写进评审清单 |
+| R-4 | 凭据集中：一个 Key 泄露影响 19 个 agent | 高 | 中 | FR-5 扇出确认；FR-9 导出值级脱敏（复用 `dump_sql` skip 机制）；Pool 开启且 `encryption_key` 为空时提示设置同步加密密钥（T-03 已查明：同步默认明文上传）；keyring 列为后续 |
+| R-5 | **上游自己实现 19-agent 统一供应商**，差异化消失 | 高 | 中 | 尽快把线 A 地基推上游（PLAN §10），使我们的实现成为上游实现的一部分；右栏 UI 仍是差异 |
+| R-6 | 分发签名未决（D-1/D-2），M3 做完无人可用 | 高 | 高 | 决策门前置；不做签名则明确转向"上游贡献 + 社区共识"路线 |
+| R-7 | AI 辅助代码质量方差 | 中 | 中 | §8 全套 + 两人评审 + 纯函数测试先行 |
+| R-8 | 每周同步不可持续（人力） | 中 | 中 | I-4/I-5 守卫 + rerere + 放置规则把冲突压到每 3 次 1 次小冲突（PLAN §5） |
+| R-9 | 退役 `UniversalProvider` 引起用户数据困惑 | 中 | 低 | 严格顺序（PLAN §6 / T-43）：数据与结构体保留 ≥1 大版本，只撤入口 |
+| R-10 | `git merge --ff-only` 镜像被自有提交污染 | 高 | 低 | 见下方"执行注意"；CI 断言 `main` 相对 `upstream/main` 无 ahead |
+
+**执行注意（当前实况）**：`downstream/` 目录下这两个文档目前**未跟踪且位于 `main` 分支**。未跟踪时无害，但**一旦在 `main` 上提交，镜像分支的 `--ff-only` 性质立即失效**（R-10）。它们必须提交到 `downstream` 分支上——这需要先执行 PLAN §11 的待批动作 #1。
+
+**English**
+
+R-1 upstream refactors what the projection leans on (`services/provider/mod.rs` 39 edits, `proxy/handlers.rs` 34 in the last 800 commits) — mitigated by depending only on the `providers` schema and the `sync_current_to_live` signature, weekly sync with `cargo check` as the net, and I-3 keeping us out of their internals. R-2 silently overwriting hand-edited rows — mitigated by §4.3. R-3 rerere auto-applying a wrong past resolution — keep `autoUpdate` but **review rerere output with `git diff` after every merge**, added to the review checklist. R-4 credential concentration — FR-5, FR-9, T-03. R-5 **upstream ships its own 19-agent universal provider and our differentiation evaporates** — mitigate by landing Line A upstream fast, so our implementation becomes upstream's. R-6 distribution signing undecided (D-1/D-2): M3 finishes with nobody able to install it — hence the decision gate sits before M3, and without signing we explicitly pivot to the upstream-contribution route. R-7 AI code variance — §8 plus two reviewers plus test-first. R-8 weekly sync not sustainable — guards + rerere + placement rules. R-9 user confusion when retiring UniversalProvider — strict ordering, data and struct kept one major version. R-10 the `--ff-only` mirror gets polluted by our own commits.
+
+**Execution note (live state)**: the two documents in `downstream/` are currently **untracked and sitting on the `main` branch**. Harmless while untracked, but **committing them on `main` immediately destroys that branch's `--ff-only` mirror property** (R-10). They belong on `downstream`, which requires executing pending action #1 from PLAN §11.
+
+---
+
+## 10. 变更控制 / Change control
+
+**中文**
+
+1. 修改本文档须走 PR，且 PR 描述须说明**受影响的 FR ID 与不变量 ID**。
+2. 修改任一不变量（I-1…I-9）或非目标（N-1…N-9）必须在 PR 中附**书面理由 + 影响的冲突暴露估算**，并同步更新 PLAN.md；两者不一致时以 PLAN.md 为准。
+3. 新增"受控触点"（改上游文件的点）需要显式登记进 [§4.1](#41-分层) 与 T 任务表，否则视同破坏 I-6。
+4. 决策门 D-1…D-4 一旦有人类答复，在 [§11](#11-决策门与假设--decision-gates--assumptions) 记录**决定、日期、决策人**，不删原假设文本（保留决策轨迹）。
+5. 已退役的方案不删除，标注 `deprecated` 与原因——下游分支的历史就是它的说服力来源。
+
+**English**
+
+Changes to this document go through a PR whose body names the affected FR and invariant IDs. Changing an invariant (I-1…I-9) or non-goal (N-1…N-9) requires a written rationale plus the revised conflict-exposure estimate, mirrored into PLAN.md; where the two disagree, PLAN.md wins. New controlled upstream touches must be registered in §4.1 and the WBS or they count as breaking I-6. When a human answers a decision gate, record decision, date and decider in §11 without deleting the original assumption — keep the decision trail. Retired approaches are marked `deprecated` with the reason rather than deleted: on a downstream branch, history is the source of its persuasiveness.
+
+---
+
+## 11. 决策门与假设 / Decision gates & assumptions
+
+**中文**
+
+| ID | 问题 | 影响 | 当前处理 |
+| --- | --- | --- | --- |
+| **D-1** | 是否支付 Apple Developer（$99/年）做 macOS 签名与公证 | **阻塞 M3**；决定产品是"给开发者用"还是"给普通用户用" | 未决。未定则 M3 不启动 |
+| **D-2** | 是否购买 Windows 代码签名证书 | 上游疑似未签名，这是少数能在体验上超过原版的点 | 未决 |
+| **D-3** | 新产品名 | 决定 `identifier`、deep link scheme、UI 文案、域名 | 未决。M4 前必须定 |
+| **D-4 / T-1** | 导出 / WebDAV / S3 / 备份路径今天是否脱敏 API Key | 决定 FR-9 的实现范围与 T-42 规模 | **已核实（T-03 关闭）**：四条路径全部携带明文 key；导出是唯一可合理脱敏处，同步/备份必须保真。详见 §4.7 |
+
+**当前假设（若与后续事实冲突，按本文变更控制更新）**
+
+1. v1 不做 keyring，沿用明文 SQLite —— 与上游现状一致
+2. `AppSpec` 现有四个能力位足以驱动全部判定，无需新增字段 —— 若需新增，枚举末尾追加并保持 I-8
+3. `providers` 表结构与 `sync_current_to_live` 签名在开发期内不发生破坏性变更 —— R-1 监控
+4. 分发路线未定期间，P0–P2 仍可推进（纯代码，不依赖签名）
+
+**English**
+
+D-1 Apple Developer ($99/yr) for macOS signing and notarization — **blocks M3**; decides whether the product serves developers or general users; M3 does not start while open. D-2 Windows code-signing certificate — upstream appears unsigned, one of the few places we can beat it on experience; open. D-3 product name — determines `identifier`, deep-link scheme, UI copy, domain; must be settled before M4. D-4 / T-1 whether export, WebDAV, S3 and backup paths redact keys today — sets FR-9's scope and T-42's size; **unverified**, handled by T-03.
+
+Standing assumptions (update via §10 if facts conflict): v1 keeps plaintext SQLite with no keyring, matching upstream's status quo; the four existing `AppSpec` bits are sufficient to drive every decision, and any new bit is appended at the enum's end keeping I-8 green; the `providers` schema and the `sync_current_to_live` signature will not break during development (watched as R-1); and P0–P2 can proceed regardless of the distribution decision, being pure code with no signing dependency.
+
+---
+
+## 12. 附录：Verification 命令与术语 / Appendix: commands & glossary
+
+**中文**
+
+### 验证命令（均为本仓库真实存在的脚本）
+
+```bash
+# Rust
+cargo check --manifest-path src-tauri/Cargo.toml
+cargo test  --manifest-path src-tauri/Cargo.toml
+
+# 前端（package.json scripts）
+pnpm typecheck        # tsc --noEmit
+pnpm test:unit        # vitest run
+pnpm test:unit:watch
+pnpm knip             # 死代码/未用依赖
+pnpm format:check     # prettier --check
+
+# 不变量守卫
+git diff --quiet -- src/i18n/locales || echo "I-5 破坏：locale 文件被改"
+git diff --quiet -- src-tauri/src/database/schema.rs || echo "I-4 风险：schema.rs 被改"
+
+# 追溯与状态陈述（A-7）
+# 注意：分支名与目录名同名，必须用 .. 形式，否则 git 报 ambiguous argument
+git log main..downstream --oneline
+git diff main..downstream --stat
+git status --porcelain
+```
+
+### 术语
+
+| 术语 | 含义 |
+| --- | --- |
+| Pool / 池条目 | 与 agent 无关的一份供应商凭据记录（`provider_pool` 行） |
+| 指派 / assignment | 池条目与某个 `app_id` 的关系（`provider_assignment` 行） |
+| 投影 / projection | 由 pool + assignment 生成 `providers` 行的纯函数过程 |
+| 扇出 / blast radius | 一个池条目当前影响的 agent 集合 |
+| 漂移 / DRIFT | 投影行被手工改动、指纹不再相符的状态 |
+| 受控触点 | 我们允许改动上游文件的极少数位置 |
+| 线 A / 线 B | 可回上游的地基 / 下游专属的产品层（PLAN §10） |
+| 理由码 | 置灰某个指派时返回的稳定枚举（如 `PROTOCOL_UNSUPPORTED_NO_ROUTER`） |
+
+**English**
+
+Verification commands are the real scripts in this repo: `cargo check` / `cargo test` against `src-tauri/Cargo.toml`; `pnpm typecheck`, `pnpm test:unit`, `pnpm test:unit:watch`, `pnpm knip`, `pnpm format:check` from package.json; two invariant guards using `git diff --quiet` against `src/i18n/locales` (I-5) and `src-tauri/src/database/schema.rs` (I-4); and the traceability trio `git log main..downstream --oneline`, `git diff main..downstream --stat`, `git status --porcelain` — the last is how A-7 is enforced, since state claims are verified against the repo, not against narration.
+
+Glossary: **Pool entry** — a vendor credential record independent of any agent (`provider_pool` row). **Assignment** — the relation between a pool entry and one `app_id`. **Projection** — the pure function turning pool + assignment into `providers` rows. **Blast radius** — the set of agents a pool entry currently affects. **DRIFT** — a projected row whose fingerprint no longer matches because it was hand-edited. **Controlled touch** — one of the very few upstream files we are allowed to modify. **Line A / Line B** — upstreamable foundation vs downstream-only product layer (PLAN §10). **Reason code** — the stable enum returned when an assignment is greyed out (e.g. `PROTOCOL_UNSUPPORTED_NO_ROUTER`).
+
+---
+
+*本文与 PLAN.md 同处 `downstream/`，上游永不创建该路径 → 零合并冲突。文档中的状态陈述截至撰写时：`downstream/` 两文件均为未跟踪状态、位于 `main` 分支，所有 git 操作待批（PLAN §11）。*

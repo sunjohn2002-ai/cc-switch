@@ -1,0 +1,147 @@
+name: Downstream Guards
+
+# 下游分支自有的守卫（DEV-PLAN §9.2 T-02 / §7 I-4 / I-5 / NFR-1）。
+# 上游的 ci.yml 管"这个应用能不能构建、测试过没过"；这份只管"我们有没有越界"：
+#   · I-4 自有表不进上游 SCHEMA_VERSION 梯
+#   · I-5 八份 src/i18n/locales/*.json 零 diff
+#   · NFR-1 受控触点 ≤ 5 个上游文件，且不许碰没登记的文件
+#   · §13.8 fork 横幅不许出现 src= / href=（否则 readmeParity 连带红七份）
+# 判断逻辑只有一份：`scripts/downstream-guards.mjs`；同一份代码也被
+# `tests/config/downstreamGuards.test.ts` import 做单测，所以"该红的会红"在本地就能证。
+
+on:
+  push:
+    branches: [downstream]
+  pull_request:
+  schedule:
+    # 上游每周同步之后跑一次，顺带证明守卫没被上游的改动绕过去
+    - cron: "17 20 * * 0" # 周一 04:17（北京时间），错开上游 ci.yml 的 03:41
+  workflow_dispatch:
+
+concurrency:
+  group: downstream-guards-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  invariants:
+    name: 不变量守卫 (I-4 / I-5 / NFR-1)
+    runs-on: ubuntu-latest
+    steps:
+      # 基线要能算 merge-base，所以必须全历史 + 两个远端都在。
+      # 拿不到基线时脚本**非零退出**（exit 2），不会静默跳过——静默跳过的守卫比没有守卫更糟。
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Fetch baselines
+        run: |
+          git remote add upstream https://github.com/farion1231/cc-switch.git || true
+          git fetch --no-tags --depth=2000 upstream main
+          git fetch --no-tags --depth=2000 origin main || true
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: "20"
+
+      - name: Run guard script
+        run: node scripts/downstream-guards.mjs
+
+      - name: Guard script's own tests
+        run: pnpm test:unit --project=jsdom tests/config/downstreamGuards.test.ts
+
+  frontend:
+    name: 前端门禁（全量）
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: "20"
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Format check
+        run: pnpm format:check
+
+      - name: Dead code (knip)
+        run: pnpm knip
+
+      # 必须全量，不能只跑我们自己的文件：DEV-PLAN §13.8 那两次红
+      # （registeredCommands、readmeParity）都只有全量才看得见。
+      - name: Unit tests (full)
+        run: pnpm test:unit
+
+      # 本机在全量并发下反复见过这几个文件红，单跑（含一起跑）全绿：
+      #   IconPicker · integration/App · AppsPage.{manualCommands,uninstall,upgrades} · PiProviderForm.*
+      # 判定是并发下的资源竞争而不是回归（vitest 用 forks 池，一次起 cpus-1 个进程）。
+      # 这里不让它把 job 变绿，只在红的时候多打一行证据：单跑也红 = 真回归；单跑绿 = 抖动。
+      - name: Re-run known-flaky files (informational)
+        if: failure()
+        continue-on-error: true
+        run: pnpm test:unit --project=jsdom IconPicker integration/App AppsPage PiProviderForm
+
+  backend:
+    name: 后端门禁
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Read pinned Rust toolchain
+        id: rust-toolchain
+        run: |
+          channel=$(sed -nE 's/^channel *= *"([^"]+)".*/\1/p' rust-toolchain.toml)
+          echo "channel=${channel:-stable}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: downstream-guards
+          save-if: false
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@e407f7bafb71fd004bc5c2da3032e5470cbb6ef0 # v2.87.24
+        with:
+          tool: cargo-nextest
+
+      # 上游 backend job 也是先建这个占位目录（Tauri 构建要求前端 dist 存在）
+      - name: Create frontend dist placeholder
+        run: mkdir -p dist
+
+      - name: Format check
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all --check
+
+      - name: Clippy
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      # 先跑我们自己的模块：红的时候一眼知道是谁的问题，不用等全量编完
+      - name: Pool tests
+        run: cargo nextest run --manifest-path src-tauri/Cargo.toml --profile ci -E 'test(downstream::)'
+
+      - name: Full lib tests
+        run: cargo nextest run --manifest-path src-tauri/Cargo.toml --profile ci --lib

@@ -1,6 +1,6 @@
 # 实现进度 / Progress
 
-一句话：**Provider Pool 的后端跑起来了（默认关闭，67 个测试全绿）；前端只落了数据层，右栏一个像素都还没画。**
+一句话：**后端跑起来了（默认关闭，67 个测试）；前端落了数据层；M0 的守卫也立起来了——但那条 workflow 还没真跑过一次。**
 
 写给两类读者：给你（早上看），也给以后想接手的社区成员。文末英文摘要。
 
@@ -13,6 +13,7 @@
 | Rust 后端（两张自有表、判定、投影、扇出、11 条 `pool_*` 命令） | **可用，但默认关闭**，且没有界面入口 |
 | 前端数据层（`types/pool.ts` + `lib/api/pool.ts` + `lib/query/pool.ts`，17 个测试） | **可用**，但**没有任何组件调用它**——右栏挂载才会是第一次真调用 |
 | 右栏 UI / 组件 | **未开始**（DEV-PLAN T-30..T-36） |
+| M0 守卫（`scripts/downstream-guards.mjs` + 28 条测试 + `downstream-guards.yml`） | 判断逻辑**本地全绿**；那条 workflow **一次也没跑过**（未推送，本机无 `act`） |
 | 你机器上的 `~/.cc-switch/cc-switch.db` | **一个字节都没被这条分支改过**（见 §4） |
 | 远端 fork | 已建，但今晚的提交**还没推送**（A-10：推送要你点头） |
 
@@ -40,6 +41,7 @@ await __TAURI__.core.invoke("pool_assign", { poolId: "<返回的 id>", appType: 
 | `downstream/service.rs`：L1 扇出 + L2 一次同步 + 漂移感知的收回 | T-27, T-28 | I-3：生效文件只有 `ProviderService::sync_current_to_live` 一个出口，本模块不自己写文件 |
 | `downstream/commands.rs` + `lib.rs` 注册 | T-29 | 受控触点 1 的两半；11 条命令全部挡 kill switch |
 | `src/types/pool.ts` + `src/lib/api/pool.ts` + `src/lib/query/pool.ts` | T-29 的另一半 | 上游守卫 `tests/lib/registeredCommands.test.ts` 把"注册了但前端没人调"当缺陷（见 §5.4）；这一层是加性文件，**没花受控触点** |
+| `scripts/downstream-guards.mjs` + `tests/config/downstreamGuards.test.ts` + `.github/workflows/downstream-guards.yml` | **T-02** | I-4 / I-5 / NFR-1 触点预算 / I-6 占比 / §13.8 横幅规则，判断逻辑只有一份，测试 import 的就是 CI 跑的那份 |
 | `DEV-PLAN.md` §13 实现回写 | —— | 规格落后于实现的地方全部写进 §13，§4 只留指路句（§10 口径） |
 
 ## 3. 验证（本地结果，不是 CI 结果）
@@ -53,7 +55,9 @@ await __TAURI__.core.invoke("pool_assign", { poolId: "<返回的 id>", appType: 
 | `pnpm typecheck` | 干净 |
 | `pnpm knip` | 干净（新数据层的每个导出都有人用；那"有人"目前是测试） |
 | `pnpm format:check` | 干净 |
-| `pnpm test:unit`（全量） | **5325 passed / 8 failed** —— 7 条是我们自己的 README 横幅撞了上游 `readmeParity` 守卫（已修，修后该文件 39/39 绿），1 条 `IconPicker` 在全量并发下抖，单跑 10/10 绿（§5.5） |
+| `node scripts/downstream-guards.mjs` | 基线 `upstream/main`（merge-base `f89bd58e6`）· 改动 23 个文件 = 自有 21 + 触点 **2/5**（`README.md`、`src-tauri/src/lib.rs`）· 新增行自有 6769 / 上游 29 → **99.6%**（I-6 门槛 90%） |
+| `tests/config/downstreamGuards.test.ts` | **28 passed** |
+| `pnpm test:unit`（全量，跑了三次） | 5325/8（横幅红 7）→ 修好后 **5331/2** → 加守卫文件后 **5350/11**。红的始终是同一批：`IconPicker`、`integration/App`、`AppsPage.*`、`PiProviderForm.*`；把它们单跑合跑共 **156 条全绿** → 判为并发抖动，不是回归。总条数 5333 → 5361（+28 是守卫测试） |
 
 所以本文件早先那句"本批未跑 pnpm：这批没有前端改动"是错的：跑起来才发现两个上游守卫已经被我先前的提交弄红了（§5.4、§5.5）。**"CI 也绿"这句话现在还是不能说** —— M0 的自有 CI 守卫 workflow（T-5x）还没写，见 §6。
 
@@ -67,13 +71,15 @@ DEV-PLAN §4.8 原写"首次启动建表（关闭状态）"。实现改成了**�
 
 净效果：今晚这批代码即使编译进应用，对你真实的 `~/.cc-switch/cc-switch.db` 也是零写入。回滚还是那句：关开关 + 删两张表，`providers` 从未被改形，所以没有反向迁移。
 
-## 5. 读码与跑门禁读出来的五件事（1–3 已回写 DEV-PLAN §13，4–5 见 §13.8）
+## 5. 读码与跑门禁读出来的六件事（1–3 → DEV-PLAN §13.1–13.7；4–5 → §13.8；6 → §13.9 与 §12）
 
 1. **四态不够用**。判定表在写之前就会拒两类（要路由器 / 不可指派），塞进 `SkippedDrift` 等于撒谎 —— 那个状态专指"没覆盖你，因为你的手改更值钱"。补成六态，每条非成功结局带机器码 `reason` + 人读 `detail`。**界面扇出条因此要多两格**（符号预算还剩余额）。
 2. **一条池条目今天最多只有一个 agent 能直连**。三个已登记 agent 各说一种原生协议，而条目只有一个 `wire`。所以 AC-11.1 的"多 agent 同时收到"必然要等 **T-25 路由投影** —— T-25 从"增强"升为那条场景的前置条件。有个测试专门钉住这个登记表形状。
 3. **`db.get_current_provider()` 是缓存**（`read_cache` 的 `get_or_load`），写完立刻读可能拿到旧值，失效时机不由我们掌握。改成直接读刚写那一行的 `is_current` 列。
 4. **注册命令必须连调用点一起交**。上游守卫 `tests/lib/registeredCommands.test.ts` 要求每条注册过的 `pool_*` 都有前端够得着的调用点——`06b9391d1` 只注册就收工，这条全红。补了 `types/pool.ts` + `lib/api/pool.ts` + `lib/query/pool.ts`（纯加性新文件，没花受控触点）。
 5. **README 横幅只能用 Markdown 图片**。`tests/config/readmeParity.test.ts` 逐个比对八份 README 里每个 `href=` / `src=`，`ccd43e10c` 给英文版加的那张 `<img src>` 让其余七份各红一条。改成 `![…](…)` 后 39/39 绿。细节写进 DEV-PLAN §13.8。
+
+6. **文档里那条"守卫"指向一个不存在的文件**。DEV-PLAN §12 原本写着 `git diff --quiet -- src-tauri/src/database/schema.rs`——本仓库没有这个文件，版本梯在 `src-tauri/src/database/mod.rs:61`。`git diff --quiet -- <不存在的路径>` 永远返回 0，于是那条 I-4 "守卫"永远绿。写 T-02 时才对上仓库。教训已写进 §13.9：**静默跳过的守卫比没有守卫更糟**，现在基线取不到就 `exit 2`。
 
 4 和 5 都不是实现 bug，是**我先提交了、后来才跑全量**才看见的红——所以 §3 那张表现在才是完整的。
 
@@ -85,7 +91,7 @@ DEV-PLAN §4.8 原写"首次启动建表（关闭状态）"。实现改成了**�
 | T-25 路由投影 | 需要先读懂上游本地路由器怎么写 `proxy_config` 行；写半套配置比不写更坏（判定表今天就是为此而拒） |
 | `pool_retry_apply` / `pool_detect_duplicates` / `pool_consolidate` | 依赖前端与 T-25；单独一条命令挂上去也测不出真东西 |
 | T-24b：删掉"当前项"时上游怎么收拾 live 文件 | 还没逐支读完 `delete_inner` 的分支；收回路径里那处留了 TODO 注释指向 T-24b |
-| M0 CI 守卫（I-4/I-5 不变量 workflow） | 还没写；在这之前所有验证都只是本地验证。写的时候必须跑**全量** `pnpm test:unit`——§5.4 / §5.5 两次红都只有全量才看得见 |
+| workflow 真跑一次 | 文件写好了、逻辑测了，但 Actions 一次没跑（未推送，本机无 `act`）。T-02 的验收"改一份 locale 就红"现在是本地证明的 |
 | 其余 16 个 agent 的登记 | 逐个核实写入语义才登记（DEV-PLAN §4.3 把这里列为最大风险点）。今天拒得多，但拒得有理由码 |
 
 ## 7. 你早上可能要做的三个决定
@@ -98,10 +104,10 @@ DEV-PLAN §4.8 原写"首次启动建表（关闭状态）"。实现改成了**�
 
    远端 `upstream` 的 push URL 仍是 `DISABLED-never-push-to-upstream`，只有 `origin`（你的 fork）能推。
 2. **默认分支**：fork 的默认分支还是 `main`，README 横幅与界面稿在落地页仍看不见（详见 `d401b060b` 提交说明）。这一步只能在 web 上做。
-3. **下一步方向**：三条都合理，我建议 ①。
-   - ① 先把 M0 的 CI 守卫 + `pnpm` 门禁跑起来，让"绿"这个字有资格说；
-   - ② 直接开 T-30 前端（看得见东西，但会撞受控触点 2）；
-   - ③ 先做 T-25 路由投影（把"一次编辑扇出到多 agent"真跑通，价值最高但风险也最高）。
+3. **下一步方向**（早上醒来看这条就够了）：
+   - ① 开 T-30 右栏组件 —— **我建议这条**。数据层已就位，组件是纯增量；`App.tsx` 是登记过的触点 2，不新增风险；看得见东西才谈得上评审界面稿对不对。
+   - ② 先做 T-25 路由投影 —— 价值最高也最险：AC-11.1"一次编辑、多 agent 同时收到"今天卡在这（§5.2）。要动就得先读懂上游路由器怎么写 `proxy_config` 行。
+   - ③ 把前端抖动集查清楚 —— 那 9 个文件在全量并发下红、单跑全绿；如果是本机内存压力，写进文档就行；如果是真不稳定，它会变成 CI 上反复的假红。
 
 ## 8. 环境记录
 
@@ -117,8 +123,8 @@ VS 2022 Community 与 Windows SDK 本来就有，链接器不缺东西。要卸�
 
 ## English summary
 
-The Provider Pool backend is implemented and green, off by default; no frontend work was done. Nine new files under `src-tauri/src/downstream/` plus 16 purely additive lines in `lib.rs` (the two halves of controlled touch 1: `mod downstream;` and 11 `pool_*` commands). Verification is **local only**: 67/67 module tests, 5658 crate-wide tests passing with two pre-existing Windows symlink-privilege failures, clippy and rustfmt clean on our directory. Our tables are created on the first real pool write rather than at startup, so this branch performs zero writes to the user's real `~/.cc-switch/cc-switch.db` while the rail does not exist yet.
+The backend is implemented and green, off by default. The frontend now has its **data layer** — `src/types/pool.ts`, `src/lib/api/pool.ts`, `src/lib/query/pool.ts` with 17 tests — added because the repo's own guard treats a registered command with no frontend call site as a defect; **no component imports it yet**, so the rail is still unbuilt and the real `~/.cc-switch/cc-switch.db` still sees zero pool writes (tables are created on the first real `pool_*` write, not at startup).
 
-Three findings from reading the code were written back into DEV-PLAN §13: the per-agent outcome needs six states, not four (refusals raised before any write are not drift); with today's `native_wires()` registry at most one agent can hold an entry directly, so multi-holder fan-out is gated on T-25; and `get_current_provider()` is a cache, so `is_current` must be read from the row just written.
+M0's guards landed as three additive files: `scripts/downstream-guards.mjs` (NFR-1 touch budget, I-4 both forms, I-5, I-6 own-code share, the §13.8 banner rule), `tests/config/downstreamGuards.test.ts` (28 tests feeding synthetic input into the same module CI executes), and `.github/workflows/downstream-guards.yml`. Measured today against `upstream/main`: 23 changed files = 21 ours + **2 of 5** controlled touches; 6769 added lines of our own versus 29 upstream → **99.6% own code**, against the ≥90% bar. Two honest limits: **the workflow has never executed** (nothing pushed, no `act` on this machine) — T-02's "edit a locale file and CI goes red" is proven locally by a test, not by a red Actions run; and the full frontend suite shows a flake set (`IconPicker`, `integration/App`, `AppsPage.*`, `PiProviderForm.*`) that fails under full parallel load and passes 156/156 when run alone, so the workflow carries an `if: failure()` informational re-run rather than a green-washing retry.
 
-Not done, by choice: the frontend rail, T-25 routed projection, three deferred commands, the T-24b verification of upstream's delete path, and the M0 CI guards — until the workflow exists, "CI is green" is not a claim anyone should make from this document. Nothing was pushed; pushing needs an explicit yes.
+Findings written back into the spec: six outcome states, not four (§13.1); at most one agent can hold an entry directly under today's registry, so AC-11.1's multi-agent case is gated on T-25 (§13.3); `get_current_provider()` is a cache (§13.4); both upstream call-site guards went red on our own commits and only a *full* test run shows them (§13.8); and DEV-PLAN §12's own I-4 guard pointed at a file that does not exist, so it had been green forever (§13.9). Not done by choice: the rail components, T-25 routed projection, three deferred commands, T-24b's read of upstream's delete path. Nothing was pushed; pushing needs an explicit yes.

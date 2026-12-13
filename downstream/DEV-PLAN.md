@@ -171,8 +171,8 @@ The five Given/When/Then scenarios above (AC-2.1, AC-4.1, AC-6.1, AC-8.1, AC-10.
 | I-1 | Pool 只写 `providers` 表的**行**，永不改其结构 | 代码评审 + 不出现 `ALTER TABLE providers` |
 | I-2 | `project(pool, assignments)` 对同一输入产生同一结果（幂等、无隐藏状态） | 属性测试 |
 | I-3 | Pool **永不直接写客户端配置文件**；生效必须经既有 `sync_current_to_live(state)`（[live.rs:1049](../src-tauri/src/services/provider/live.rs)） | 单测断言：指派后走该函数才产生 live 变更 |
-| I-4 | 自有表不进 `SCHEMA_VERSION` 梯 | CI 守卫（PLAN §5 规则 4） |
-| I-5 | `src/i18n/locales/*.json` 八份文件 diff 恒为空 | CI 守卫：`git diff --quiet -- src/i18n/locales` |
+| I-4 | 自有表不进 `SCHEMA_VERSION` 梯 | `scripts/downstream-guards.mjs`：①`database/mod.rs` 整份不许出现在 diff 里；②上游侧任何增删行出现 `SCHEMA_VERSION` / `user_version` 即红 |
+| I-5 | `src/i18n/locales/*.json` 八份文件 diff 恒为空 | 同一脚本：改动清单里出现 `src/i18n/locales/` 即红 |
 | I-6 | 自有代码 ≥90% 落在新增文件 | M1 出口按 LOC 核算 |
 | I-7 | 删除池条目不得级联影响任何 agent 的既有 live 配置 | 集成测试：删池后客户端文件字节不变 |
 | I-8 | 前端 `APP_SPECS` 与后端 `AppType::spec()` 一致性测试必须为绿 | 复用上游既有 `frontend_parity_tests.rs` + `tests/config/appSpecs.json` |
@@ -213,8 +213,8 @@ src-tauri/src/commands/pool.rs  Tauri 命令
 受控触点从 3 处增至 **5 处**，全为加性，**NFR-1 的"≤5 个上游文件"预算就此用尽**——再要动第 6 个上游文件，必须先在本节写书面理由并显式修改 NFR-1：
 
 1. `lib.rs` 的 `generate_handler!` 末尾（[lib.rs:1640](../src-tauri/src/lib.rs)，113 条）+ `downstream_schema::ensure()` 调用 —— **已落地**：顶部一行 `mod downstream;` + 末尾 11 条 `pool_*` 命令（diff 共 16 行，纯加性）。`ensure()` 没有放在启动路径，改在第一次 `pool_*` 写命令里跑，理由见 [§13.5](#135-建表不在启动路径上)
-2. `App.tsx` 挂载右栏与 `PoolAssignedView`
-3. `AppSpec` 若需加位则枚举末尾追加
+2. `src/App.tsx` 挂载右栏与 `PoolAssignedView`（未使用；`scripts/downstream-guards.mjs` 的登记表以完整路径为准）
+3. `AppSpec` 若需加位则枚举末尾追加——前端 [src/config/appSpecs.ts](../src/config/appSpecs.ts)、后端 [src-tauri/src/app_config.rs](../src-tauri/src/app_config.rs) 的 `enum AppType`（两者由 I-8 的既有 parity 测试钉在一起）
 4. **`README.md` 顶部 fork 横幅**（v0.4 新增）：一段引用块 + 界面稿 `downstream/mockups/frame-A-main.png`，用 `<!-- downstream:fork-banner:start/end -->` 两个哨兵包起来，**整块置于上游内容之上**。窗口内 `README.md` 被改 **18/800** 次（在 `upstream/main` 上量，2026-12-14；`HEAD` 窗口是 17——两个窗口的 800 条提交不是同一批。≈每 4–5 周遇上一次），届时**整块重贴**而不是合并进它——这是本条能进预算的全部理由。
    **横幅里的图必须用 Markdown 图片语法，不能用 `<img src="…">`**：上游有 `tests/config/readmeParity.test.ts`，它把八份 README 里每一个 `href="…"` / `src="…"` 按出现顺序逐个比对（`htmlLinks()`），只给英文版加一张图就会让其余七份各红一条。这条是踩过之后写下来的（提交 `ccd43e10c` 引入、`06b9391d1` 之后才发现）。同理横幅里不写 `>` 标题以外的 HTML。
 5. **`ProviderCardActions.tsx` 隐藏池条目的 Delete**（FR-13）：实测该文件窗口内改动 **0/800**（全历史 14 次），是全仓库最冷的高价值触点；对比 `presentation.ts` 12/800、`ProviderCard.tsx` 29/800，选它冲突面最小。上游把 Delete 放在这个文件的 `⋯` 菜单里（[ProviderCardActions.tsx:229-240](../src/components/providers/ProviderCardActions.tsx#L229-L240)），且它已支持 `deleteDisabledReason`（禁用 + 理由）——我们选择**整行不渲染**，因为要求是"中栏不得出现删除标记"，而不是"出现但灰着"；指路信息由行上的 `◈ pool · N agents` 徽章承担
@@ -688,10 +688,16 @@ pnpm test:unit:watch
 pnpm knip             # 死代码/未用依赖
 pnpm format:check     # prettier --check
 
-# 不变量守卫
-git diff --quiet -- src/i18n/locales || echo "I-5 破坏：locale 文件被改"
-git diff --quiet -- src-tauri/src/database/schema.rs || echo "I-4 风险：schema.rs 被改"
+# 不变量守卫（判断逻辑只有一份，CI 与本仓库的测试跑同一份）
+node scripts/downstream-guards.mjs   # I-4 + I-5 + NFR-1 触点预算 + §13.8 横幅规则；拿不到基线则 exit 2
+```
 
+> **这里原来写的是两条裸 `git diff --quiet`，其中一条指向不存在的路径**：`src-tauri/src/database/schema.rs`
+> 在本仓库没有这个文件——版本梯在 [mod.rs:61](../src-tauri/src/database/mod.rs#L61)（`pub(crate) const SCHEMA_VERSION: i32 = 31;`）。
+> `git diff --quiet -- <不存在的路径>` 永远返回 0，于是那条"守卫"永远绿。这正是 §13.8 说的病，
+> 只不过这次中的是我们自己的文档。现在统一走脚本，且**基线取不到时非零退出**，不许静默放过。
+
+```bash
 # 追溯与状态陈述（A-7）
 # 注意：分支名与目录名同名，必须用 .. 形式，否则 git 报 ambiguous argument
 git log main..downstream --oneline
@@ -778,10 +784,29 @@ Glossary: **Pool entry** — a vendor credential record independent of any agent
 
 共性：两条都**只在跑全量 `pnpm test:unit` 时才红**。所以 §13.7 的"没跑门禁等于没验证"不是套话——本分支两次红都是先提交、后跑全量才发现的。M0 的自有 workflow 必须把**全量** `pnpm test:unit`（不是只跑我们自己的文件）列成必过项。
 
+### 13.9 T-02 落地：守卫只有一份实现，测试与 CI 跑同一份
+
+三个新文件，全是加性，**没花受控触点**：
+
+| 文件 | 职责 |
+| --- | --- |
+| `scripts/downstream-guards.mjs` | 判断逻辑：NFR-1 触点预算（含"没登记的上游文件"）、I-5、I-4（两条形式）、§13.8 横幅规则、I-6 占比。纯函数与取 git 数据分开 |
+| `tests/config/downstreamGuards.test.ts` | 28 条，喂合成输入证明"该红的会红"；另解析 workflow YAML，保证脚本不会被悄悄摘掉 |
+| `.github/workflows/downstream-guards.yml` | 三个 job：不变量守卫 / 前端全量门禁 / 后端 nextest |
+
+四条值得写下来的决定：
+
+1. **只有一份实现**。测试 `import` 的就是 CI 执行的脚本，不是平行复刻——抄上游 `tests/config/ciWorkflow.test.ts`（它解析 `ci.yml` 后执行 workflow 里的脚本）。测试文件因为仓库 `tsconfig.json` 未开 `allowJs` 而对那份 JS 用本地 interface + `@ts-expect-error`（这条抑制会在上游开了 `allowJs` 时自己报警）；改 `tsconfig.json` 或 `knip.json` 都是动上游文件，为一条守卫脚本花掉 5 个触点之一不值。
+2. **拿不到基线就 exit 2，不静默跳过**。§12 里原来那条 `git diff --quiet -- src-tauri/src/database/schema.rs` 指着一个**不存在的文件**，永远返回 0——一条永远绿的守卫比没有守卫更糟，因为它把"没人检查"伪装成"检查过了"。基线候选也刻意**不含 `origin/downstream`**：它的 merge-base 就是自己，只能看到最近几个提交，会把触点预算算少。
+3. **I-4 有两种形式，都要**。硬的：`src-tauri/src/database/mod.rs` 整份不许出现在 diff 里（我们只需要读 `SCHEMA_VERSION`，`pool_status` 就是这么报 `upstream_schema_version` 的）。软的：上游侧任何增删行出现 `SCHEMA_VERSION` / `user_version` 即红；**我们自己的目录跳过**——第一版没跳过，把 `downstream/schema.rs` 里"不占上游梯子"的注释和那条证明上游没被动过的断言测试也算成违规，一次误报 7 条。
+4. **I-6 现在就能量**，不等 M1 出口那天临时想办法：脚本按新增行算自有占比。今天实测（基线 `upstream/main`，merge-base `f89bd58e6`）：改动 23 个文件 = 自有 21 + 触点 2（`README.md`、`src-tauri/src/lib.rs`）；新增行自有 6769、上游 29，**自有占比 99.6%**，门槛 ≥90%。
+
+还没做到的，说清楚：**workflow 本身一次也没跑过**（这批提交未推送，本机也没有 `act`）。T-02 的验收"故意改一个 locale 文件 → CI 红"目前是**在本地由测试证明的**——它把 `src/i18n/locales/zh.json` 喂进 CI 要调的那个函数并断言出红。真正红一次 Actions，要等推送之后。另外前端全量 job 会继承本机看到的抖动集（`IconPicker`、`integration/App`、`AppsPage.*`、`PiProviderForm.*`：全量并发下红，单跑合跑共 156 条全绿），workflow 里为此加了一个 `if: failure()` 的**信息性**重跑步骤——它不会把红的 job 洗绿，只多打一行证据。
+
 **English**
 
-This section corrects the rest of the document against code that has already landed (commit `06b9391d1`, `src-tauri/src/downstream/`). **(13.1)** The per-agent report has six states, not four: `needsRouter` and `blocked` are refusals raised *before* any write, and folding them into `skippedDrift` would claim "we did not overwrite you because your edit outranks ours" in cases where no byte was touched. Every non-success outcome carries a machine `reason` code plus a human `detail` fallback; the UI renders the former and never translates the latter. The rail's fan-out strip therefore needs two more cells, still inside the twelve-glyph budget, and new glyphs must pass the local glyph-availability measurement first. **(13.2)** `AppError::PoolStillAssigned` became the `POOL_STILL_ASSIGNED` message prefix, because `AppError` lives in an upstream file and the five controlled touches are spent; the frontend branches on the prefix instead of counting names. **(13.3)** Only three agents are registered in `native_wires()`, each native to a different protocol, and a pool entry carries exactly one wire — so today at most **one** agent can hold an entry directly; multi-holder fan-out is gated on T-25 (routed projection), which is promoted from enhancement to a precondition of AC-11.1's multi-agent scenario. A test pins that registry shape so widening it trips loudly. **(13.4)** Never read `db.get_current_provider()` after writing: it is a cache `get_or_load` whose invalidation we do not own; read the `is_current` column of the row just written. **(13.5)** Our two tables are created on the first real `pool_*` write rather than at startup, so this branch performs zero writes to the user's `~/.cc-switch/cc-switch.db` until the rail can actually be used; rollback is unchanged. **(13.6)** Eleven of the fourteen designed commands exist; `pool_decide(app_type, wire)` replaces the pool_id-keyed form so an unsaved entry can be judged and so the command works while the switch is off; `pool_retry_apply`, `pool_detect_duplicates` and `pool_consolidate` remain to be built. **(13.7)** Verification: 67/67 module tests, 5658 passing crate-wide with 2 pre-existing Windows symlink-privilege failures, clippy clean on our directory, `cargo fmt` clean, no frontend changes so no pnpm gates run — and since the machine had no Rust toolchain until this session installed one user-local (PATH untouched), everything above is a **local** result: our own CI guard workflow is not written yet, so "CI is green" is not a claim we may make.
+This section corrects the rest of the document against code that has already landed (commit `06b9391d1`, `src-tauri/src/downstream/`). **(13.1)** The per-agent report has six states, not four: `needsRouter` and `blocked` are refusals raised *before* any write, and folding them into `skippedDrift` would claim "we did not overwrite you because your edit outranks ours" in cases where no byte was touched. Every non-success outcome carries a machine `reason` code plus a human `detail` fallback; the UI renders the former and never translates the latter. The rail's fan-out strip therefore needs two more cells, still inside the twelve-glyph budget, and new glyphs must pass the local glyph-availability measurement first. **(13.2)** `AppError::PoolStillAssigned` became the `POOL_STILL_ASSIGNED` message prefix, because `AppError` lives in an upstream file and the five controlled touches are spent; the frontend branches on the prefix instead of counting names. **(13.3)** Only three agents are registered in `native_wires()`, each native to a different protocol, and a pool entry carries exactly one wire — so today at most **one** agent can hold an entry directly; multi-holder fan-out is gated on T-25 (routed projection), which is promoted from enhancement to a precondition of AC-11.1's multi-agent scenario. A test pins that registry shape so widening it trips loudly. **(13.4)** Never read `db.get_current_provider()` after writing: it is a cache `get_or_load` whose invalidation we do not own; read the `is_current` column of the row just written. **(13.5)** Our two tables are created on the first real `pool_*` write rather than at startup, so this branch performs zero writes to the user's `~/.cc-switch/cc-switch.db` until the rail can actually be used; rollback is unchanged. **(13.6)** Eleven of the fourteen designed commands exist; `pool_decide(app_type, wire)` replaces the pool_id-keyed form so an unsaved entry can be judged and so the command works while the switch is off; `pool_retry_apply`, `pool_detect_duplicates` and `pool_consolidate` remain to be built. **(13.7)** Verification: 67/67 module tests, 5658 passing crate-wide with 2 pre-existing Windows symlink-privilege failures, clippy clean on our directory, `cargo fmt` clean, no frontend changes so no pnpm gates run — and since the machine had no Rust toolchain until this session installed one user-local (PATH untouched), everything above is a **local** result: our own CI guard workflow is not written yet, so "CI is green" is not a claim we may make. **(13.8)** Both upstream call-site guards went red on *our own* commits: `registeredCommands` requires every registered command to have a frontend call site (the backend commit registered 11 and stopped), and `readmeParity` compares every `href=`/`src=` across the eight READMEs (the English-only `<img src>` broke seven). Both are only visible on a **full** `pnpm test:unit`, which is why the fork's own workflow must run the whole suite. **(13.9)** T-02 landed as three additive files — one implementation of the checks, imported by the test that CI also runs (the pattern upstream itself uses in `ciWorkflow.test.ts`), `exit 2` when no baseline can be resolved, and I-4 enforced twice: `database/mod.rs` may not appear in the diff at all, and no upstream-side added line may name `SCHEMA_VERSION` / `user_version`. Measured against `upstream/main`: 2 of 5 controlled touches spent, 99.6% of added lines in our own files. The workflow itself has never run — nothing is pushed and there is no `act` here — so T-02's acceptance is proven locally, by a test.
 
 ---
 
-*本文与 PLAN.md 同处 `downstream/`，上游永不创建该路径 → 零合并冲突。文档中的状态陈述截至 2026-12-14：`downstream/` 文档与 `src-tauri/src/downstream/` 后端已在本地分支 `downstream` 上提交，远端 fork 已建但**这批提交尚未推送**（A-10：推送需人明确同意）。§13 是最近一次实现回写；此前"两文件未跟踪、位于 main 分支"的陈述已过时，按 §10 留痕更正。*
+*本文与 PLAN.md 同处 `downstream/`，上游永不创建该路径 → 零合并冲突。文档中的状态陈述截至 2026-12-14：`downstream/` 文档、`src-tauri/src/downstream/` 后端、前端数据层、以及 M0 的守卫三件套（T-02）都已在本地分支 `downstream` 上提交；远端 fork 已建但**这批提交尚未推送**（A-10：推送需人明确同意），所以自有 workflow 还一次也没跑过。§13 是最近一次实现回写（§13.9 = T-02）；此前"两文件未跟踪、位于 main 分支""前端一行未动"等陈述已过时，按 §10 留痕更正。逐日进度见 [PROGRESS.md](PROGRESS.md)。*

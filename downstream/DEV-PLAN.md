@@ -24,6 +24,7 @@
 10. [变更控制](#10-变更控制--change-control)
 11. [决策门与假设](#11-决策门与假设--decision-gates--assumptions)
 12. [附录：验证命令与术语](#12-附录verification-命令与术语--appendix-commands--glossary)
+13. [实现回写](#13-实现回写m1m2-后端落地后--implementation-write-back)
 
 ---
 
@@ -207,9 +208,11 @@ src-tauri/src/commands/pool.rs  Tauri 命令
    providers 表 ──► 19 个既有 editor ──► 客户端配置文件
 ```
 
+落地时后端**合成一个目录** `src-tauri/src/downstream/`（`mod / schema / model / decide / project / dao / service / commands` 八个文件），没有分成 `downstream_schema.rs` + `services/pool/**` + `commands/pool.rs` 三处：目录越少，上游重构时我们要跟着找的位置就越少，`mod upstream_file;` 那一行也只有一处。上面这张图画的是**职责分层**，不是目录树。
+
 受控触点从 3 处增至 **5 处**，全为加性，**NFR-1 的"≤5 个上游文件"预算就此用尽**——再要动第 6 个上游文件，必须先在本节写书面理由并显式修改 NFR-1：
 
-1. `lib.rs` 的 `generate_handler!` 末尾（[lib.rs:1640](../src-tauri/src/lib.rs)，113 条）+ `downstream_schema::ensure()` 调用
+1. `lib.rs` 的 `generate_handler!` 末尾（[lib.rs:1640](../src-tauri/src/lib.rs)，113 条）+ `downstream_schema::ensure()` 调用 —— **已落地**：顶部一行 `mod downstream;` + 末尾 11 条 `pool_*` 命令（diff 共 16 行，纯加性）。`ensure()` 没有放在启动路径，改在第一次 `pool_*` 写命令里跑，理由见 [§13.5](#135-建表不在启动路径上)
 2. `App.tsx` 挂载右栏与 `PoolAssignedView`
 3. `AppSpec` 若需加位则枚举末尾追加
 4. **`README.md` 顶部 fork 横幅**（v0.4 新增）：一段引用块 + 界面稿 `downstream/mockups/frame-A-main.png`，用 `<!-- downstream:fork-banner:start/end -->` 两个哨兵包起来，**整块置于上游内容之上**。窗口内 `README.md` 被改 **16/800** 次（≈每 4–5 周遇上一次），届时**整块重贴**而不是合并进它——这是本条能进预算的全部理由
@@ -420,7 +423,7 @@ struct DeleteReport { removed: PoolEntryId, outcomes: Vec<ApplyOutcome> }
 **四条实现约束**
 
 1. **一次 Save = 一次扇出**。对话框内输入不落盘（否则逐字符触发 N 次文件写，也违反 NFR-2 的意图日志语义）。保存按钮上直接显示 `⌁ apply to N`，**FR-5 的爆炸半径确认由此前移为按钮文案**，不再另弹一个确认框。
-2. **结局不是成/败两态**，是 `⌁ AppliedLive / ◌ WaitsUntilSwitch / ⚠ SkippedDrift / ✗ Failed` 四态，逐 agent 返回（见 [§4.5](#45-tauri-命令面命名沿用仓库-snake_case-惯例)）。折叠成"已保存"就等于没实现 FR-11 —— 用户下一个问题必然是"我改了为什么没变"。
+2. **结局不是成/败两态**，是 `⌁ AppliedLive / ◌ WaitsUntilSwitch / ⚠ SkippedDrift / ✗ Failed` 四态，逐 agent 返回（见 [§4.5](#45-tauri-命令面命名沿用仓库-snake_case-惯例)）。折叠成"已保存"就等于没实现 FR-11 —— 用户下一个问题必然是"我改了为什么没变"。（落地时补成六态：判定表在**写之前**就会拒的 `needsRouter` / `blocked` 不能被塞进 `SkippedDrift`，见 [§13.1](#131-逐-agent-报告从四态补成六态)）
 3. **漂移项被跳过，不被覆盖**，并在 toast、行内计数、rail 页脚三处显式露出；两出口（吸收为 override / 丢弃本地改动）由人选择（§4.3）。
 4. **失败不回滚已成功项**，提供仅针对失败 agent 的 `pool_retry_apply`；回滚已成功的一批只会制造更长的不一致窗口。重试必须幂等（NFR-3 保证重放字节一致）。
 
@@ -716,4 +719,58 @@ Glossary: **Pool entry** — a vendor credential record independent of any agent
 
 ---
 
-*本文与 PLAN.md 同处 `downstream/`，上游永不创建该路径 → 零合并冲突。文档中的状态陈述截至撰写时：`downstream/` 两文件均为未跟踪状态、位于 `main` 分支，所有 git 操作待批（PLAN §11）。*
+## 13. 实现回写（M1/M2 后端落地后） / Implementation write-back
+
+本节是代码落地后对本文件的**纠偏**：下面每一条都是"代码已经是那样了，而本文其余部分还没跟上"。§4 各节只留指路句，规矩以本节为准（§10 变更控制的口径：规格落后于实现时，改规格并留痕，不悄悄改）。
+
+### 13.1 逐 agent 报告从四态补成六态
+
+§4.10(2) 与 §4.5 的四态只覆盖"**写出去之后**"的结局。判定表在**写之前**就会拒两类：`Routed`（协议不匹配、要经本地路由器）与 `Blocked`（官方卡 / 没有路由器 / 能力未登记）。把它们塞进 `SkippedDrift` 是撒谎 —— 那个状态的意思专指"没有覆盖你，因为你的手改更值钱"，而那两种情形一个字节都没碰过。
+
+- 现在是 `appliedLive / waitsUntilSwitch / skippedDrift / needsRouter / blocked / failed`（Rust `ApplyState`，serde camelCase），如实镜像 `decide::Outcome` 的三岔 + 三种写侧结局。
+- 每条非成功结局同时带 `reason`（机器码：`Reason::code()` 或 `service::reason::*`）与 `detail`（人读兜底文本，语言不保证跟随 UI 语言）。**界面渲染 `reason`，永远不翻译 `detail`** —— 这条补齐 §4.6 的"理由码 + i18n key"要求。
+- **待做的界面活**：§4.6 的扇出条 `⌁2 ◌1 ⚠1 ✗1` 要补两格。符号集合上限十二个（§4.6），仍在预算内；新字形进 §10 流程，且必须先过"本机有没有这个字形"的实测（§4.6 那次 `⏻`/`⭘` 量出来没有）。
+
+### 13.2 `AppError::PoolStillAssigned` → 前缀码
+
+`AppError` 定义在上游 `error.rs`，而 NFR-1 的五个受控触点已用满。落地成 `dao::STILL_ASSIGNED_CODE = "POOL_STILL_ASSIGNED"`：`delete_entry` 在 `unassign_all=false` 且仍被指派时返回以它开头的文本并带名单（`POOL_STILL_ASSIGNED: claude, codex`）。**前端按前缀分支，不自己数名字**。这是对 §4.5 那行签名的唯一偏离。
+
+### 13.3 "一次编辑扇出到每个持有者"今天有一个上限，原因在协议登记表
+
+`native_wires()` 今天只登记三个 agent，三者原生协议互不相同（claude=anthropic / codex=openai_responses / gemini=gemini_native），而一条池条目只有一个 `wire` 字段。**所以一条条目今天最多只有一个 agent 能直连**；多持有者扇出必然要等 T-25 的路由投影。测试 `no_wire_is_direct_for_two_registered_agents_today` 钉住这个登记表形状，将来登记宽一次它就会红。
+
+这不改需求，改的是"什么时候能真的演示 AC-11.1 的多 agent 扇出"：**T-25（路由投影）从"增强"升为 AC-11.1 多 agent 场景的前置条件**。里程碑层面 M2 的出口判据里凡是写着"多个 agent 同时收到"的，实现证据只能是"一个直连 + 其余显式 `needsRouter`"。
+
+### 13.4 `is_current` 不能读 `db.get_current_provider()`
+
+那是 `read_cache` 的 `get_or_load`（[providers.rs:336](../src-tauri/src/database/dao/providers.rs)），值可能来自本次保存之前，而缓存失效时机由上游掌握、不是我们能假设的。改为直接读刚写那一行的 `is_current` 列（`service::row_is_current`；那一列本来就是行属性，上游的 `set_current_provider` 就是 UPDATE 它）。这条对所有"我刚写完再读一次"的代码都成立，值得进 §9 风险登记册将来复查。
+
+### 13.5 建表不在启动路径上
+
+§4.8 原写"首次启动建表（关闭状态）"。实现改成**第一次真正调用 `pool_*` 写命令时** `schema::ensure`（幂等，只碰我们两张表 + 一个带前缀的 settings 键）。可见效果相同，但把"这条分支改动了用户的 `~/.cc-switch/cc-switch.db`"推迟到右栏真的可用为止 —— 在右栏画出来之前，本分支对那个库零写入。回滚口径不变（关开关 + 删两张表）。
+
+### 13.6 命令面：设计了 14 条，落地 11 条
+
+已落地：`pool_status / pool_set_enabled / pool_list_entries / pool_entry_holders / pool_providers_for_app / pool_create_entry / pool_update_entry / pool_delete_entry / pool_assign / pool_unassign / pool_decide`。
+
+`pool_decide(app_type, wire)` 取代 §4.5 里"按 `pool_id` 问判定"的写法：判定是纯函数，参数给协议串而不是库里的条目，于是**还没入库的新条目也能先问"这家能不能给 Codex 用"**，而且 kill switch 关闭、我们自己的表还没建时它照样能用。返回 `{outcome, canAssign, reasonCode, i18nKey}`，前端因此完全不需要知道 `Wire` 与 `AppSpec` 的存在。
+
+未落地（照 §4.5 原样待做，不算偏差）：`pool_retry_apply`（§4.10(4) 的逐 agent 重试）、`pool_detect_duplicates`、`pool_consolidate`（PLAN §4 的独立 opt-in 合并向导）。
+
+### 13.7 验证与工具链（A-7：状态陈述对齐仓库，不复述过程）
+
+> 逐日进度快照（今天做到哪、明确没做什么、需要人决定什么）在 [PROGRESS.md](PROGRESS.md)；本节只留**会被当作事实引用的验证结果**，不叙述过程。
+
+- `cargo test --lib downstream::` → **67 passed / 0 failed**
+- 全量 `cargo test --lib` → **5658 passed / 2 failed**：两个失败是本机 Windows 符号链接特权缺失（os error 1314，`codex_config::tests::resolve_catalog_rejects_symlink_escaping_config_dir`、`services::session_usage_grokbuild::tests::symlink_cycle_does_not_cause_stack_overflow`），单跑同样失败，与本分支无关
+- `cargo clippy --lib --tests` → `src/downstream` **零告警**；`cargo fmt --check` 干净
+- 前端一行未动，`pnpm typecheck` / `pnpm test:unit` 本批未跑（无前端改动）
+- 工具链：这台开发机原本没有 Rust。已在用户目录装 rustup / rustc（`%USERPROFILE%\.cargo\bin`，`--no-modify-path`，PATH 未改），所以以上都是**本地结果**：M0 的自有 CI 守卫 workflow 还没写，"CI 也绿"这句话现在还不能说
+
+**English**
+
+This section corrects the rest of the document against code that has already landed (commit `06b9391d1`, `src-tauri/src/downstream/`). **(13.1)** The per-agent report has six states, not four: `needsRouter` and `blocked` are refusals raised *before* any write, and folding them into `skippedDrift` would claim "we did not overwrite you because your edit outranks ours" in cases where no byte was touched. Every non-success outcome carries a machine `reason` code plus a human `detail` fallback; the UI renders the former and never translates the latter. The rail's fan-out strip therefore needs two more cells, still inside the twelve-glyph budget, and new glyphs must pass the local glyph-availability measurement first. **(13.2)** `AppError::PoolStillAssigned` became the `POOL_STILL_ASSIGNED` message prefix, because `AppError` lives in an upstream file and the five controlled touches are spent; the frontend branches on the prefix instead of counting names. **(13.3)** Only three agents are registered in `native_wires()`, each native to a different protocol, and a pool entry carries exactly one wire — so today at most **one** agent can hold an entry directly; multi-holder fan-out is gated on T-25 (routed projection), which is promoted from enhancement to a precondition of AC-11.1's multi-agent scenario. A test pins that registry shape so widening it trips loudly. **(13.4)** Never read `db.get_current_provider()` after writing: it is a cache `get_or_load` whose invalidation we do not own; read the `is_current` column of the row just written. **(13.5)** Our two tables are created on the first real `pool_*` write rather than at startup, so this branch performs zero writes to the user's `~/.cc-switch/cc-switch.db` until the rail can actually be used; rollback is unchanged. **(13.6)** Eleven of the fourteen designed commands exist; `pool_decide(app_type, wire)` replaces the pool_id-keyed form so an unsaved entry can be judged and so the command works while the switch is off; `pool_retry_apply`, `pool_detect_duplicates` and `pool_consolidate` remain to be built. **(13.7)** Verification: 67/67 module tests, 5658 passing crate-wide with 2 pre-existing Windows symlink-privilege failures, clippy clean on our directory, `cargo fmt` clean, no frontend changes so no pnpm gates run — and since the machine had no Rust toolchain until this session installed one user-local (PATH untouched), everything above is a **local** result: our own CI guard workflow is not written yet, so "CI is green" is not a claim we may make.
+
+---
+
+*本文与 PLAN.md 同处 `downstream/`，上游永不创建该路径 → 零合并冲突。文档中的状态陈述截至 2026-12-14：`downstream/` 文档与 `src-tauri/src/downstream/` 后端已在本地分支 `downstream` 上提交，远端 fork 已建但**这批提交尚未推送**（A-10：推送需人明确同意）。§13 是最近一次实现回写；此前"两文件未跟踪、位于 main 分支"的陈述已过时，按 §10 留痕更正。*

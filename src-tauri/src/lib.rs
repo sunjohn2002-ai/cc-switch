@@ -20,6 +20,8 @@ mod copilot_vscode;
 mod database;
 mod deeplink;
 mod desktop_app;
+// 下游分支自有功能（Provider Pool）。受控触点 1，见 downstream/DEV-PLAN.md §4.1。
+mod downstream;
 mod dsh_config;
 mod error;
 #[cfg(test)]
@@ -2060,6 +2062,20 @@ pub fn run() {
             commands::delete_daily_memory_file,
             commands::search_daily_memory_files,
             commands::open_workspace_directory,
+            // ─── 下游分支自有功能：Provider Pool ───
+            // 受控触点 1 的另一半（`mod downstream;` 在本文件顶部）。加性、末尾追加，
+            // 上游的命令一个都没动；见 downstream/DEV-PLAN.md §4.1 的受控触点登记表。
+            downstream::commands::pool_status,
+            downstream::commands::pool_set_enabled,
+            downstream::commands::pool_list_entries,
+            downstream::commands::pool_entry_holders,
+            downstream::commands::pool_providers_for_app,
+            downstream::commands::pool_create_entry,
+            downstream::commands::pool_update_entry,
+            downstream::commands::pool_delete_entry,
+            downstream::commands::pool_assign,
+            downstream::commands::pool_unassign,
+            downstream::commands::pool_decide,
         ]);
 
     let app = builder

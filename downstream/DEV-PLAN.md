@@ -40,7 +40,7 @@
 | N-1 | 不修改 `services/provider/` 下 19 个 editor / direct 模块 | 改动面 = fork 的合并地狱（PLAN §6） |
 | N-2 | 不修改 `providers` / `provider_endpoints` 表结构 | 投影层的前提 |
 | N-3 | 不进入 `SCHEMA_VERSION` 编号梯（当前 31） | 上游把版本号视为维护者专属（PLAN §10） |
-| N-4 | 不修改 `src/i18n/locales/*.json` 九份文件 | 18.8% 命中率，最贵热区（PLAN §5） |
+| N-4 | 不修改 `src/i18n/locales/*.json` 八份文件 | 18.8% 命中率，最贵热区（PLAN §5） |
 | N-5 | 不实现协议转换 | 上游本地路由已实现四向转换，重复实现即双倍维护 |
 | N-6 | 不实现系统 keyring 集成 | 推迟到 Pool 稳定后；v1 沿用现状（明文 SQLite） |
 | N-7 | 不实现多用户 / 并发写 / 远程协作 | 桌面单用户应用 |
@@ -71,7 +71,7 @@
 | FR-4 | 不可指派时置灰并说明原因 | PLAN §6 | 理由码枚举齐备，每种有 i18n key 与测试 |
 | FR-5 | 扇出可见 + 修改 Key/URL 前显示受影响 agent 清单 | PLAN §6 安全语义 2 | 改动前必须出现"正被 N 个 agent 使用"确认，可取消 |
 | FR-6 | 撤销指派不删凭据 | PLAN §6 安全语义 1 | 撤销后 `provider_pool` 行仍在，重新指派即恢复 |
-| FR-7 | 右侧栏 UI + 拖拽指派 | PLAN §6 | 左栏选 agent 即切换指派上下文；拖入=指派、拖出=撤销 |
+| FR-7 | 右栏=池、中栏=池的子集视图；指派三档（图标点击 / 拾取-点选 / 拖放）与收回 | PLAN §6 · mockup v0.2 | 三档均可纯键盘完成；收回不删凭据；`＋ Add` 只存在于池头 |
 | FR-8 | 存量重复配置收拢向导（不自动） | PLAN §6 | 默认不勾选；逐组确认；收拢前自动 `create_db_backup` |
 | FR-9 | 导出脱敏 | PLAN §6 凭据集中 | 导出文件默认不含 pool key，需显式勾选 |
 | FR-10 | 单一事实源 | 用户原始需求 | 同一供应商跨 agent 的 key/URL 在库中只有一份权威值 |
@@ -118,7 +118,7 @@ AC-10.1 Given 任意时刻 pool 功能被关闭（kill switch）
 
 Every requirement has an ID, a source and acceptance criteria; commits and PRs must cite an FR/NFR ID — no ID, no code ([§8 A-1](#8-ai-协作开发规范--ai-assisted-development-norms)).
 
-FR-1 pool CRUD (agent-agnostic credential) · FR-2 assign a pool entry to any agent (one key, ≥3 agents live) · FR-3 auto-route on protocol mismatch, full decision table with table-driven tests · FR-4 grey out impossible assignments with an enumerated reason code + i18n key + test · FR-5 blast radius visible and confirmed before changing key/URL · FR-6 unassigning never deletes the credential · FR-7 right rail + drag-to-assign (drop=assign, drag-out=unassign) · FR-8 duplicate-consolidation wizard, off by default, per-group confirm, `create_db_backup` first · FR-9 exports redact pool keys unless explicitly opted in · FR-10 single source of truth: one authoritative key/URL per vendor across agents.
+FR-1 pool CRUD (agent-agnostic credential) · FR-2 assign a pool entry to any agent (one key, ≥3 agents live) · FR-3 auto-route on protocol mismatch, full decision table with table-driven tests · FR-4 grey out impossible assignments with an enumerated reason code + i18n key + test · FR-5 blast radius visible and confirmed before changing key/URL · FR-6 unassigning never deletes the credential · FR-7 the right rail is the pool and the centre column is a subset view of it, with assignment offered at three tiers — chip toggle, pick-and-click, drag — all keyboard-equivalent, revoke never deleting the credential, and `＋ Add` living only in the pool header · FR-8 duplicate-consolidation wizard, off by default, per-group confirm, `create_db_backup` first · FR-9 exports redact pool keys unless explicitly opted in · FR-10 single source of truth: one authoritative key/URL per vendor across agents.
 
 NFR-1 upstream-mergeability: ≥90% of our code in new files, ≤5 upstream files touched and all additively (counted at M1 exit). NFR-2 crash safety: assignment must reuse the existing live write lock and pre-write intent log — no bespoke write path. NFR-3 projection is idempotent (property test, byte-identical on re-run). NFR-4 kill switch restores pre-feature behavior exactly (AC-10.1). NFR-5 assign/unassign are local-only, target P95 < 300 ms, overruns are defects. NFR-6 byte-level rollback available via existing `create_db_backup`. NFR-7 all integration tests run under a temporary HOME, never touching `~/.cc-switch/`.
 
@@ -138,7 +138,7 @@ The five Given/When/Then scenarios above (AC-2.1, AC-4.1, AC-6.1, AC-8.1, AC-10.
 | I-2 | `project(pool, assignments)` 对同一输入产生同一结果（幂等、无隐藏状态） | 属性测试 |
 | I-3 | Pool **永不直接写客户端配置文件**；生效必须经既有 `sync_current_to_live(state)`（[live.rs:1049](../src-tauri/src/services/provider/live.rs)） | 单测断言：指派后走该函数才产生 live 变更 |
 | I-4 | 自有表不进 `SCHEMA_VERSION` 梯 | CI 守卫（PLAN §5 规则 4） |
-| I-5 | `src/i18n/locales/*.json` 九份文件 diff 恒为空 | CI 守卫：`git diff --quiet -- src/i18n/locales` |
+| I-5 | `src/i18n/locales/*.json` 八份文件 diff 恒为空 | CI 守卫：`git diff --quiet -- src/i18n/locales` |
 | I-6 | 自有代码 ≥90% 落在新增文件 | M1 出口按 LOC 核算 |
 | I-7 | 删除池条目不得级联影响任何 agent 的既有 live 配置 | 集成测试：删池后客户端文件字节不变 |
 | I-8 | 前端 `APP_SPECS` 与后端 `AppType::spec()` 一致性测试必须为绿 | 复用上游既有 `frontend_parity_tests.rs` + `tests/config/appSpecs.json` |
@@ -148,7 +148,7 @@ The five Given/When/Then scenarios above (AC-2.1, AC-4.1, AC-6.1, AC-8.1, AC-10.
 
 Invariants outrank schedule; a PR that breaks one is not merged.
 
-I-1 Pool writes only **rows** of `providers`, never its schema. I-2 `project(pool, assignments)` is a pure function of its inputs (idempotent, no hidden state), enforced by a property test. I-3 Pool **never writes client config files directly** — effects must go through the existing `sync_current_to_live(state)` at [live.rs:1049](../src-tauri/src/services/provider/live.rs); a unit test asserts that live changes only appear via that path. I-4 our tables stay out of the `SCHEMA_VERSION` ladder, CI-guarded. I-5 the nine `src/i18n/locales/*.json` files always have an empty diff, CI-guarded. I-6 ≥90% of our code lives in new files, counted by LOC at M1 exit. I-7 deleting a pool entry never cascades into any agent's existing live config (integration test: client files byte-identical after delete). I-8 the frontend `APP_SPECS` / backend `AppType::spec()` parity test stays green — reuse upstream's existing `frontend_parity_tests.rs` and `tests/config/appSpecs.json`. I-9 with the Pool disabled or its data corrupted, existing provider switching still works.
+I-1 Pool writes only **rows** of `providers`, never its schema. I-2 `project(pool, assignments)` is a pure function of its inputs (idempotent, no hidden state), enforced by a property test. I-3 Pool **never writes client config files directly** — effects must go through the existing `sync_current_to_live(state)` at [live.rs:1049](../src-tauri/src/services/provider/live.rs); a unit test asserts that live changes only appear via that path. I-4 our tables stay out of the `SCHEMA_VERSION` ladder, CI-guarded. I-5 the eight `src/i18n/locales/*.json` files always have an empty diff, CI-guarded. I-6 ≥90% of our code lives in new files, counted by LOC at M1 exit. I-7 deleting a pool entry never cascades into any agent's existing live config (integration test: client files byte-identical after delete). I-8 the frontend `APP_SPECS` / backend `AppType::spec()` parity test stays green — reuse upstream's existing `frontend_parity_tests.rs` and `tests/config/appSpecs.json`. I-9 with the Pool disabled or its data corrupted, existing provider switching still works.
 
 ---
 
@@ -259,13 +259,36 @@ pool_consolidate(groups, keys) -> Report   pool_set_enabled(bool) / pool_get_ena
 
 前端对应 `src/lib/api/pool.ts`（invoke 封装）与 `src/lib/query/pool.ts`（Query key 与失效策略），沿用现有 `src/lib/api/providers.ts` + `src/lib/query/` 的分层，不新造范式。
 
-### 4.6 UI 状态
+### 4.6 UI 状态（v0.2 界面稿定型，见 [mockups/provider-pool-rail.html](mockups/provider-pool-rail.html)）
 
-- 折叠态 56px 图标列，展开态 320–380px；状态存 `settings`，不进 localStorage
-- 指派上下文 = 左栏当前 agent；rail 顶部显示「指派到：<agent> · <模式>」
-- 拖拽复用现有 `@dnd-kit`；拖入合法 agent 高亮，非法目标显示理由码 tooltip
-- 关键状态：空态 / 全指派 / 部分指派 / DRIFT / Pool 关闭 —— 五态各有文案
-- 破坏性确认：FR-5 的扇出确认必须显示**具体 agent 名清单**，不接受"确定吗"式泛化文案
+**三区职责**
+
+| 区 | 内容 | 归属 |
+| --- | --- | --- |
+| 右栏 Provider Pool | 全部池条目，与 agent 无关；**唯一的 `＋ Add` 入口** | 池 |
+| 中栏 Assigned to `<agent>` | 池的**子集视图**：分派给当前 agent 的那几条 | 派生，不可在此新增 |
+| 左栏 agent | 指派目标，承接拖放与拾取-点选 | 上游既有 |
+
+- **子集关系必须写出来**：中栏标题为 `Assigned to <agent> — N of M pooled entries`，并给出分母；`Show not assigned (M-N)` 开关打开时在**同一列表**内以灰显行渲染补集，行上直接给 `＋ Assign to <agent> · direct / via router`。子集与补集同屏，避免在两栏之间来回找。
+- **不可入池项单独分组**：官方订阅卡不走本地路由，**不入池**；中栏以 `NOT POOLABLE — OFFICIAL SIGN-IN` 分组呈现，只提供 `Manage in Auth Center` 跳转，不提供添加。中栏因此严格说是「池子集 ＋ 不可入池的官方卡」，规格与界面都按此陈述，不假装它是纯子集。
+- **指派三档**，按顺手程度排序，全部要求键盘等价：
+  1. **点一下**：池行上的 agent 图标即开关，点=分派、再点=收回（单 agent，最常用）
+  2. **拾取-点选**：`Space` 拾取池行 → 左栏 agent 成为目标并**预先**预告判定（direct / via router / no router / launch-only）→ 连点多家 → `Esc` 释放
+  3. **拖放**：拖到 agent 即分派；拖到收回条即收回。非法目标显示理由码，松手不生效
+- **收回的视觉纪律**：拖出目标一律写作 `UNASSIGN — credential kept in pool`，**禁止**垃圾桶图标；删除池条目是独立的显式动作，不能由拖拽触发（FR-6 / I-7）
+- 每次分派/收回产生可独立撤销的 Undo toast；不打断操作流
+- 折叠态 56px 图标列，展开态 320–400px；状态存 `settings`，不进 localStorage。折叠后仍显示条目数、`＋ Add`、以及按当前 agent 汇总的 `✓` 已分派 / `＋` 可分派 / `!` 漂移
+- 指派上下文 = 左栏当前 agent；rail 顶部显示 `Assigning to: <agent> · <mode>`
+- 拖拽复用现有 `@dnd-kit`
+- 关键状态：空态（含 `Consolidate existing…`）/ 全部已分派 / 部分分派 / DRIFT（两出口：Absorb into override 或 Discard local edit，不猜意图）/ Pool 关闭 —— 五态各有文案
+- 例外入口降级：`Add agent-local entry (not pooled)…` 只作为中栏底部的次级链接存在。**v0.1 中栏那个「＋ 添加供应商」二分按钮取消** —— 添加只在池头发生，"入不入池"这个分支就不再存在
+- 破坏性确认：FR-5 的扇出确认必须显示**具体 agent 名清单**，不接受"确定吗"式泛化文案；收回对话框默认勾选且灰显 `Credential kept in pool — no key is deleted`
+- 界面文案一律英文进代码，i18n key 走自有 bundle；**任何计数（分母/分子）必须来自同一次查询**，避免"3 of 12"与"9 not assigned"互相打架
+- **子集视图的落点（实测后定型）**：上游 `ProviderList.tsx` 渲染的**本来就是该 agent 的 providers**，投影落地后它天然就是子集——无需改写。要补的只有两样：顶部的 `N of M` 计数条 与 下方的补集区块。二者都由我们在 `App.tsx` 的 `renderProviderList()`（实测位于 `App.tsx:1684`）**包一层** `<PoolAssignedView>` 实现，`ProviderList.tsx` **零 diff**。
+  - 为什么不进 `ProviderList.tsx`：近 800 次提交内 `App.tsx` 27 次、`ProviderList.tsx` 15 次、`AddProviderDialog.tsx` 11 次 —— 中栏卡片是高频演化区，把补集逻辑塞进去等于把"计数条"挂到冲突面上；而包一层只增加已有的受控触点（T-31 已经改 `App.tsx`，不新增上游文件）
+  - 代价与边界：包一层意味着补集区块的灰显行由我们自绘（不与上游卡片同构），因此补集行**只承载"指派"这一个动作**，不复制配额页脚、故障转移徽标等上游卡片细节 —— 那些只在真卡片（已指派项）上出现，由上游自己维护
+  - kill switch 关闭时该包装层直接渲染 `<ProviderList>`，不插入任何 DOM（NFR-4 / AC-10.1）
+
 
 ### 4.7 安全规格
 
@@ -304,7 +327,7 @@ pool_consolidate(groups, keys) -> Report   pool_set_enabled(bool) / pool_get_ena
 | 属性 | NFR-3 投影幂等：随机 pool/assignment 重放两次比对 | quickcheck 风格属性测试 |
 | 集成 | 指派→`sync_current_to_live`→临时 HOME 下客户端文件断言；I-7 删池字节不变 | Rust + 临时 HOME（NFR-7） |
 | 契约 | I-8 AppSpec 前后端一致 | 复用 `frontend_parity_tests.rs` + 重新生成 `tests/config/appSpecs.json` |
-| 前端 | rail 五态、拖拽合法性、扇出确认 | vitest + Testing Library + msw |
+| 前端 | rail 五态、三档指派（含纯键盘路径）、拖放合法性、扇出与收回确认 | vitest + Testing Library + msw |
 | 守卫 | I-4 / I-5（locale 零 diff、schema 梯零 diff） | 自有 CI job |
 | 手工 | AC-2.1 / 4.1 / 6.1 / 8.1 / 10.1 | 真机清单，M 出口逐条签核 |
 
@@ -320,7 +343,11 @@ pool_consolidate(groups, keys) -> Report   pool_set_enabled(bool) / pool_get_ena
 
 **4.5 Command surface** — thirteen snake_case `pool_*` commands as listed; frontend mirrors them through `pool.ts` api + query modules, reusing the repo's existing api/query split rather than inventing a new pattern.
 
-**4.6 UI states** — collapsed 56px icon column / expanded 320–380px, persisted in `settings`; assignment context equals the selected left-rail agent; reuse `@dnd-kit`, illegal drop targets show a reason-code tooltip; five states (empty / all-assigned / partially-assigned / DRIFT / Pool-off) each with copy; destructive confirmations must list **concrete agent names**, never a generic "are you sure".
+**4.6 UI states** — fixed by mockup v0.2 ([mockups/provider-pool-rail.html](mockups/provider-pool-rail.html)). Three zones, three jobs: the **right rail is the pool** (agent-agnostic, and the **only `＋ Add` entry point**); the **centre column is a subset view of the pool** — the entries assigned to the selected agent, never a place to create; the **left rail is the assign target**. The subset relation is stated in words: `Assigned to <agent> — N of M pooled entries`, and a `Show not assigned (M−N)` toggle renders the complement inline in the same list as greyed rows carrying `＋ Assign to <agent> · direct / via router`, so subset and complement sit on one screen instead of two columns. Non-poolable official sign-in cards get their own `NOT POOLABLE — OFFICIAL SIGN-IN` group offering only `Manage in Auth Center`; the centre is therefore "pool subset plus non-poolable official cards", and the spec says so rather than pretending it is a pure subset.
+
+Assignment has three tiers, all keyboard-equivalent: **(1) click** — the agent chips on a pool row are the toggle, click to assign and click again to revoke; **(2) pick-and-click** — `Space` picks up a row, the left rail becomes targets that **pre-declare** the verdict (direct / via router / no router / launch-only), click several agents, `Esc` releases; **(3) drag** — drop on an agent to assign, drop on the revoke bar to unassign, illegal targets show the reason code and do not fire on release. The revoke affordance is always labelled `UNASSIGN — credential kept in pool` and **never** a trash icon; deleting a pool entry is a separate explicit action that no drag can trigger (FR-6 / I-7). Every assign and revoke emits an independently undoable toast.
+
+Collapsed 56px icon column / expanded 320–400px, persisted in `settings`; collapsed keeps the entry count, `＋ Add` and a per-current-agent roll-up of `✓` assigned / `＋` available / `!` drift. Assignment context equals the selected left-rail agent, shown as `Assigning to: <agent> · <mode>`; drag reuses `@dnd-kit`. Five states each with copy: empty (offering `Consolidate existing…`), all-assigned, partially-assigned, DRIFT (two exits — absorb into the agent override or discard the local edit — we never guess intent), pool-off. The agent-local exception is demoted to a secondary `Add agent-local entry (not pooled)…` link at the bottom of the centre column; **the v0.1 centre-column "add provider" split button is cancelled**, since adding only happens in the pool header and the "pooled or not" branch no longer exists. Destructive confirmations must list **concrete agent names**, never a generic "are you sure"; the unassign dialog shows `Credential kept in pool — no key is deleted` pre-checked and greyed. UI copy is English in code through our own i18n bundle, and **every count (numerator and denominator) must come from one query** so that "3 of 12" cannot contradict "9 not assigned".
 
 **4.7 Safety — T-03 resolved, and it overturns the original assumption.** The blast-radius confirm lists names and counts. The export path is `export_config_to_file` → `db.export_sql()` → `export_sql_string()` → `dump_sql(&snapshot, &[])`: a **full SQL dump with zero redaction** ([backup.rs:201-221](../src-tauri/src/database/backup.rs)); its only protection today is the `0600` file mode from `atomic_write_private` (tested by `export_sql_sets_private_0600_permissions`) — it protects the file mode, not the contents. Sync and backup carry keys too: WebDAV and S3 share `build_local_snapshot` ([sync_protocol.rs:384-394](../src-tauri/src/services/sync_protocol.rs)) → `export_sql_string_for_sync()` → `dump_sql(_, SYNC_SKIP_TABLES)`, and that skip list covers only seven local-state tables (logs / health / rollups / dedup, [backup.rs:145-153](../src-tauri/src/database/backup.rs)) — `providers` and `settings` are inside the sync payload; `create_db_backup` copies the `.db` file outright. **Not redacting sync is correct design**: without credentials a new device cannot restore, which is the whole point of those paths. Therefore (a) keep `provider_pool` / `provider_assignment` **inside** the sync scope — cross-device vendor sync is the requirement; (b) FR-9 **extends `dump_sql`'s existing `skip_tables` mechanism to value-level substitution** (rewrite `api_key` to a placeholder in the in-memory snapshot) rather than building a second export path, which may shrink T-42 below 2d; (c) encryption is existing but **optional** — `encrypt_artifact_for_upload` uploads **in plaintext when `settings.encryption_key` is empty** ([sync_protocol.rs:161-173](../src-tauri/src/services/sync_protocol.rs)). That is upstream's status quo, not something this feature introduces, but the Pool concentrates credentials, so enabling the Pool with an empty `encryption_key` must prompt the user to set a sync encryption key first. Precedent: `UniversalProvider.apiKey` already leaves via the sync path inside the `settings` blob today — pooling is not the first instance, only a larger one. Fixtures use hand-written fake keys, never data pulled from `~/.cc-switch/cc-switch.db`.
 
@@ -357,10 +384,11 @@ pool_consolidate(groups, keys) -> Report   pool_set_enabled(bool) / pool_get_ena
 | T-23 | 协议不匹配挂路由 | T-21 | 新增 | M | 2.5d | AC-4.1 + Routed 路径真机通 |
 | **M3** | **P2 右栏 UI**（受 D-1 门） | | | | | |
 | T-30 | `ProviderPoolRail` 骨架 + 五态 | T-21 | 新增 | M | 2d | 五态截图入 PR |
-| T-31 | `App.tsx` 挂载（受控触点 2） | T-30 | **改1处** | S | 0.5d | 折叠态不遮挡现有布局 |
-| T-32 | 拖拽指派 / 拖出撤销 | T-30 | 新增 | M | 2d | 非法目标显示理由码 |
+| T-31 | `App.tsx` 挂载 rail 与 `PoolAssignedView`（受控触点 2） | T-30,T-35 | **改1处** | S | 0.5d | 折叠态不遮挡现有布局；Pool 关闭时零插入 DOM |
+| T-32 | 指派三档（chip 开关 / 拾取-点选 / 拖放）＋ 收回 | T-30 | 新增 | L | 3d | 三档均可纯键盘完成；非法目标显示理由码 |
 | T-33 | 扇出确认对话框 | T-22,T-30 | 新增 | S | 1d | AC-2.1 文案含具体 agent 名 |
-| T-34 | 自有 i18n bundle（`addResourceBundle`） | T-30 | 新增 | S | 1d | I-5 守卫绿（九份 locale 零 diff） |
+| T-34 | 自有 i18n bundle（`addResourceBundle`） | T-30 | 新增 | S | 1d | I-5 守卫绿（八份 locale 零 diff） |
+| T-35 | `PoolAssignedView`：计数条 + 补集灰显区 | T-21 | 新增 | M | 1.5d | `git diff` 证明 `ProviderList.tsx` 零改动；计数与分母同源 |
 | **M4** | **P3 收拢与安全** | | | | | |
 | T-40 | 重复检测启发式（URL+Key 归一化） | T-11 | 新增 | M | 2d | 假阳性样本入测试 |
 | T-41 | 收拢向导 UI + 自动备份 | T-40 | 新增 | L | 3d | AC-8.1（默认不勾选） |
@@ -371,7 +399,7 @@ pool_consolidate(groups, keys) -> Report   pool_set_enabled(bool) / pool_get_ena
 
 Estimates are **rough human-days excluding review and upstream-sync overhead**; S/M/L/XL are relative sizes. The "layer" column is what reviewers read first — it marks whether a task touches an upstream-tracked file at all.
 
-M0 lays the guardrails before any feature code: CI guards for I-4/I-5 (T-02 must go red when someone edits a locale file), the T-1 verification of redaction on the sync/export paths (T-03), and the kill switch threaded through both read and write (T-04 → AC-10.1). M1 is the pure-function core — schema (idempotent on second launch), DAOs, `decide()` with all five reason codes covered, `project()` with the I-2 property test, drift fingerprinting, and a temporary-HOME integration harness (NFR-7). M2 exposes thirteen commands and wires assignment through `sync_current_to_live` under the I-3 assertion. M3 (gated on D-1) builds the rail, mounts it, adds drag-to-assign, the blast-radius dialog and our own i18n bundle. M4 does duplicate detection with false-positive fixtures, the opt-in consolidation wizard, export redaction, and finally retires `UniversalProviderPanel`'s entry point while keeping its data and struct for at least one major version.
+M0 lays the guardrails before any feature code: CI guards for I-4/I-5 (T-02 must go red when someone edits a locale file), the T-1 verification of redaction on the sync/export paths (T-03), and the kill switch threaded through both read and write (T-04 → AC-10.1). M1 is the pure-function core — schema (idempotent on second launch), DAOs, `decide()` with all five reason codes covered, `project()` with the I-2 property test, drift fingerprinting, and a temporary-HOME integration harness (NFR-7). M2 exposes thirteen commands and wires assignment through `sync_current_to_live` under the I-3 assertion. M3 (gated on D-1) builds the rail, wraps the agent page in `PoolAssignedView` (count strip plus greyed complement, with `ProviderList.tsx` left byte-identical), adds the three assignment tiers and the unassign affordance, the blast-radius dialog and our own i18n bundle. M4 does duplicate detection with false-positive fixtures, the opt-in consolidation wizard, export redaction, and finally retires `UniversalProviderPanel`'s entry point while keeping its data and struct for at least one major version.
 
 Only five tasks touch upstream files at all: T-20 (`lib.rs`), T-31 (`App.tsx`), T-42 (export path), T-43 (`AddProviderDialog.tsx`), plus conditional `AppSpec` appends — which is how NFR-1 and I-6 are held.
 

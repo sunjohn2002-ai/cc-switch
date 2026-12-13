@@ -3,205 +3,183 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>CC Switch 下游 · 供应商池右栏 界面稿 / Provider Pool Rail Mockup</title>
+<title>CC Switch downstream · Provider Pool Rail mockup v0.2</title>
 <style>
 :root{
-  --bg:#0e1013; --panel:#15181c; --card:#1b1f24; --card2:#20252b;
-  --line:#272c32; --line2:#333a42;
-  --fg:#dfe3e8; --fg2:#9aa4af; --fg3:#6b747f;
-  --accent:#ff6a2b; --ok:#3fb950; --warn:#d99a2b; --err:#f85149;
-  --blue:#58a6ff; --purple:#bc8cff; --pink:#ec6cb9; --teal:#39c5cf;
-  --rail:372px;
-  --mono:ui-monospace,"SFMono-Regular",Consolas,monospace;
+  --bg:#0e1013;--panel:#15181c;--card:#1b1f24;--card2:#20252b;
+  --line:#272c32;--line2:#333a42;
+  --fg:#dfe3e8;--fg2:#9aa4af;--fg3:#6b747f;
+  --accent:#ff6a2b;--ok:#3fb950;--warn:#d99a2b;--err:#f85149;
+  --blue:#58a6ff;--purple:#bc8cff;--pink:#ec6cb9;--teal:#39c5cf;
+  --rail:392px;--mono:ui-monospace,"SFMono-Regular",Consolas,monospace;
 }
 *{box-sizing:border-box}
 body{margin:0;background:#08090b;color:var(--fg);
-  font:13px/1.5 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;padding:26px 0 60px}
-h2.frame{max-width:1420px;margin:34px auto 10px;font-size:14px;color:var(--fg2);font-weight:600}
-h2.frame span{color:var(--fg3);font-weight:400}
-.hdr{max-width:1420px;margin:0 auto 18px}
+  font:13px/1.5 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;padding:26px 0 70px}
+.hdr{max-width:1440px;margin:0 auto 16px}
 .hdr h1{font-size:17px;margin:0 0 6px}
-.hdr p{margin:2px 0;color:var(--fg3);font-size:12px;max-width:1000px}
-.hdr code{font-family:var(--mono);color:var(--fg2)}
+.hdr p{margin:2px 0;color:var(--fg3);font-size:12px;max-width:1040px}
+h2.frame{max-width:1440px;margin:36px auto 10px;font-size:14px;color:var(--fg2);font-weight:600}
+h2.frame span{color:var(--fg3);font-weight:400}
+.note{max-width:1440px;margin:10px auto 0;border:1px solid #2b3f5c;background:#0f1721;color:#a9c8ea;
+  border-radius:8px;padding:9px 12px;font-size:11.5px;line-height:1.65}
+.note b{color:#cfe3fa}
+.note code{font-family:var(--mono);font-size:10.5px}
+.warnbar{max-width:1440px;margin:10px auto 0;border:1px solid #4d3a12;background:#241c08;color:#cbb27f;
+  border-radius:8px;padding:9px 12px;font-size:11.5px}
+.warnbar code{font-family:var(--mono)}
+code{font-family:var(--mono)}
 
-/* ---------- 窗口外框 ---------- */
-.win{max-width:1420px;margin:0 auto;border:1px solid var(--line2);border-radius:10px;overflow:hidden;
-  display:grid;grid-template-columns:230px minmax(0,1fr) var(--rail);background:var(--bg);
+.win{max-width:1440px;margin:0 auto;border:1px solid var(--line2);border-radius:10px;overflow:hidden;
+  display:grid;grid-template-columns:216px minmax(0,1fr) var(--rail);background:var(--bg);
   box-shadow:0 18px 48px rgba(0,0,0,.5)}
-.win.collapsed{grid-template-columns:230px minmax(0,1fr) 56px}
-.win.noRail{grid-template-columns:230px minmax(0,1fr)}
-
-/* ---------- 左栏 ---------- */
-.side{background:#101317;border-right:1px solid var(--line);padding:10px 0 0;min-height:660px;display:flex;flex-direction:column}
-.side .brand{display:flex;align-items:center;gap:8px;padding:6px 14px 14px;font-weight:600}
-.logo{width:16px;height:16px;border-radius:50%;
-  background:conic-gradient(from 20deg,#ff6a2b,#ffb400,#ff6a2b);flex:none}
+.side{background:#101317;border-right:1px solid var(--line);padding:10px 0 0;display:flex;flex-direction:column}
+.brand{display:flex;align-items:center;gap:8px;padding:6px 14px 12px;font-weight:600}
+.logo{width:16px;height:16px;border-radius:50%;background:conic-gradient(from 20deg,#ff6a2b,#ffb400,#ff6a2b);flex:none}
 .nav{display:flex;flex-direction:column;gap:1px;padding:0 8px}
-.nav a{display:flex;align-items:center;gap:9px;padding:6px 8px;border-radius:6px;color:var(--fg2);text-decoration:none}
+.nav a{display:flex;align-items:center;gap:9px;padding:5px 8px;border-radius:6px;color:var(--fg2);text-decoration:none;font-size:12.5px}
 .nav a.on{background:var(--card2);color:var(--fg)}
-.nav a:hover:not(.on){background:#171b20}
-.nav .grp{margin-top:12px;padding:0 8px}
-.nav hr{border:0;border-top:1px solid var(--line);margin:12px 6px}
-.dot{width:14px;height:14px;border-radius:4px;flex:none;display:grid;place-items:center;
-  font-size:8px;font-weight:700;color:#0b0d10;background:var(--fg3)}
+.nav .grp{display:flex;flex-direction:column;gap:1px;padding:0 8px}
+.nav hr{border:0;border-top:1px solid var(--line);margin:11px 6px}
+.dot{width:14px;height:14px;border-radius:4px;flex:none;display:grid;place-items:center;font-size:8px;font-weight:700;color:#0b0d10;background:var(--fg3)}
 .tag{margin-left:auto;font-size:10px;padding:1px 5px;border-radius:4px;background:#1f3a2a;color:var(--ok)}
-.foot{margin-top:auto;display:flex;justify-content:space-between;padding:10px 16px;color:var(--fg3);border-top:1px solid var(--line)}
+.foot{margin-top:auto;display:flex;justify-content:space-between;padding:9px 15px;color:var(--fg3);border-top:1px solid var(--line);font-size:12px}
 
-/* ---------- 中栏 ---------- */
 .main{min-width:0;display:flex;flex-direction:column}
 .top{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line)}
-.top .ttl{font-size:16px;font-weight:600}
-.pill{font-size:11px;padding:2px 8px;border-radius:20px;border:1px solid var(--line2);color:var(--fg2);
-  display:inline-flex;align-items:center;gap:5px}
-.pill i{width:6px;height:6px;border-radius:50%;background:var(--ok);display:inline-block}
+.ttl{font-size:16px;font-weight:600}
+.pill{font-size:11px;padding:2px 8px;border-radius:20px;border:1px solid var(--line2);color:var(--fg2);display:inline-flex;align-items:center;gap:5px}
+.pill i{width:6px;height:6px;border-radius:50%;background:var(--ok)}
 .spacer{flex:1}
-.btn{font-size:12px;padding:5px 11px;border-radius:6px;border:1px solid var(--line2);background:var(--card);color:var(--fg2)}
+.btn{font-size:12px;padding:5px 11px;border-radius:6px;border:1px solid var(--line2);background:var(--card);color:var(--fg2);white-space:nowrap}
 .btn.primary{background:var(--accent);border-color:transparent;color:#12140f;font-weight:600}
+.btn.sm{padding:2px 8px;font-size:11px}
 .tabs{display:flex;gap:6px;padding:12px 16px 0}
 .tab{font-size:12px;padding:5px 12px;border-radius:6px;color:var(--fg3);border:1px solid transparent}
 .tab.on{background:var(--card2);color:var(--ok);border-color:#26402f}
-.banner{margin:12px 16px 0;border:1px solid #4d3a12;background:#241c08;border-radius:8px;padding:10px 12px;color:#e8cf9a}
+.banner{margin:12px 16px 0;border:1px solid #4d3a12;background:#241c08;border-radius:8px;padding:10px 12px;color:#e8cf9a;font-size:12px}
 .banner b{color:#f2d9a0}
 .banner small{display:block;color:#b39a63;font-size:11px;margin-top:3px}
 
-.projnote{margin:12px 16px 0;display:flex;align-items:center;gap:8px;font-size:11px;color:var(--fg3)}
-.projnote b{color:var(--fg2);font-weight:500}
-.list{padding:10px 16px 16px;display:flex;flex-direction:column;gap:8px;overflow:hidden}
-.pc{background:var(--card);border:1px solid var(--line);border-radius:9px;padding:11px 13px;
-  display:flex;align-items:center;gap:11px}
-.pc.active{border-color:#24512f;background:linear-gradient(90deg,#12251a 0%,var(--card) 42%)}
+.sub{margin:12px 16px 0;border:1px solid var(--line);border-radius:9px;background:#12161a}
+.sub .h{display:flex;align-items:center;gap:10px;padding:9px 12px}
+.sub .h b{font-size:12.5px}
+.sub .h .of{font-size:11px;color:var(--fg3)}
+.sub .h .arrow{color:#7fb0e8}
+.tgl{margin-left:auto;display:flex;align-items:center;gap:7px;font-size:11px;color:var(--fg2)}
+.sw{width:26px;height:15px;border-radius:20px;background:#2b3138;position:relative;flex:none;display:inline-block}
+.sw:after{content:"";position:absolute;top:2px;left:2px;width:11px;height:11px;border-radius:50%;background:#8b949e}
+.sw.on{background:#24512f}.sw.on:after{left:13px;background:var(--ok)}
+.sub .hint{border-top:1px solid var(--line);padding:7px 12px;font-size:11px;color:var(--fg3);line-height:1.5}
+.sect{padding:12px 16px 4px;font-size:11px;color:var(--fg3);display:flex;align-items:center;gap:8px}
+.sect:after{content:"";flex:1;height:1px;background:var(--line)}
+.list{padding:6px 16px 14px;display:flex;flex-direction:column;gap:8px}
+.pc{background:var(--card);border:1px solid var(--line);border-radius:9px;padding:10px 13px;display:flex;align-items:center;gap:11px}
+.pc.active{border-color:#24512f;background:linear-gradient(90deg,#12251a,#1b1f24 42%)}
+.pc.ghosted{background:#14171b;border-style:dashed;opacity:.85}
 .pc .nm{font-weight:600;font-size:13px;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .pc .url{color:var(--fg3);font-size:11px;margin-top:2px;font-family:var(--mono)}
-.src{font-size:9.5px;padding:1px 5px;border-radius:4px;border:1px solid var(--line2);color:var(--fg3)}
-.src.pool{border-color:#2b3f5c;color:#7fb0e8}
-.off{font-size:10px;padding:1px 6px;border-radius:4px;background:#20262d;color:var(--fg3)}
 .acts{margin-left:auto;display:flex;gap:6px;color:var(--fg3);align-items:center}
-.acts svg{width:14px;height:14px}
 .routing{font-size:11px;color:var(--ok);display:flex;align-items:center;gap:5px}
 .routing i{width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.src{font-size:9.5px;padding:1px 5px;border-radius:4px;border:1px solid #2b3f5c;color:#7fb0e8;font-weight:400}
+.src.local{border-color:var(--line2);color:var(--fg3)}
 
-/* ---------- 右栏：供应商池 ---------- */
-.rail{background:#101317;border-left:1px solid var(--line);display:flex;flex-direction:column;min-width:0;min-height:660px}
-.rail>header{padding:11px 12px 9px;border-bottom:1px solid var(--line)}
-.rail .rt{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px}
-.rail .rt .x{margin-left:auto;color:var(--fg3);cursor:default}
-.ctx{margin-top:9px;background:var(--card);border:1px solid var(--line2);border-radius:8px;padding:7px 9px}
+.rail{background:#101317;border-left:1px solid var(--line);display:flex;flex-direction:column}
+.rail>header{padding:10px 11px 9px;border-bottom:1px solid var(--line)}
+.rh{display:flex;align-items:center;gap:8px}
+.rh .t{font-weight:600;font-size:13px}
+.rh .c{font-size:10.5px;color:var(--fg3)}
+.rh .x{color:var(--fg3)}
+.ctx{margin-top:8px;background:var(--card);border:1px solid var(--line2);border-radius:8px;padding:7px 9px}
 .ctx .l1{display:flex;align-items:center;gap:7px;font-size:12px}
 .ctx .l1 b{font-weight:600}
 .ctx .mode{margin-left:auto;font-size:10px;color:var(--ok);border:1px solid #26402f;border-radius:20px;padding:0 7px}
 .ctx .l2{margin-top:5px;font-size:10.5px;color:var(--fg3);line-height:1.45}
-.search{margin-top:8px;background:var(--card);border:1px solid var(--line);border-radius:7px;
-  padding:5px 8px;color:var(--fg3);font-size:11.5px;display:flex;align-items:center;gap:6px}
-.filters{display:flex;gap:5px;margin-top:8px}
+.search{margin-top:7px;background:var(--card);border:1px solid var(--line);border-radius:7px;padding:5px 8px;color:var(--fg3);font-size:11.5px}
+.filters{display:flex;gap:5px;margin-top:7px;flex-wrap:wrap}
 .chip{font-size:10.5px;padding:2px 8px;border-radius:20px;border:1px solid var(--line2);color:var(--fg3)}
 .chip.on{border-color:#3a4d66;color:#9cc7f5;background:#131c26}
-
-.pool{flex:1;overflow:auto;padding:8px 8px 8px 8px;display:flex;flex-direction:column;gap:5px}
-.pi{display:grid;grid-template-columns:12px 1fr auto;gap:8px;align-items:center;
-  background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 9px;position:relative}
-.pi:hover{border-color:var(--line2)}
-.grip{color:#3f474f;font-size:11px;line-height:1;letter-spacing:-1px}
+.pickbar{margin-top:7px;border:1px dashed var(--accent);background:#22160f;border-radius:7px;padding:6px 9px;font-size:11px;color:#f0b48c;line-height:1.5}
+.pool{flex:1;overflow:auto;padding:8px;display:flex;flex-direction:column;gap:5px}
+.pi{display:grid;grid-template-columns:12px 1fr auto;gap:8px;align-items:center;background:var(--card);
+  border:1px solid var(--line);border-radius:8px;padding:8px 9px}
 .pi .n{font-size:12.5px;font-weight:600;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.pi .m{font-size:10.5px;color:var(--fg3);margin-top:3px;display:flex;align-items:center;gap:6px}
-.wire{font-size:9px;padding:1px 5px;border-radius:3px;font-weight:700;letter-spacing:.3px}
-.wire.oa{background:#12301f;color:#57d38a}
-.wire.an{background:#2d2110;color:#e0a458}
-.wire.rs{background:#1a2437;color:#79aef2}
-.wire.gm{background:#2a1c30;color:#c78ff0}
-.mini{display:flex;gap:3px;align-items:center}
-.mini .a{width:14px;height:14px;border-radius:4px;font-size:8px;font-weight:700;color:#0b0d10;
-  display:grid;place-items:center;opacity:.32}
-.mini .a.on{opacity:1;outline:1.5px solid #fff2;outline-offset:1px}
-.blast{font-size:10px;color:var(--fg3);white-space:nowrap}
-.assigned{color:var(--ok);font-size:12px}
-.unassigned{color:#3f474f;font-size:12px}
+.pi .m{font-size:10.5px;color:var(--fg3);margin-top:4px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.grip{color:#3f474f;font-size:11px;line-height:1;letter-spacing:-1px}
+.wire{font-size:9px;padding:1px 5px;border-radius:3px;font-weight:700}
+.wire.oa{background:#12301f;color:#57d38a}.wire.an{background:#2d2110;color:#e0a458}
+.wire.rs{background:#1a2437;color:#79aef2}.wire.gm{background:#2a1c30;color:#c78ff0}
+.mini{display:flex;gap:3px}
+.mini .a{width:15px;height:15px;border-radius:4px;font-size:8px;font-weight:700;color:#0b0d10;display:grid;place-items:center;opacity:.3}
+.mini .a.on{opacity:1;outline:1.5px solid #fff3;outline-offset:1px}
+.mini .a.no{opacity:.22;text-decoration:line-through}
+.blast{font-size:10px;color:var(--fg3)}
+.on-mark{color:var(--ok)}.off-mark{color:#3f474f}
 .pi.drift{border-color:#5a3f14;background:linear-gradient(90deg,#241c08,#1b1f24 55%)}
-.warndot{color:var(--warn);font-size:11px}
-.pi.blocked{opacity:.55;background:repeating-linear-gradient(135deg,#1b1f24,#1b1f24 7px,#181c21 7px,#181c21 14px)}
-.lock{color:var(--fg3);font-size:11px}
+.wdot{color:var(--warn)}
+.pi.blocked{opacity:.5;background:repeating-linear-gradient(135deg,#1b1f24,#1b1f24 7px,#181c21 7px,#181c21 14px)}
 .key{font-family:var(--mono);font-size:9.5px;color:#4d565f}
-.rail>footer{border-top:1px solid var(--line);padding:9px 10px;display:flex;flex-direction:column;gap:8px}
-.rail>footer .row{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--fg3)}
-.sw{width:26px;height:15px;border-radius:20px;background:#2b3138;position:relative;flex:none}
-.sw:after{content:"";position:absolute;top:2px;left:2px;width:11px;height:11px;border-radius:50%;background:#8b949e}
-.sw.on{background:#24512f}.sw.on:after{left:13px;background:var(--ok)}
+.unassign{margin:0 8px 8px;border:1px dashed #4d3138;border-radius:8px;padding:8px;text-align:center;font-size:11px;color:#d08b8f;background:#170f11;line-height:1.5}
+.rail>footer{border-top:1px solid var(--line);padding:8px 10px;display:flex;flex-direction:column;gap:7px;font-size:11px;color:var(--fg3)}
+.rail>footer .r{display:flex;align-items:center;gap:8px}
 
-/* 折叠态 */
-.rail.mini-col{align-items:center;padding-top:12px;gap:10px}
-.rail.mini-col .ic{width:30px;height:30px;border-radius:7px;background:var(--card);border:1px solid var(--line);
-  display:grid;place-items:center;font-size:11px;color:var(--fg2)}
-.rail.mini-col .ic.hot{border-color:#26402f;color:var(--ok)}
-.rail.mini-col .cnt{font-size:9px;color:var(--fg3)}
-.rail.mini-col .vs{writing-mode:vertical-rl;font-size:10px;color:var(--fg3);letter-spacing:2px;margin-top:6px}
-
-/* ---------- 状态卡片 ---------- */
-.strip{max-width:1420px;margin:0 auto;display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
-.panel{background:var(--bg);border:1px solid var(--line2);border-radius:10px;overflow:hidden}
-.panel .cap{padding:8px 12px;border-bottom:1px solid var(--line);color:var(--fg2);font-size:12px;
-  display:flex;align-items:center;gap:8px}
+.strip{max-width:1440px;margin:0 auto;display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.panel{background:var(--bg);border:1px solid var(--line2);border-radius:10px;overflow:hidden;display:flex;flex-direction:column}
+.panel .cap{padding:8px 12px;border-bottom:1px solid var(--line);color:var(--fg2);font-size:12px;display:flex;align-items:center;gap:8px}
 .panel .cap em{margin-left:auto;font-style:normal;font-size:10.5px;color:var(--fg3)}
 .panel .body{padding:10px}
-.note{font-size:11px;color:var(--fg3);padding:8px 12px;border-top:1px solid var(--line);line-height:1.6}
-.empty{display:flex;flex-direction:column;align-items:center;gap:7px;padding:26px 10px;color:var(--fg3);text-align:center}
-.empty b{color:var(--fg2);font-weight:600}
-.tip{background:#20262d;border:1px solid var(--line2);border-radius:7px;padding:7px 9px;font-size:11px;color:var(--fg2)}
-.tip code{font-family:var(--mono);font-size:10px;color:var(--warn)}
+.panel .note2{font-size:11px;color:var(--fg3);padding:8px 12px;border-top:1px solid var(--line);line-height:1.6;margin-top:auto}
+.panel .note2 code{font-size:10px;color:#7fb0e8}
+.empty{display:flex;flex-direction:column;align-items:center;gap:7px;padding:16px 10px;color:var(--fg3);text-align:center;font-size:11.5px}
+.empty b{color:var(--fg2)}
+.tip{background:#20262d;border:1px solid var(--line2);border-radius:7px;padding:7px 9px;font-size:11px;color:var(--fg2);line-height:1.6}
+.tip code{font-size:10px;color:var(--warn)}
+.toast{background:#12251a;border:1px solid #24512f;border-radius:7px;padding:7px 9px;font-size:11px;color:#a9dcb5;display:flex;align-items:center;gap:8px;margin:0 8px}
+.toast u{margin-left:auto;color:var(--blue);text-decoration:none}
 
-/* 对话框 */
-.dlg-wrap{max-width:1420px;margin:0 auto;display:grid;place-items:center;background:#0a0b0d;
-  border:1px solid var(--line2);border-radius:10px;padding:40px}
-.dlg{width:520px;background:var(--panel);border:1px solid var(--line2);border-radius:11px;
-  box-shadow:0 24px 70px rgba(0,0,0,.6)}
-.dlg .h{padding:14px 16px 0;font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px}
-.dlg .h .i{width:18px;height:18px;border-radius:50%;background:#5a3f14;color:var(--warn);
-  display:grid;place-items:center;font-size:11px;flex:none}
-.dlg .b{padding:10px 16px 14px;font-size:12px;color:var(--fg2)}
-.dlg .b .grid{margin-top:10px;border:1px solid var(--line);border-radius:8px;overflow:hidden}
-.dlg .b .r{display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid var(--line);
-  background:var(--card);font-size:11.5px}
-.dlg .b .r:last-child{border:0}
-.dlg .b .r .st{margin-left:auto;font-size:10px;color:var(--fg3)}
-.dlg .f{display:flex;gap:8px;justify-content:flex-end;padding:12px 16px;border-top:1px solid var(--line);
-  background:#12151a;border-radius:0 0 11px 11px}
-.check{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--fg3);margin-top:11px}
-.box{width:12px;height:12px;border:1px solid var(--line2);border-radius:3px}
-
-/* 拖拽 */
-.drop-on{outline:2px solid var(--ok);outline-offset:-2px;background:#12251a!important}
-.drop-no{outline:2px solid var(--err);outline-offset:-2px;background:#251314!important}
-.ghost{background:var(--card2);border:1px dashed var(--line2);border-radius:8px;padding:8px 9px;
-  opacity:.85;transform:translateX(6px) rotate(.6deg)}
-
-table.map{max-width:1420px;margin:14px auto 0;border-collapse:collapse;font-size:11.5px;width:calc(100% - 0px)}
+.dlg-wrap{max-width:1440px;margin:0 auto;display:grid;place-items:center;background:#0a0b0d;border:1px solid var(--line2);border-radius:10px;padding:28px}
+.dlg{width:480px;background:var(--panel);border:1px solid var(--line2);border-radius:11px;box-shadow:0 24px 70px rgba(0,0,0,.6)}
+.dlg .h{padding:14px 16px 4px;font-size:14px;font-weight:600}
+.dlg .b{padding:8px 16px 14px;font-size:12px;color:var(--fg2)}
+.dlg .f{display:flex;gap:8px;justify-content:flex-end;padding:12px 16px;border-top:1px solid var(--line);background:#12151a;border-radius:0 0 11px 11px}
+.chk{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--fg3);margin-top:10px}
+.box{width:12px;height:12px;border:1px solid var(--line2);border-radius:3px;flex:none}
+.agrid{display:inline-flex;gap:6px;flex-wrap:wrap;vertical-align:middle}
+.agrid span{font-size:10.5px;padding:2px 8px;border-radius:20px;border:1px solid var(--line2);color:var(--fg3)}
+.agrid span.on{border-color:#26402f;color:var(--ok);background:#12251a}
+.drop-on{outline:2px solid var(--ok);outline-offset:-2px;background:#12251a}
+.drop-no{outline:2px solid var(--err);outline-offset:-2px;background:#251314}
+.ghost{background:var(--card2);border:1px dashed var(--line2);border-radius:8px;padding:8px 9px;opacity:.95;transform:translateX(8px) rotate(.6deg)}
+table.map{max-width:1440px;margin:16px auto 0;border-collapse:collapse;font-size:11.5px}
 table.map th,table.map td{border:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top}
-table.map th{background:var(--card);color:var(--fg2);font-weight:600}
-table.map td:first-child{color:var(--fg3);white-space:nowrap;width:96px}
-table.map code{font-family:var(--mono);font-size:10.5px;color:#7fb0e8}
-.warnbar{max-width:1420px;margin:12px auto 0;border:1px solid #4d3a12;background:#241c08;color:#cbb27f;
-  border-radius:8px;padding:9px 12px;font-size:11.5px}
-.warnbar code{font-family:var(--mono);color:#e8cf9a}
+table.map th{background:var(--card);color:var(--fg2)}
+table.map td:first-child{color:var(--fg3)}
+table.map code{font-size:10.5px;color:#7fb0e8}
+.tiny{max-width:1440px;margin:16px auto 0;color:#4d565f;font-size:11px;line-height:1.7}
 </style>
 </head>
 <body>
 
 <div class="hdr">
-  <h1>供应商池右栏 · 界面稿 v0.1 / Provider Pool Rail, mockup v0.1</h1>
-  <p>基于实际运行截图复刻（Codex 页 · 路由模式），右栏为新增内容。尺寸、配色、卡片结构尽量贴近现状。</p>
-  <p>本稿为<b>静态视觉稿</b>，不含真实数据与交互逻辑。<code>downstream/DEV-PLAN.md</code> §4.6 的规格对应到下方各帧。</p>
+  <h1>Provider Pool right rail · mockup v0.2</h1>
+  <p>Changes from v0.1: the centre column is now a <b>subset view of the pool</b> (with the complement shown inline); <b>＋ Add moves into the pool header</b>; assign / revoke becomes a <b>three-tier action</b> (chip toggle · pick-and-click · drag); all UI copy in English.</p>
+  <p>注释与下方映射表保留中文 —— 那部分是给你看的，界面内文案一律英文。</p>
 </div>
 
-<div class="warnbar">
-  <b>脱敏说明</b>：所有供应商 URL 使用 RFC5737 文档保留地址（<code>192.0.2.x / 198.51.100.x / 203.0.113.x</code>），
-  Key 一律为 <code>sk-****</code> 掩码形式。本文件会被提交进仓库，按 DEV-PLAN §8 A-5 不得含真实内网地址与凭据。
-</div>
+<div class="note"><b>实现落点（不是视觉问题，但决定这张稿能不能落地）</b>：上游中栏渲染的<b>本来就是该 agent 的 providers</b>，投影落地后它天然就是子集 —— 计数条与补集区块由我们在 <code>App.tsx</code> 的 <code>renderProviderList()</code> 外包一层，<code>ProviderList.tsx</code> <b>零 diff</b>（近 800 次提交内它被改 15 次，是高频演化区，不该把补集逻辑挂上去）。代价：补集灰显行由我们自绘，因此<b>只承载"指派"一个动作</b>，不复制配额页脚/故障转移徽标等上游卡片细节 —— 那些只在真卡片（已指派项）上出现。本稿中栏把两者画成同一视觉重量，是实现时要拆开的。</div>
 
-<h2 class="frame">帧 A · 主视图（右栏展开）<span>— 指派上下文来自左栏当前 agent</span></h2>
+<div class="warnbar"><b>脱敏</b>：URL 用 RFC5737 文档保留段（<code>192.0.2.x / 198.51.100.x / 203.0.113.x</code>），Key 一律 <code>sk-****</code> 掩码。依 DEV-PLAN §8 A-5，真实内网地址与凭据不得进入被跟踪文件。</div>
+
+<div class="note"><b>一处必须先定的边界</b>：官方订阅卡（OpenAI Official / Claude Official）不可入池 —— 官方供应商不走本地路由。因此中栏严格说是「<b>池子集 + 不可入池的官方登录卡</b>」，后者单独分组、视觉区分，其归属应为<b>授权中心 Auth Center</b>：中栏只跳转，不提供添加。若你希望官方卡也进池，那是另一个设计。</div>
+
+<h2 class="frame">Frame A · 主视图<span> — 中栏 = 池的子集，补集内联即可指派</span></h2>
 <div class="win">
   <aside class="side">
-    <div class="brand"><span class="logo"></span>CC Switch&nbsp;<span style="margin-left:auto;color:var(--fg3)">«</span></div>
+    <div class="brand"><span class="logo"></span>CC Switch<span style="margin-left:auto;color:var(--fg3)">«</span></div>
     <nav class="nav">
       <a><span class="dot" style="background:#d97757">C</span>Claude Code</a>
-      <a class="on"><span class="dot" style="background:#58a6ff">C</span>Codex<span class="tag">路由</span></a>
+      <a class="on"><span class="dot" style="background:#58a6ff">C</span>Codex<span class="tag">Routing</span></a>
       <a><span class="dot" style="background:#9aa4af">H</span>Hermes</a>
       <a><span class="dot" style="background:#d97757">P</span>Pi</a>
       <a><span class="dot" style="background:#58a6ff">A</span>Antigravity</a>
@@ -220,390 +198,378 @@ table.map code{font-family:var(--mono);font-size:10.5px;color:#7fb0e8}
       <a><span class="dot" style="background:#9aa4af">C</span>CodeBuddy</a>
       <a><span class="dot" style="background:#9aa4af">Q</span>Qoder CLI</a>
       <hr>
-      <div class="grp" style="display:flex;flex-direction:column;gap:1px">
-        <a><span class="dot">M</span>MCP</a>
-        <a><span class="dot">S</span>Skills</a>
-        <a><span class="dot">P</span>插件</a>
-        <a><span class="dot">P</span>提示词</a>
-        <a><span class="dot">S</span>会话</a>
-        <a><span class="dot">A</span>授权中心</a>
-        <a><span class="dot">U</span>用量统计</a>
+      <div class="grp">
+        <a><span class="dot">M</span>MCP</a><a><span class="dot">S</span>Skills</a><a><span class="dot">P</span>Plugins</a>
+        <a><span class="dot">P</span>Prompts</a><a><span class="dot">S</span>Sessions</a>
+        <a><span class="dot">A</span>Auth Center</a><a><span class="dot">U</span>Usage</a>
       </div>
     </nav>
-    <div class="foot"><span>▦ 应用</span><span>⚙ 设置</span></div>
+    <div class="foot"><span>▦ Apps</span><span>⚙ Settings</span></div>
   </aside>
 
   <section class="main">
     <div class="top">
       <span class="dot" style="width:18px;height:18px;background:#58a6ff;font-size:9px">C</span>
-      <span class="ttl">Codex</span>
-      <span class="pill"><i></i>路由 · v100</span>
+      <span class="ttl">Codex</span><span class="pill"><i></i>Routing · v100</span>
       <span class="spacer"></span>
-      <span class="btn">🗀 不使用项目 ⌄</span>
-      <span class="btn" style="padding:5px 8px">🔍</span>
-      <span class="btn primary">＋ 添加供应商</span>
-      <span class="btn" style="padding:5px 8px">⋯</span>
-      <span class="btn" style="padding:5px 8px">— ▢ ✕</span>
+      <span class="btn">🗀 Projects: None ⌄</span><span class="btn sm">🔍</span>
+      <span class="btn sm">⋯</span><span class="btn sm">— ▢ ✕</span>
     </div>
 
     <div class="tabs">
-      <span class="tab">⏚ 直连</span><span class="tab on">⇄ 路由 ·</span><span class="tab">▤ 聚合</span>
-      <span class="tab" style="border:0">?</span>
-      <span class="spacer"></span><span class="tab" style="border:0">⇄ ⬤</span>
+      <span class="tab">⏚ Direct</span><span class="tab on">⇄ Routing ·</span>
+      <span class="tab">▤ Aggregate</span><span class="tab">?</span>
+      <span class="spacer"></span><span class="tab">⇄ ⬤</span>
     </div>
 
     <div class="banner">
-      <b>⚠ 切换前就开着的 Codex 可能还在用之前的账号或模型列表</b>
-      <small>桌面版：要彻底退出再重开（macOS 按 ⌘Q，只关窗口不行）；编辑器插件要重开编辑器窗口。</small>
-      <small>CC Switch 看不到桌面版和编辑器插件是否在运行；没开着的话直接关掉这条提示即可。</small>
+      <b>⚠ A Codex session opened before the switch may still use the previous account or model list</b>
+      <small>Desktop app: quit fully and relaunch (⌘Q on macOS — closing the window is not enough). Editor extensions: reopen the editor window.</small>
+      <small>CC Switch cannot detect whether the desktop app or an extension is running. If none are open, dismiss this notice.</small>
     </div>
 
-    <div class="projnote">
-      <span style="color:#7fb0e8">◈</span>
-      本页 = <b>Codex 的已指派供应商</b>（由供应商池投影而来）· 改连接信息请回池里改，一处生效于全部指派的 agent
-      <span style="margin-left:auto;color:var(--fg3)">在池中查看 →</span>
-    </div>
-
-    <div class="list">
-      <div class="pc">
-        <span class="dot" style="width:26px;height:26px;background:#3fb950;color:#0b0d10">◍</span>
-        <div><div class="nm">OpenAI Official <span class="off">官方</span></div>
-          <div class="url" style="font-family:inherit">账号会随 Codex CLI 当前登录变化</div></div>
-        <div class="acts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h6M4 17h6M14 7h6M14 17h6"/></svg><span class="btn" style="padding:3px 7px">✎</span><span class="btn" style="padding:3px 7px">⋯</span></div>
+    <div class="sub">
+      <div class="h">
+        <span class="arrow">◈</span><b>Assigned to Codex</b>
+        <span class="of">3 of 12 pooled entries · plus 1 official card that cannot be pooled</span>
+        <span class="tgl">Show not assigned (9) <span class="sw on"></span></span>
       </div>
+      <div class="hint">Everything listed here is a slice of the pool on the right. Add and edit providers in the pool; assign them to agents from either column.</div>
+    </div>
 
+    <div class="sect">ASSIGNED FROM POOL <span style="color:var(--ok)">3</span></div>
+    <div class="list" style="padding-top:2px">
       <div class="pc">
         <span class="dot" style="width:26px;height:26px;background:#3a4048">O</span>
-        <div><div class="nm">One-API <span class="src pool">◈ 池 · 已指派 3 个</span></div>
-          <div class="url">http://198.51.100.7:5310/v1</div></div>
-        <div class="acts"><span class="btn" style="padding:3px 7px">⇄</span><span class="btn" style="padding:3px 7px">⎘</span><span class="btn" style="padding:3px 7px">✎</span><span class="btn" style="padding:3px 7px">⋯</span></div>
+        <div><div class="nm">One-API <span class="src">◈ pool · 3 agents</span></div><div class="url">http://198.51.100.7:5310/v1</div></div>
+        <div class="acts"><span class="btn sm">⇄</span><span class="btn sm">⎘</span><span class="btn sm">✎</span><span class="btn sm">Unassign</span><span class="btn sm">⋯</span></div>
       </div>
-
       <div class="pc active">
         <span class="dot" style="width:26px;height:26px;background:#3a4048">V</span>
-        <div><div class="nm">v100 <span class="src pool">◈ 池 · 已指派 2 个</span></div>
-          <div class="url">http://192.0.2.10:30000/v1</div></div>
-        <div class="acts"><span class="routing"><i></i>路由中</span><span class="btn" style="padding:3px 7px">⎘</span><span class="btn" style="padding:3px 7px">✎</span><span class="btn" style="padding:3px 7px">⋯</span></div>
+        <div><div class="nm">v100 <span class="src">◈ pool · 2 agents</span></div><div class="url">http://192.0.2.10:30000/v1</div></div>
+        <div class="acts"><span class="routing"><i></i>Routing</span><span class="btn sm">⎘</span><span class="btn sm">✎</span><span class="btn sm">Unassign</span><span class="btn sm">⋯</span></div>
       </div>
-
-      <div class="pc">
-        <span class="dot" style="width:26px;height:26px;background:#3a4048">R</span>
-        <div><div class="nm">remote-V100 <span class="src">仅 Codex</span></div>
-          <div class="url">http://203.0.113.19:30000/v1</div></div>
-        <div class="acts"><span class="btn" style="padding:3px 7px">⇄</span><span class="btn" style="padding:3px 7px">⎘</span><span class="btn" style="padding:3px 7px">✎</span><span class="btn" style="padding:3px 7px">⋯</span></div>
-      </div>
-
       <div class="pc">
         <span class="dot" style="width:26px;height:26px;background:#58a6ff">Z</span>
-        <div><div class="nm">Zhipu GLM <span class="src pool">◈ 池 · 已指派 4 个</span></div>
-          <div class="url">https://open.bigmodel.cn</div></div>
-        <div class="acts"><span class="btn" style="padding:3px 7px">⇄</span><span class="btn" style="padding:3px 7px">⎘</span><span class="btn" style="padding:3px 7px">✎</span><span class="btn" style="padding:3px 7px">⋯</span></div>
-      </div>
-
-      <div class="pc" style="border-color:#5a3f14">
-        <span class="dot" style="width:26px;height:26px;background:#f85149">M</span>
-        <div><div class="nm">MiniMax <span class="src pool">◈ 池</span>
-          <span class="warndot" title="DRIFT">⚠ 已漂移</span></div>
-          <div class="url" style="color:#cbb27f">你在本页手工改过这一行 —— 池不再自动覆盖它</div></div>
-        <div class="acts"><span class="btn" style="padding:3px 7px;color:#e0a458;border-color:#5a3f14">吸收进池 / 放弃改动</span></div>
+        <div><div class="nm">Zhipu GLM <span class="src">◈ pool · 4 agents</span></div><div class="url">https://open.bigmodel.cn</div></div>
+        <div class="acts"><span class="btn sm">⇄</span><span class="btn sm">⎘</span><span class="btn sm">✎</span><span class="btn sm">Unassign</span><span class="btn sm">⋯</span></div>
       </div>
     </div>
+
+    <div class="sect">NOT POOLABLE — OFFICIAL SIGN-IN <span style="color:var(--fg3)">1</span></div>
+    <div class="list" style="padding-top:2px">
+      <div class="pc">
+        <span class="dot" style="width:26px;height:26px;background:#3fb950">◍</span>
+        <div><div class="nm">OpenAI Official <span class="src local">outside the pool</span></div>
+          <div class="url" style="font-family:inherit;color:var(--fg3)">Follows the account currently signed in to Codex CLI · official providers bypass the local router</div></div>
+        <div class="acts"><span class="btn sm">Manage in Auth Center</span><span class="btn sm">⋯</span></div>
+      </div>
+    </div>
+
+    <div class="sect">NOT ASSIGNED TO CODEX <span style="color:var(--fg3)">3 of 9 shown — click ＋ to assign</span></div>
+    <div class="list" style="padding-top:2px">
+      <div class="pc ghosted">
+        <span class="dot" style="width:26px;height:26px;background:#d97757">K</span>
+        <div><div class="nm" style="color:var(--fg2)">Kimi K3 <span class="src">◈ pool · 1 agent</span></div><div class="url">https://api.moonshot.cn/anthropic</div></div>
+        <div class="acts"><span class="btn sm" style="color:var(--ok);border-color:#26402f">＋ Assign to Codex · direct</span></div>
+      </div>
+      <div class="pc ghosted">
+        <span class="dot" style="width:26px;height:26px;background:#58a6ff">G</span>
+        <div><div class="nm" style="color:var(--fg2)">Gemini Flash <span class="src">◈ pool · 1 agent</span></div><div class="url">https://generativelanguage.googleapis.com</div></div>
+        <div class="acts"><span class="btn sm" style="color:#79aef2;border-color:#2b3f5c">＋ Assign to Codex · via router</span></div>
+      </div>
+      <div class="pc ghosted" style="opacity:.45">
+        <span class="dot" style="width:26px;height:26px;background:#9aa4af">B</span>
+        <div><div class="nm" style="color:var(--fg3)">Bedrock Claude <span class="src">◈ pool · 2 agents</span></div>
+          <div class="url">https://bedrock-runtime.us-east-1.amazonaws.com</div></div>
+        <div class="acts"><span class="btn sm" style="color:#d08b8f;border-color:#4d3138">🔒 Cannot route to Codex</span></div>
+      </div>
+    </div>
+
+    <div style="padding:0 16px 16px"><span class="btn sm" style="color:var(--fg3);border-style:dashed">＋ Add agent-local entry (not pooled)…</span></div>
   </section>
 
-  <!-- ★ 新增：供应商池右栏 -->
   <aside class="rail">
     <header>
-      <div class="rt">◈ 供应商池 <span style="font-size:10px;color:var(--fg3);font-weight:400">12 条</span>
-        <span class="x">»</span></div>
+      <div class="rh"><span>◈</span><span class="t">Provider Pool</span><span class="c">12 · 3 here</span>
+        <span class="btn primary sm" style="margin-left:auto">＋ Add</span><span class="x">»</span></div>
 
       <div class="ctx">
-        <div class="l1"><span class="dot" style="background:#58a6ff">C</span><b>指派到：Codex</b>
-          <span class="mode">路由</span></div>
-        <div class="l2">协议不匹配的条目会自动经 Codex 的本地路由转换；不支持路由的条目已置灰并说明原因。</div>
+        <div class="l1"><span class="dot" style="background:#58a6ff">C</span><b>Assigning to: Codex</b><span class="mode">Routing</span></div>
+        <div class="l2">Click an agent chip to assign or unassign. Drag a row onto any agent at the left for bulk work. Protocols Codex cannot speak natively go through its local router; unsupported targets are greyed with the reason.</div>
       </div>
-
-      <div class="search">🔍 搜索池条目、域名、协议…</div>
-
-      <div class="filters">
-        <span class="chip on">全部</span><span class="chip">未指派</span>
-        <span class="chip">Anthropic</span><span class="chip">OpenAI</span><span class="chip">Gemini</span>
-      </div>
+      <div class="search">🔍 Search pool — name, host, protocol…</div>
+      <div class="filters"><span class="chip on">All</span><span class="chip">Unused</span>
+        <span class="chip">Here (3)</span><span class="chip">Not here (9)</span><span class="chip">Anthropic</span><span class="chip">OpenAI</span><span class="chip">Gemini</span></div>
     </header>
 
     <div class="pool">
-      <div class="pi">
-        <span class="grip">⣿</span>
-        <div>
-          <div class="n">v100 <span class="wire oa">OPENAI</span></div>
+      <div class="pi"><span class="grip">⣿</span>
+        <div><div class="n">v100 <span class="wire oa">OPENAI</span></div>
           <div class="m"><span class="mini">
             <span class="a" style="background:#d97757">C</span><span class="a on" style="background:#58a6ff">C</span>
-            <span class="a" style="background:#58a6ff">G</span><span class="a" style="background:#d97757">C</span>
-          </span><span class="blast">扇出 2 个</span><span class="key">sk-****…7f2a</span></div>
-        </div>
-        <span class="assigned">✓</span>
-      </div>
+            <span class="a" style="background:#58a6ff">G</span><span class="a" style="background:#d97757">C</span></span>
+            <span class="blast">2 agents</span><span class="key">sk-****…7f2a</span></div></div>
+        <span class="on-mark">✓</span></div>
 
-      <div class="pi">
-        <span class="grip">⣿</span>
-        <div>
-          <div class="n">One-API <span class="wire oa">OPENAI</span></div>
+      <div class="pi"><span class="grip">⣿</span>
+        <div><div class="n">One-API <span class="wire oa">OPENAI</span></div>
           <div class="m"><span class="mini">
             <span class="a" style="background:#d97757">C</span><span class="a on" style="background:#58a6ff">C</span>
-            <span class="a" style="background:#bc8cff">O</span><span class="a" style="background:#39c5cf">P</span>
-          </span><span class="blast">扇出 3 个</span><span class="key">sk-****…c1d0</span></div>
-        </div>
-        <span class="assigned">✓</span>
-      </div>
+            <span class="a" style="background:#bc8cff">O</span><span class="a" style="background:#39c5cf">P</span></span>
+            <span class="blast">3 agents</span><span class="key">sk-****…c1d0</span></div></div>
+        <span class="on-mark">✓</span></div>
 
-      <div class="pi">
-        <span class="grip">⣿</span>
-        <div>
-          <div class="n">Zhipu GLM <span class="wire oa">OPENAI</span></div>
+      <div class="pi"><span class="grip">⣿</span>
+        <div><div class="n">Zhipu GLM <span class="wire oa">OPENAI</span></div>
           <div class="m"><span class="mini">
             <span class="a" style="background:#d97757">C</span><span class="a on" style="background:#58a6ff">C</span>
-            <span class="a" style="background:#58a6ff">G</span><span class="a" style="background:#3fb950">W</span>
-          </span><span class="blast">扇出 4 个</span><span class="key">sk-****…9b3e</span></div>
-        </div>
-        <span class="assigned">✓</span>
-      </div>
+            <span class="a" style="background:#58a6ff">G</span><span class="a" style="background:#3fb950">W</span></span>
+            <span class="blast">4 agents</span><span class="key">sk-****…9b3e</span></div></div>
+        <span class="on-mark">✓</span></div>
 
-      <div class="pi">
-        <span class="grip">⣿</span>
-        <div>
-          <div class="n">Kimi K3 <span class="wire an">ANTHROPIC</span></div>
+      <div class="pi"><span class="grip">⣿</span>
+        <div><div class="n">Kimi K3 <span class="wire an">ANTHROPIC</span></div>
           <div class="m"><span class="mini">
             <span class="a on" style="background:#d97757">C</span><span class="a" style="background:#58a6ff">C</span>
-          </span><span class="blast" style="color:var(--ok)">可指派 · 协议直连</span><span class="key">sk-****…4a77</span></div>
-        </div>
-        <span class="unassigned">○</span>
-      </div>
+            <span class="a" style="background:#bc8cff">O</span></span>
+            <span class="blast" style="color:var(--ok)">1 agent · direct</span></div></div>
+        <span class="off-mark">＋</span></div>
 
-      <div class="pi">
-        <span class="grip">⣿</span>
-        <div>
-          <div class="n">Gemini Flash <span class="wire gm">GEMINI</span></div>
-          <div class="m"><span class="mini"><span class="a on" style="background:#58a6ff">G</span></span>
-            <span class="blast" style="color:#79aef2">可指派 · 经路由转换</span><span class="key">AIza…****</span></div>
-        </div>
-        <span class="unassigned">○</span>
-      </div>
+      <div class="pi"><span class="grip">⣿</span>
+        <div><div class="n">Gemini Flash <span class="wire gm">GEMINI</span></div>
+          <div class="m"><span class="mini"><span class="a on" style="background:#58a6ff">G</span><span class="a" style="background:#58a6ff">C</span></span>
+            <span class="blast" style="color:#79aef2">1 agent · via router</span></div></div>
+        <span class="off-mark">＋</span></div>
 
-      <div class="pi">
-        <span class="grip">⣿</span>
-        <div>
-          <div class="n">Xiaomi MiMo <span class="wire rs">RESPONSES</span></div>
-          <div class="m"><span class="mini"></span>
-            <span class="blast" style="color:#79aef2">可指派 · 经路由转换</span><span class="key">sk-****…11e5</span></div>
-        </div>
-        <span class="unassigned">○</span>
-      </div>
+      <div class="pi"><span class="grip">⣿</span>
+        <div><div class="n">Xiaomi MiMo <span class="wire rs">RESPONSES</span></div>
+          <div class="m"><span class="mini"></span><span class="blast">0 agents · unused</span></div></div>
+        <span class="off-mark">＋</span></div>
 
-      <div class="pi blocked">
-        <span class="grip">⣿</span>
-        <div>
-          <div class="n">Claude Official <span class="wire an">ANTHROPIC</span></div>
-          <div class="m"><span class="blast">官方订阅卡不进池 · 且 Codex 不能直连 Anthropic 格式</span></div>
-        </div>
-        <span class="lock">🔒</span>
-      </div>
+      <div class="pi blocked"><span class="grip">⣿</span>
+        <div><div class="n">Claude Official <span class="wire an">ANTHROPIC</span></div>
+          <div class="m"><span class="blast">Official sign-in card — not poolable · managed in Auth Center</span></div></div>
+        <span class="key">🔒</span></div>
 
-      <div class="pi drift">
-        <span class="grip">⣿</span>
-        <div>
-          <div class="n">MiniMax <span class="wire oa">OPENAI</span> <span class="warndot">⚠</span></div>
-          <div class="m"><span class="mini"><span class="a on" style="background:#f85149">M</span></span>
-            <span class="blast" style="color:#e0a458">已漂移：Codex 侧被手工改过</span></div>
-        </div>
-        <span class="warndot">!</span>
-      </div>
+      <div class="pi drift"><span class="grip">⣿</span>
+        <div><div class="n">MiniMax <span class="wire oa">OPENAI</span> <span class="wdot">⚠</span></div>
+          <div class="m"><span class="mini"><span class="a on" style="background:#f85149">M</span><span class="a no" style="background:#58a6ff">C</span></span>
+            <span class="blast" style="color:#e0a458">Drifted: hand-edited for Codex · auto-apply paused</span></div></div>
+        <span class="wdot">!</span></div>
     </div>
 
+    <div class="unassign">⤓ Drop a row here — or click its agent chip — to <b>unassign</b>. The credential stays in the pool.</div>
+
     <footer>
-      <div class="row"><span class="sw on"></span>启用供应商池
-        <span style="margin-left:auto">＋ 新建</span></div>
-      <div class="row" style="color:#4d565f">3 个条目尚未设置同步加密密钥时将以明文同步 → <span style="color:#e0a458">去设置</span></div>
+      <div class="r"><span class="sw on"></span>Pool enabled<span style="margin-left:auto;font-size:10.5px;color:var(--fg3)">12 · 28 assignments</span></div>
+      <div class="r" style="color:#e0a458">3 entries sync in plaintext until a sync key is set → Set key</div>
     </footer>
   </aside>
 </div>
 
-<h2 class="frame">帧 B · 折叠态（56px 图标列）<span>— 不占宽度时仍可见扇出</span></h2>
-<div class="win collapsed">
-  <aside class="side" style="min-height:230px">
-    <div class="brand"><span class="logo"></span>CC Switch</div>
-    <div style="padding:14px;color:var(--fg3);font-size:11.5px">中栏内容同帧 A，此处省略</div>
-  </aside>
-  <section class="main" style="min-height:230px">
-    <div class="top"><span class="ttl">Codex</span><span class="pill"><i></i>路由 · v100</span><span class="spacer"></span><span class="btn primary">＋ 添加供应商</span></div>
-    <div style="padding:14px;color:var(--fg3);font-size:11.5px">供应商卡片列表（同帧 A）</div>
-  </section>
-  <aside class="rail mini-col" style="min-height:230px">
-    <div class="ic">◈</div>
-    <div class="cnt">12</div>
-    <div style="display:flex;flex-direction:column;gap:6px;margin-top:4px">
-      <div class="ic hot">✓</div><div class="ic hot">✓</div><div class="ic hot">✓</div>
-      <div class="ic">○</div><div class="ic">○</div>
-      <div class="ic" style="color:#e0a458">!</div>
-    </div>
-    <div class="vs">供 应 商 池</div>
-  </aside>
-</div>
-
-<h2 class="frame">帧 C · 五个状态（DEV-PLAN §4.6）<span>— 空态 / 禁用理由 / 漂移 / 池关闭 / 未指派筛选</span></h2>
-<div class="strip">
-  <div class="panel">
-    <div class="cap">① 空态 <em>首次使用</em></div>
-    <div class="body"><div class="empty">
-      <div style="font-size:22px;color:#3f474f">◈</div>
-      <b>供应商池还是空的</b>
-      <span>从现有供应商收拢，或新建一条<br>池条目与 agent 无关，可指派给任意 agent</span>
-      <span style="display:flex;gap:6px;margin-top:4px">
-        <span class="btn">从现有供应商收拢</span><span class="btn primary">＋ 新建池条目</span></span>
-    </div></div>
-    <div class="note">收拢入口不默认勾选任何条目（AC-8.1），并先自动 <code>create_db_backup</code>。</div>
-  </div>
-
-  <div class="panel">
-    <div class="cap">② 禁用 + 理由码 <em>悬停提示</em></div>
-    <div class="body">
-      <div class="pi blocked" style="margin-bottom:8px">
-        <span class="grip">⣿</span>
-        <div><div class="n">Gemini Flash <span class="wire gm">GEMINI</span></div>
-          <div class="m"><span class="blast">不可指派给 OpenCode</span></div></div>
-        <span class="lock">🔒</span>
-      </div>
-      <div class="tip">OpenCode 不支持本地路由<br><code>route_mode=false</code><br>
-        理由码 <code>PROTOCOL_UNSUPPORTED_NO_ROUTER</code><br>
-        <span style="color:var(--fg3)">要让 OpenCode 用这条，需先由池提供 Anthropic/OpenAI 兼容端点。</span></div>
-    </div>
-    <div class="note">5 个理由码：OFFICIAL_NOT_POOLABLE / PROTOCOL_UNSUPPORTED_NO_ROUTER / PROTOCOL_VIA_ROUTER / CAPABILITY_UNKNOWN / 直连（无码）。均走自有 i18n bundle。</div>
-  </div>
-
-  <div class="panel">
-    <div class="cap">③ 漂移 DRIFT <em>用户在投影行手改过</em></div>
-    <div class="body">
-      <div class="pi drift" style="margin-bottom:8px">
-        <span class="grip">⣿</span>
-        <div><div class="n">MiniMax <span class="wire oa">OPENAI</span> <span class="warndot">⚠</span></div>
-          <div class="m"><span class="blast" style="color:#e0a458">Codex 侧被手工改过，池已停止自动覆盖</span></div></div>
-        <span class="warndot">!</span>
-      </div>
-      <div class="tip"><b style="color:#e8cf9a">两条出口，不猜用户意图</b><br>
-        <span class="btn" style="margin-top:6px;display:inline-block">把手改吸收进 Codex 覆盖项</span>
-        <span class="btn" style="margin-top:6px;display:inline-block">放弃手改，回到池的值</span></div>
-    </div>
-    <div class="note">投影后记内容指纹，重读不符即停止自动投影 —— 与上游 live 所有权层同一原则：宁可停下来问。</div>
-  </div>
-</div>
-
-<div class="strip" style="margin-top:16px">
-  <div class="panel">
-    <div class="cap">④ 池关闭（kill switch）<em>settings.pool_enabled=false</em></div>
-    <div class="body"><div class="empty">
-      <div style="font-size:22px;color:#3f474f">◈</div>
-      <b>供应商池已停用</b>
-      <span>右栏隐藏、投影停摆<br>中栏的供应商卡片仍是最后一次的投影结果，切换功能完全照旧</span>
-      <span class="btn">重新启用</span>
-    </div></div>
-    <div class="note">对应 I-9 / AC-10.1：关闭后系统行为必须等于未部署本功能。</div>
-  </div>
-
-  <div class="panel">
-    <div class="cap">⑤ 筛选「未指派」+ 批量指派 <em>FR-2</em></div>
-    <div class="body">
-      <div class="filters" style="margin:0 0 8px"><span class="chip">全部</span><span class="chip on">未指派 5</span><span class="chip">Anthropic</span></div>
-      <div class="pi"><span class="grip">⣿</span><div><div class="n">Kimi K3 <span class="wire an">ANTHROPIC</span></div></div><span class="assigned">☑</span></div>
-      <div class="pi" style="margin-top:5px"><span class="grip">⣿</span><div><div class="n">Xiaomi MiMo <span class="wire rs">RESPONSES</span></div></div><span class="assigned">☑</span></div>
-      <div class="pi" style="margin-top:5px;opacity:.5"><span class="grip">⣿</span><div><div class="n">GPT-5.2 <span class="wire rs">RESPONSES</span></div></div><span class="unassigned">☐</span></div>
-      <div class="tip" style="margin-top:8px">已选 2 项 → 指派到 <span class="dot" style="background:#58a6ff;display:inline-grid">C</span> Codex
-        <span style="color:var(--fg3)">（1 项将经路由）</span></div>
-    </div>
-    <div class="note">批量指派时逐条显示判定结果，不合并成一句"将成功"。</div>
-  </div>
-
-  <div class="panel">
-    <div class="cap">⑥「添加供应商」语义拆分 <em>关键交互</em></div>
-    <div class="body">
-      <div class="tip" style="margin-bottom:8px">池启用后，中栏的 <b>＋ 添加供应商</b> 变为二分按钮：<br>
-        <span class="btn" style="margin-top:7px;display:inline-block">从池指派 ▾</span>
-        <span class="btn" style="margin-top:7px;display:inline-block">新建…</span></div>
-      <div class="tip" style="color:var(--fg3)">「新建…」的对话框顶部多一条默认勾选：<br>
-        ☑ 同时存入供应商池（可指派给其他 agent）<br>
-        ☐ 仅本 agent 可见 —— 保持与今天完全一致的行为</div>
-    </div>
-    <div class="note">默认入池 = 引导收敛到单一事实源；保留"仅本 agent"= 不做静默迁移，尊重既有习惯。</div>
-  </div>
-</div>
-
-<h2 class="frame">帧 D · 扇出确认（FR-5）<span>— 改 Key / Base URL 前必须出现，列出具体 agent</span></h2>
-<div class="dlg-wrap">
-  <div class="dlg">
-    <div class="h"><span class="i">!</span>这条供应商正被 4 个 agent 使用</div>
-    <div class="b">
-      修改 <b>v100</b> 的 API Key 会同时改动下列 4 处的后续请求。这一步是池化的固有代价——以前改错一个 Key 只影响一个 agent。
-      <div class="grid">
-        <div class="r"><span class="dot" style="background:#58a6ff">C</span>Codex<span class="src pool" style="margin-left:8px">当前页 · 路由中</span></div>
-        <div class="r"><span class="dot" style="background:#d97757">C</span>Claude Code<span class="st">直连</span></div>
-        <div class="r"><span class="dot" style="background:#bc8cff">O</span>Oh My Pi<span class="st">共存式 · 需重启工具</span></div>
-        <div class="r"><span class="dot" style="background:#3fb950">W</span>WorkBuddy<span class="st">路由中</span></div>
-      </div>
-      <div class="check"><span class="box"></span>本次会话内不再提示（不保存为默认，下次进入仍会提示）</div>
-      <div class="check" style="color:#e0a458"><span class="box" style="border-color:#5a3f14"></span>尚未设置同步加密密钥：此 Key 会以明文随 WebDAV / S3 同步</div>
-    </div>
-    <div class="f"><span class="btn">取消</span><span class="btn primary">确认修改全部 4 处</span></div>
-  </div>
-</div>
-
-<h2 class="frame">帧 E · 拖拽指派中<span>— 复用现有 @dnd-kit；合法目标高亮，非法目标显示理由</span></h2>
+<h2 class="frame">Frame B · Pick-and-click<span> — 推荐的批量分派方式：拾取一次，连点多个 agent，Esc 释放</span></h2>
 <div class="win">
-  <aside class="side" style="min-height:250px">
+  <aside class="side" style="min-height:340px">
     <div class="brand"><span class="logo"></span>CC Switch</div>
     <nav class="nav">
-      <a class="drop-on"><span class="dot" style="background:#d97757">C</span>Claude Code<span style="margin-left:auto;color:var(--ok);font-size:10px">协议直连</span></a>
-      <a class="on drop-on"><span class="dot" style="background:#58a6ff">C</span>Codex<span style="margin-left:auto;color:var(--ok);font-size:10px">经路由转换</span></a>
-      <a class="drop-no"><span class="dot" style="background:#9aa4af">O</span>OpenCode<span style="margin-left:auto;color:var(--err);font-size:10px">不支持路由</span></a>
-      <a class="drop-on"><span class="dot" style="background:#58a6ff">G</span>Gemini CLI<span style="margin-left:auto;color:var(--ok);font-size:10px">协议直连</span></a>
-      <a class="drop-no"><span class="dot" style="background:#f85149">M</span>MiniMax Code<span style="margin-left:auto;color:var(--err);font-size:10px">启动式卡片</span></a>
-      <a style="opacity:.4"><span class="dot" style="background:#9aa4af">H</span>Hermes</a>
-      <a style="opacity:.4"><span class="dot" style="background:#d97757">P</span>Pi</a>
+      <a class="drop-on"><span class="dot" style="background:#d97757">C</span>Claude Code<span style="margin-left:auto;color:var(--ok);font-size:10px">done ✓</span></a>
+      <a class="on drop-on"><span class="dot" style="background:#58a6ff">C</span>Codex<span style="margin-left:auto;color:var(--blue);font-size:10px">click</span></a>
+      <a class="drop-on"><span class="dot" style="background:#58a6ff">G</span>Gemini CLI<span style="margin-left:auto;color:var(--blue);font-size:10px">click</span></a>
+      <a class="drop-on"><span class="dot" style="background:#bc8cff">O</span>Oh My Pi<span style="margin-left:auto;color:var(--blue);font-size:10px">click</span></a>
+      <a class="drop-no"><span class="dot" style="background:#9aa4af">O</span>OpenCode<span style="margin-left:auto;color:var(--err);font-size:10px">no router</span></a>
+      <a class="drop-no"><span class="dot" style="background:#f85149">M</span>MiniMax Code<span style="margin-left:auto;color:var(--err);font-size:10px">launch-only</span></a>
+      <a style="opacity:.45"><span class="dot" style="background:#9aa4af">H</span>Hermes</a>
+      <a style="opacity:.45"><span class="dot" style="background:#d97757">P</span>Pi</a>
     </nav>
+    <div class="foot"><span>▦ Apps</span><span>⚙ Settings</span></div>
   </aside>
-  <section class="main" style="min-height:250px">
-    <div class="top"><span class="ttl">Codex</span><span class="spacer"></span><span class="btn primary">＋ 添加供应商</span></div>
-    <div style="padding:10px 16px;color:var(--fg3);font-size:11.5px">
-      拖拽经过中栏时，中栏卡片不被遮挡——拖放目标只有左栏 agent 与右栏条目本身。
+  <section class="main" style="min-height:340px">
+    <div class="top"><span class="ttl">Codex</span><span class="spacer"></span><span class="btn sm">🔍</span></div>
+    <div style="padding:14px 16px;color:var(--fg3);font-size:11.5px;line-height:1.8">
+      左栏成为唯一的目标面：可承接的 agent 高亮并<b>预先</b>预告判定（direct / via router），<br>
+      不可承接的标红并给理由 —— 不需要先点了才知道。<br><br>
+      <span style="font-size:11px">键盘全程等价：池行按 <code style="color:var(--warn)">Space</code> 拾取，<code style="color:var(--warn)">↑↓</code> 在 agent 间移动，
+      <code style="color:var(--warn)">Enter</code> 分派，<code style="color:var(--warn)">Esc</code> 释放 —— 满足 §7 DoD 的可访问性要求。</span>
     </div>
   </section>
   <aside class="rail">
-    <header><div class="rt">◈ 供应商池 <span style="margin-left:auto;font-size:10px;color:var(--ok);font-weight:400">拖到左侧 agent 上指派 · 拖出本栏撤销</span></div></header>
+    <header>
+      <div class="rh"><span>◈</span><span class="t">Provider Pool</span>
+        <span class="btn primary sm" style="margin-left:auto">＋ Add</span><span class="x">»</span></div>
+      <div class="pickbar">⬤ Picked up <b>Kimi K3</b> — click agents on the left to assign · <b>Esc</b> to release<br>
+        <span style="color:#c9926c;font-size:10.5px">Each click applies immediately and is undoable from the toast.</span></div>
+    </header>
     <div class="pool">
-      <div class="ghost"><div style="font-size:12.5px;font-weight:600">Kimi K3 <span class="wire an">ANTHROPIC</span></div>
-        <div style="font-size:10.5px;color:var(--fg3);margin-top:3px">跟随指针 · 原位置留空位</div></div>
-      <div class="pi" style="border-style:dashed;opacity:.5"><span class="grip">⣿</span>
-        <div><div class="n" style="color:var(--fg3)">（原位置）</div></div><span></span></div>
-      <div class="pi"><span class="grip">⣿</span><div><div class="n">v100 <span class="wire oa">OPENAI</span></div></div><span class="assigned">✓</span></div>
-      <div class="pi"><span class="grip">⣿</span><div><div class="n">One-API <span class="wire oa">OPENAI</span></div></div><span class="assigned">✓</span></div>
+      <div class="pi" style="outline:2px solid var(--accent);outline-offset:-2px"><span class="grip">⣿</span>
+        <div><div class="n">Kimi K3 <span class="wire an">ANTHROPIC</span></div>
+          <div class="m"><span class="mini"><span class="a on" style="background:#d97757">C</span><span class="a" style="background:#58a6ff">C</span></span>
+            <span class="blast" style="color:#f0b48c">picked up</span></div></div>
+        <span class="off-mark">⬤</span></div>
+      <div class="pi"><span class="grip">⣿</span><div><div class="n">v100 <span class="wire oa">OPENAI</span></div>
+        <div class="m"><span class="blast">2 agents</span></div></div><span class="on-mark">✓</span></div>
+      <div class="pi"><span class="grip">⣿</span><div><div class="n">One-API <span class="wire oa">OPENAI</span></div>
+        <div class="m"><span class="blast">3 agents</span></div></div><span class="on-mark">✓</span></div>
+      <div class="pi"><span class="grip">⣿</span><div><div class="n">Zhipu GLM <span class="wire oa">OPENAI</span></div>
+        <div class="m"><span class="blast">4 agents</span></div></div><span class="on-mark">✓</span></div>
     </div>
-    <footer><div class="row" style="color:#4d565f">松手即调用 pool_assign；失败在此行内联报错，不弹全局 toast</div></footer>
+    <div class="toast">✓ Assigned Kimi K3 → Claude Code<span class="dot" style="margin-left:6px;background:#58a6ff">C</span><u>Undo</u></div>
+    <footer><div class="r" style="color:#4d565f">Toasts stack; each entry undoes independently</div></footer>
   </aside>
 </div>
 
+<h2 class="frame">Frame C · Drag to assign · drag out to revoke<span> — 收回条写成 UNASSIGN，绝不画成垃圾桶</span></h2>
+<div class="win">
+  <aside class="side" style="min-height:300px">
+    <div class="brand"><span class="logo"></span>CC Switch</div>
+    <nav class="nav">
+      <a class="drop-on"><span class="dot" style="background:#d97757">C</span>Claude Code<span style="margin-left:auto;color:var(--ok);font-size:10px">direct</span></a>
+      <a class="on drop-on"><span class="dot" style="background:#58a6ff">C</span>Codex<span style="margin-left:auto;color:var(--ok);font-size:10px">via router</span></a>
+      <a class="drop-no"><span class="dot" style="background:#9aa4af">O</span>OpenCode<span style="margin-left:auto;color:var(--err);font-size:10px">no router</span></a>
+      <a class="drop-on"><span class="dot" style="background:#39c5cf">P</span>Pi<span style="margin-left:auto;color:var(--ok);font-size:10px">direct</span></a>
+      <a style="opacity:.45"><span class="dot" style="background:#9aa4af">H</span>Hermes</a>
+    </nav>
+  </aside>
+  <section class="main" style="min-height:300px">
+    <div class="top"><span class="ttl">Codex</span><span class="spacer"></span><span class="btn sm">🔍</span></div>
+    <div style="padding:14px 16px;color:var(--fg3);font-size:11.5px;line-height:1.8">
+      拖放期间中栏卡片不被遮挡 —— 拖放目标只有左栏 agent 与右栏收回条。<br>
+      非法目标显示理由（<code style="color:#d08b8f;font-size:10.5px">PROTOCOL_UNSUPPORTED_NO_ROUTER</code>），松手不生效。
+    </div>
+  </section>
+  <aside class="rail">
+    <header><div class="rh"><span>◈</span><span class="t">Provider Pool</span><span class="btn primary sm" style="margin-left:auto">＋ Add</span></div></header>
+    <div class="pool">
+      <div class="ghost"><div style="font-size:12.5px;font-weight:600">Xiaomi MiMo <span class="wire rs">RESPONSES</span></div>
+        <div style="font-size:10.5px;color:var(--fg3);margin-top:3px">follows pointer · gap left in place</div></div>
+      <div class="pi" style="border-style:dashed;opacity:.4"><span class="grip">⣿</span>
+        <div><div class="n" style="color:var(--fg3)">original slot</div></div><span></span></div>
+      <div class="pi"><span class="grip">⣿</span><div><div class="n">v100 <span class="wire oa">OPENAI</span></div>
+        <div class="m"><span class="mini"><span class="a on" style="background:#58a6ff">C</span></span><span class="blast">1 agent</span></div></div>
+        <span class="on-mark">✓</span></div>
+      <div class="pi" style="border-style:dashed;border-color:#8b4a52"><span class="grip">⣿</span><div><div class="n" style="color:var(--fg2)">MiniMax <span class="wire oa">OPENAI</span></div>
+        <div class="m"><span class="blast" style="color:#d08b8f">hovering the unassign bar — removes from Codex only</span></div></div>
+        <span style="color:#d08b8f">−</span></div>
+    </div>
+    <div class="unassign" style="border-style:solid;border-color:#8b4a52;background:#251314">⤓ UNASSIGN — remove from Codex · <b>credential kept in pool</b></div>
+    <footer><div class="r" style="color:#4d565f">Deleting a pool entry is a separate explicit action — never a drag</div></footer>
+  </aside>
+</div>
+
+<h2 class="frame">Frame D · States &amp; entry points<span> — 池头 Add / 空态 / 禁用理由 / 漂移 / 批量 / 折叠</span></h2>
+<div class="strip">
+  <div class="panel"><div class="cap">① Pool header ＋ Add <em>the only add entry</em></div>
+    <div class="body"><div class="tip">
+      <b>New pool entry</b><br>
+      Name &nbsp;<span style="background:#20262d;padding:1px 5px;border-radius:3px;font-family:var(--mono);font-size:10px;border:1px solid var(--line2)">Kimi K3</span><br>
+      Base URL &nbsp;<span style="color:#7fb0e8;font-family:var(--mono);font-size:10px">https://api.moonshot.cn/…</span><br>
+      API key &nbsp;<span style="font-family:var(--mono);font-size:10px">sk-********••••</span> · Wire <b>ANTHROPIC ▾</b><br>
+      <span style="margin-top:7px;display:block">Assign to <span class="agrid"><span class="on">Codex ✓</span><span>Claude Code</span><span>Gemini CLI</span></span></span>
+      <span style="margin-top:6px;display:block;color:var(--fg3)">90+ presets available — one fills protocol &amp; model defaults.</span>
+    </div></div>
+    <div class="note2">v0.1 中栏那个「＋ 添加供应商」二分按钮<b>取消</b>。添加只在池头发生，于是"入不入池"这个分支根本不存在。
+      确需"只给一个 agent 用、不进池"的例外，降级为中栏底部一条次级链接 <code>Add agent-local entry…</code>（默认藏起）。</div>
+  </div>
+
+  <div class="panel"><div class="cap">② Empty state <em>first run</em></div>
+    <div class="body"><div class="empty">
+      <div style="font-size:22px;color:#3f474f">◈</div><b>The pool is empty</b>
+      <span>Add an entry, or consolidate the providers already<br>configured per agent into a single pool.</span>
+      <span style="display:flex;gap:6px;margin-top:3px">
+        <span class="btn sm">Consolidate existing…</span><span class="btn primary sm">＋ Add</span></span>
+    </div></div>
+    <div class="note2">Consolidation 默认<b>不勾选</b>任何条目（AC-8.1），执行前自动 <code>create_db_backup</code>。</div>
+  </div>
+
+  <div class="panel"><div class="cap">③ Blocked ＋ reason code <em>hover / focus</em></div>
+    <div class="body">
+      <div class="pi blocked" style="margin-bottom:8px"><span class="grip">⣿</span>
+        <div><div class="n">Gemini Flash <span class="wire gm">GEMINI</span></div>
+          <div class="m"><span class="blast">Cannot assign to OpenCode</span></div></div><span class="key">🔒</span></div>
+      <div class="tip">OpenCode has no local router.<br><code>route_mode = false</code><br><code>PROTOCOL_UNSUPPORTED_NO_ROUTER</code><br>
+        <span style="color:var(--fg3)">Give this entry an Anthropic/OpenAI-compatible endpoint, or use a tool that supports routing.</span></div>
+    </div>
+    <div class="note2">理由全部来自既有 <code>AppSpec</code> 四个能力位，不新增字段；文案走自有 i18n bundle（I-5：八份 locale 零改动）。</div>
+  </div>
+</div>
+
+<div class="strip" style="margin-top:14px">
+  <div class="panel"><div class="cap">④ DRIFT <em>user hand-edited a projected row</em></div>
+    <div class="body">
+      <div class="pi drift" style="margin-bottom:8px"><span class="grip">⣿</span>
+        <div><div class="n">MiniMax <span class="wire oa">OPENAI</span> <span class="wdot">⚠</span></div>
+          <div class="m"><span class="blast" style="color:#e0a458">Hand-edited in Codex · auto-apply paused</span></div></div>
+        <span class="wdot">!</span></div>
+      <div class="tip"><b style="color:#e8cf9a">Two exits — we never guess intent</b><br>
+        <span class="btn sm" style="margin-top:7px;display:inline-block">Absorb into Codex override</span>
+        <span class="btn sm" style="margin-top:7px;display:inline-block">Discard local edit</span></div>
+    </div>
+    <div class="note2">投影后记内容指纹，重读不符即停止自动投影 —— 与上游 <code>live</code> 所有权层同一原则。</div>
+  </div>
+
+  <div class="panel"><div class="cap">⑤ Bulk assign <em>multi-select → multi-target</em></div>
+    <div class="body">
+      <div class="pi" style="margin-bottom:5px"><span class="grip">☑</span><div><div class="n">Kimi K3</div></div><span class="off-mark">＋</span></div>
+      <div class="pi" style="margin-bottom:5px"><span class="grip">☑</span><div><div class="n">Xiaomi MiMo</div></div><span class="off-mark">＋</span></div>
+      <div class="pi" style="opacity:.45;margin-bottom:8px"><span class="grip">☐</span><div><div class="n">GPT-5.2</div></div><span class="off-mark">＋</span></div>
+      <div class="tip">2 selected → assign to<br>
+        <span class="agrid" style="margin-top:5px"><span class="on">Codex ✓</span><span class="on">Claude Code ✓</span><span>Gemini CLI</span><span class="on" style="border-color:#4d3138;color:#d08b8f">OpenCode ✗</span></span>
+        <span style="display:block;margin-top:6px;color:var(--fg3)">Per-target verdict shown, never collapsed into "will succeed".</span></div>
+    </div>
+    <div class="note2">逐条逐目标显示判定；失败项留在原地并内联报错。</div>
+  </div>
+
+  <div class="panel"><div class="cap">⑥ Collapsed 56px <em>status visible without expanding</em></div>
+    <div class="body" style="display:flex;gap:12px;align-items:stretch">
+      <div style="display:flex;flex-direction:column;align-items:center;gap:7px;padding:5px 9px;border:1px solid var(--line);border-radius:8px">
+        <div style="font-size:11px;color:var(--fg2)">◈</div><div style="font-size:9px;color:var(--fg3)">12</div>
+        <div class="btn sm" style="padding:2px 6px;background:var(--accent);color:#12140f;border:0">＋</div>
+        <div style="color:var(--ok);font-size:11px">✓</div><div style="color:var(--ok);font-size:11px">✓</div>
+        <div style="color:#3f474f;font-size:11px">＋</div><div style="color:#e0a458;font-size:11px">!</div>
+        <div style="writing-mode:vertical-rl;font-size:9px;color:#3f474f;letter-spacing:2px;margin-top:3px">POOL</div>
+      </div>
+      <div class="tip" style="flex:1">Collapsed keeps: entry count, <b>＋ Add</b>, and per-current-agent roll-up<br>
+        <code>✓</code> assigned · <code>＋</code> available · <code>!</code> drift.<br>
+        Click any mark to expand and scroll to that entry.<br>
+        <span style="color:var(--fg3)">Width persisted in <code style="color:#7fb0e8">settings</code>; auto-collapses on narrow windows.</span></div>
+    </div>
+    <div class="note2">收起右栏 ≠ 停用池 —— 中栏子集视图仍然完整可用。</div>
+  </div>
+</div>
+
+<h2 class="frame">Frame E · Revoking an assignment<span> — 只有会波及其他东西时才问，否则直接做 + Undo</span></h2>
+<div class="dlg-wrap">
+  <div class="dlg">
+    <div class="h">Unassign v100 from Codex?</div>
+    <div class="b">
+      Codex stops using this provider. The pool entry and its <b>other 1 assignment</b> are untouched.
+      <div class="chk"><span class="box" style="border-color:#26402f;background:#12251a"></span>
+        <span style="color:#a9dcb5">✓ Credential kept in pool — no key is deleted</span></div>
+      <div class="chk"><span class="box"></span>
+        <span>Also clear Codex's local override for this provider (model mapping, thinking params)</span></div>
+      <div class="chk" style="color:#4d565f">Reversible: Undo in the toast, or re-assign from the pool at any time.</div>
+    </div>
+    <div class="f"><span class="btn">Cancel</span><span class="btn primary">Unassign</span></div>
+  </div>
+</div>
+
 <table class="map">
-  <tr><th>界面元素</th><th>对应规格</th><th>说明</th></tr>
-  <tr><td>指派上下文条</td><td>§4.6 · FR-7</td><td>上下文来自左栏当前 agent，不另设"目标 agent"下拉，避免两处真相</td></tr>
-  <tr><td>协议徽章</td><td>§4.4 · FR-3</td><td>四种 <code>wire_protocol</code> 之一；决定 direct / routed / blocked</td></tr>
-  <tr><td>agent 图标串 + 扇出数</td><td>FR-2 · FR-5</td><td>当前 agent 高亮；折叠态仍显示 <code>✓/○/!</code> 汇总</td></tr>
-  <tr><td>置灰 + 🔒 + 理由码 tooltip</td><td>FR-4</td><td>5 个理由码全部来自既有 <code>AppSpec</code> 四个能力位，不新增字段</td></tr>
-  <tr><td>中栏「◈ 池 · 已指派 N 个」</td><td>FR-10</td><td>把"这一行是从池投影来的"可视化——否则用户仍会回中栏改 Key</td></tr>
-  <tr><td>「⚠ 已漂移」双向出口</td><td>§4.3</td><td>不自动覆盖用户手改；两条出口，不猜意图</td></tr>
-  <tr><td>＋ 添加供应商二分</td><td>§4.6</td><td>「从池指派」/「新建…」；新建默认入池但保留「仅本 agent」</td></tr>
-  <tr><td>底部加密密钥提示</td><td>§4.7 (c) · R-4</td><td>池开启且 <code>encryption_key</code> 为空时提示——同步默认明文上传是已核实事实</td></tr>
-  <tr><td>池关闭态</td><td>I-9 · AC-10.1</td><td>关开后中栏仍可用，等于未部署本功能</td></tr>
+  <tr><th>界面元素</th><th>规格对应</th><th>为什么这样设计</th></tr>
+  <tr><td>「Assigned to Codex — 3 of 12 pooled entries」</td><td>你的要求 1</td><td>把子集关系写成一句话并给出分母；用户永远知道自己在看切片而非全量</td></tr>
+  <tr><td>「Show not assigned (9)」＋灰显补集</td><td>FR-2 · 你的要求 2</td><td>子集与补集同屏，指派就是灰行上的一个 ＋，不必在两栏之间来回找</td></tr>
+  <tr><td>补集行 <code>＋ Assign · direct / via router</code></td><td>FR-3 · FR-4</td><td>判定结果写在动作上，点之前就知道代价</td></tr>
+  <tr><td>池行 agent 图标即开关</td><td>FR-2</td><td>单 agent 分派/收回零拖拽，且天然键盘可达</td></tr>
+  <tr><td>拾取-点选（帧 B）</td><td>FR-2</td><td>一家给多家：拾取一次、连点多个 agent；左栏预先预告判定结果</td></tr>
+  <tr><td>收回条写 UNASSIGN 而非垃圾桶</td><td>FR-6 · I-7</td><td>视觉即语义：拖出只解除接线；删除池条目必须是独立显式动作</td></tr>
+  <tr><td>收回对话框</td><td>FR-6</td><td>默认勾选且灰掉的「credential kept」先消掉不可逆的恐惧；只有真会波及别处时才给选项</td></tr>
+  <tr><td>＋ Add 移入池头</td><td>你的要求 3</td><td>添加入口与"入池"这个事实同处一地，v0.1 的二分按钮与其分支一并取消</td></tr>
+  <tr><td><code>Add agent-local entry…</code> 次级链接</td><td>NFR-6</td><td>保留"只给一个 agent 用"的例外，但不给它和入池同等的 prominence</td></tr>
+  <tr><td>「Manage in Auth Center」</td><td>边界条件</td><td>官方登录卡不属于池，中栏只跳转不添加</td></tr>
+  <tr><td>Pool enabled 开关</td><td>FR-10 · I-2</td><td>kill switch 在池内可见；关掉后两表变只读，行为回退到上游</td></tr>
 </table>
 
-<p style="max-width:1420px;margin:18px auto 0;color:#4d565f;font-size:11px">
-未在本稿体现、但实现时必须处理的：键盘可达性（拖拽必须有等价的点击路径）、
-窄窗口下右栏自动折叠、RTL 语言、以及自有 i18n bundle 的 8 种语言文案（DEV-PLAN §5 T-34）。
-</p>
+<p class="tiny">本稿未覆盖、实现时必须补：键盘等价路径只在帧 B 标了提示、需完整实现；窄窗口自动折叠的断点；RTL；
+8 种语言的自有 i18n bundle（§5 T-34）。拖拽为静态绘制，不可交互。判定词 direct / via router / no router 为 <code>decide()</code> 五个 reason code 的面向用户措辞，不得自行改写语义。</p>
 
 </body>
 </html>

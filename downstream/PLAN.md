@@ -315,7 +315,7 @@ Also frequent: `README.md` 241, `ProviderForm.tsx` 223, `src/types.ts` 215, `tau
 ### Placement rules, in priority order
 
 1. **New capabilities go in new files / modules.**
-2. **Never touch the 9 locale files.** [src/i18n/index.ts](../src/i18n/index.ts) uses resource bundles, so `addResourceBundle(lang, "downstream", {...})` at runtime gives you your own namespace. Highest leverage rule in this repo: those files were edited 822–920 times each and 18.8% of upstream commits change all nine at once.
+2. **Never touch the 8 locale files.** [src/i18n/index.ts](../src/i18n/index.ts) uses resource bundles, so `addResourceBundle(lang, "downstream", {...})` at runtime gives you your own namespace. Highest leverage rule in this repo: those files were edited 822–920 times each and 18.8% of upstream commits change all eight at once.
 3. **Append new commands to the end of `generate_handler!`.** The cheapest additive conflict; rerere memorizes it after one resolution.
 4. **Keep our tables out of the `SCHEMA_VERSION` ladder.** Upstream treats version numbers as a maintainer-only resource ([§10](#10-回上游路径--upstreaming)). Add `downstream_schema.rs` with its own `CREATE TABLE IF NOT EXISTS` plus a version marker in `settings`, hooked after `Database::init()`, never editing `schema.rs`.
 5. **`*ProviderPresets.ts` is unavoidable** — it is exactly what a downstream wants to extend, and has no single aggregation point (8 files import it; those consumers are hot too). Make the edit conflict-shaped instead: **append to the end of the exported array** so git sees a pure addition at a stable location.

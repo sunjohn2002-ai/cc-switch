@@ -77,6 +77,7 @@
 | FR-10 | 单一事实源 | 用户原始需求 | 同一供应商跨 agent 的 key/URL 在库中只有一份权威值 |
 | FR-11 | 编辑池条目后，**已指派的 agent 实时获得更新** | 用户追加需求 · mockup v0.3 | 保存即一次原子操作：全部指派行同事务更新（L1）；该条目为其当前项的 agent 同次写入 live 文件（L2）；逐 agent 给出 `⌁/◌/⚠/✗` 结局，失败可逐项 `↻` |
 | FR-12 | 指派与收回是**固定槽位的符号动作**，不依赖 hover 发现 | mockup v0.3 | 每个池行右端恒有一枚动作槽：未指派显示 `⊕`、已指派显示 `⊖`；纯键盘可达且有 `aria-label`；符号集合 ≤12 枚受变更控制 |
+| FR-13 | **删除动词只属于池**：中栏对池条目不提供删除，只提供 `⊖ unassign` | 用户追加需求 · mockup v0.4 | 中栏池行的 `⋯` 菜单里没有 Delete 项；删除只在池行的 `⋯` 里，且以文字 `Delete from pool` 出现（不进符号集合）并带指派名单；非池条目保留上游自己的 Delete |
 
 ### 关键验收场景（Given / When / Then）
 
@@ -114,7 +115,23 @@ AC-11.2 Given 扇出中 B 的 live 写入失败（文件被占用）
         When   保存返回
         Then   已成功的 A 不回滚；B 标 ✗ 并给出错误原因，提供仅针对 B 的 ↻ 重试
         And    重试成功后 B 转 ⌁/◌，其余 agent 不被再次写入（幂等，NFR-3）
+
+AC-13.1 Given 池条目 P 已指派给 A（A 的中栏显示 P 的投影行）
+        When   打开该行的 ⋯ 菜单
+        Then   菜单内没有 Delete 项（Duplicate / Connectivity check / Configure usage 照旧在）
+        And    行上的 ◈ pool · N agents 徽章把"编辑与删除"指回 Provider Pool
+        And    中栏不存在任何可删除池条目的路径：拖拽、⊖、键盘与右键菜单都不能
+        And    非池条目（agent-local、库里读不出来的行）仍保留上游自己的 Delete
+
+AC-13.2 Given P 仍被 2 个 agent 指派
+        When   在池中点 Delete from pool
+        Then   确认框逐名列出这 2 个 agent，并说明这一个是"先解除这 2 个指派、再删条目"的两步合一
+        And    确认之前不写任何东西；取消之后数据库字节不变
+        And    确认后返回 FanoutReport，逐 agent 报告它已失去该条目（不返回 bool）
+        And    未指派任何 agent 的条目直接删除，不弹确认
 ```
+
+**AC-13.2 的一个待核实项（登记为 T-24b）**：删掉的若是某 agent 的**当前项**，上游今天对它的 live 配置文件做什么？上游 `delete_provider` → `ProviderService::delete`（[provider.rs:181](../src-tauri/src/commands/provider.rs#L181) → [mod.rs:7478](../src-tauri/src/services/provider/mod.rs#L7478)）先取 `lock_native_provider_operations` 再走 `delete_inner`，其分支按 agent 分叉（Pi / Dsh / Copilot…），我没有逐支读完。确认删除的既有级联形态是 `delete_universal`（[mod.rs:9393-9405](../src-tauri/src/services/provider/mod.rs#L9393-L9405)）：删统一供应商时顺带删掉为各 agent 生成的子供应商行，但**错误被 `let _ =` 吞掉**——那是级联的形态参考，不是可照抄的实现（我们的扇出失败必须可见，NFR-3）。确认文案的具体措辞等 T-24b 的结论再定稿。
 
 ### 非功能需求
 
@@ -132,9 +149,9 @@ AC-11.2 Given 扇出中 B 的 live 写入失败（文件被占用）
 
 Every requirement has an ID, a source and acceptance criteria; commits and PRs must cite an FR/NFR ID — no ID, no code ([§8 A-1](#8-ai-协作开发规范--ai-assisted-development-norms)).
 
-FR-1 pool CRUD (agent-agnostic credential) · FR-2 assign a pool entry to any agent (one key, ≥3 agents live) · FR-3 auto-route on protocol mismatch, full decision table with table-driven tests · FR-4 grey out impossible assignments with an enumerated reason code + i18n key + test · FR-5 blast radius visible and confirmed before changing key/URL · FR-6 unassigning never deletes the credential · FR-7 the right rail is the pool and the centre column is a subset view of it, with assignment offered at three tiers — chip toggle, pick-and-click, drag — all keyboard-equivalent, revoke never deleting the credential, and `＋ Add` living only in the pool header · FR-8 duplicate-consolidation wizard, off by default, per-group confirm, `create_db_backup` first · FR-9 exports redact pool keys unless explicitly opted in · FR-10 single source of truth: one authoritative key/URL per vendor across agents · **FR-11 editing a pooled entry propagates to every agent that already holds it**: one Save is one atomic operation, all assigned rows update in the same transaction (L1), agents for which the entry is their current provider get their live config rewritten in the same save (L2), and each agent reports back `⌁ applied live / ◌ waits until you switch / ⚠ skipped by drift / ✗ failed` with a per-agent retry · **FR-12 assign and revoke are symbol actions in a fixed slot**, never discovered by hovering: every pool row carries one action glyph at its right edge (`⊕` when not assigned to the current agent, `⊖` when assigned), keyboard-reachable with an `aria-label`, and the glyph set is capped at twelve and held under change control.
+FR-1 pool CRUD (agent-agnostic credential) · FR-2 assign a pool entry to any agent (one key, ≥3 agents live) · FR-3 auto-route on protocol mismatch, full decision table with table-driven tests · FR-4 grey out impossible assignments with an enumerated reason code + i18n key + test · FR-5 blast radius visible and confirmed before changing key/URL · FR-6 unassigning never deletes the credential · FR-7 the right rail is the pool and the centre column is a subset view of it, with assignment offered at three tiers — chip toggle, pick-and-click, drag — all keyboard-equivalent, revoke never deleting the credential, and `＋ Add` living only in the pool header · FR-8 duplicate-consolidation wizard, off by default, per-group confirm, `create_db_backup` first · FR-9 exports redact pool keys unless explicitly opted in · FR-10 single source of truth: one authoritative key/URL per vendor across agents · **FR-11 editing a pooled entry propagates to every agent that already holds it**: one Save is one atomic operation, all assigned rows update in the same transaction (L1), agents for which the entry is their current provider get their live config rewritten in the same save (L2), and each agent reports back `⌁ applied live / ◌ waits until you switch / ⚠ skipped by drift / ✗ failed` with a per-agent retry · **FR-12 assign and revoke are symbol actions in a fixed slot**, never discovered by hovering: every pool row carries one action glyph at its right edge (`⊕` when not assigned to the current agent, `⊖` when assigned), keyboard-reachable with an `aria-label`, and the glyph set is capped at twelve and held under change control · **FR-13 the delete verb belongs to the pool alone**: the centre column offers no way to delete a pooled entry — only `⊖ unassign` — because the centre cannot see the assignment count and so is not allowed to ask "who loses this"; the pool row's `⋯` menu carries `Delete from pool` **as words, never as a glyph**, listing the affected agents by name, while non-pooled rows keep upstream's own Delete.
 
-The five Given/When/Then scenarios above plus **AC-11.1 and AC-11.2** are the M1–M3 exit gate.
+The five Given/When/Then scenarios above plus **AC-11.1, AC-11.2 and AC-13.1** are the M1–M3 exit gate.
 
 NFR-1 upstream-mergeability: ≥90% of our code in new files, ≤5 upstream files touched and all additively (counted at M1 exit). NFR-2 crash safety: assignment must reuse the existing live write lock and pre-write intent log — no bespoke write path. NFR-3 projection is idempotent (property test, byte-identical on re-run). NFR-4 kill switch restores pre-feature behavior exactly (AC-10.1). NFR-5 assign/unassign are local-only, target P95 < 300 ms, overruns are defects. NFR-6 byte-level rollback available via existing `create_db_backup`. NFR-7 all integration tests run under a temporary HOME, never touching `~/.cc-switch/`.
 
@@ -190,7 +207,15 @@ src-tauri/src/commands/pool.rs  Tauri 命令
    providers 表 ──► 19 个既有 editor ──► 客户端配置文件
 ```
 
-受控触点只有 3 处，全为加性：`lib.rs` 的 `generate_handler!` 末尾（[lib.rs:1640](../src-tauri/src/lib.rs)，113 条）+ `downstream_schema::ensure()` 调用；`App.tsx` 挂载右栏；`AppSpec` 若需加位则枚举末尾追加。
+受控触点从 3 处增至 **5 处**，全为加性，**NFR-1 的"≤5 个上游文件"预算就此用尽**——再要动第 6 个上游文件，必须先在本节写书面理由并显式修改 NFR-1：
+
+1. `lib.rs` 的 `generate_handler!` 末尾（[lib.rs:1640](../src-tauri/src/lib.rs)，113 条）+ `downstream_schema::ensure()` 调用
+2. `App.tsx` 挂载右栏与 `PoolAssignedView`
+3. `AppSpec` 若需加位则枚举末尾追加
+4. **`README.md` 顶部 fork 横幅**（v0.4 新增）：一段引用块 + 界面稿 `downstream/mockups/frame-A-main.png`，用 `<!-- downstream:fork-banner:start/end -->` 两个哨兵包起来，**整块置于上游内容之上**。窗口内 `README.md` 被改 **16/800** 次（≈每 4–5 周遇上一次），届时**整块重贴**而不是合并进它——这是本条能进预算的全部理由
+5. **`ProviderCardActions.tsx` 隐藏池条目的 Delete**（FR-13）：实测该文件窗口内改动 **0/800**（全历史 14 次），是全仓库最冷的高价值触点；对比 `presentation.ts` 12/800、`ProviderCard.tsx` 29/800，选它冲突面最小。上游把 Delete 放在这个文件的 `⋯` 菜单里（[ProviderCardActions.tsx:229-240](../src/components/providers/ProviderCardActions.tsx#L229-L240)），且它已支持 `deleteDisabledReason`（禁用 + 理由）——我们选择**整行不渲染**，因为要求是"中栏不得出现删除标记"，而不是"出现但灰着"；指路信息由行上的 `◈ pool · N agents` 徽章承担
+
+窗口内一次也不改的文件不等于永远不会改；`0/800` 只说明"当前冲突期望值最低"，不减免 PR 里逐行列出改动行的要求（[§10.3](#10-变更控制--change-control)）。
 
 ### 4.2 数据设计
 
@@ -266,7 +291,7 @@ fn decide(app: &AppSpec, pool_wire: Wire, app_native: &[Wire]) -> Decision
 
 ```
 pool_list() -> Vec<PoolEntry>              pool_create(input) -> PoolEntry
-pool_update(input) -> PoolEntry            pool_delete(id, force: bool) -> bool
+pool_update(input) -> PoolEntry            pool_delete(id, unassign_all: bool) -> DeleteReport
 pool_blast_radius(id) -> Vec<AppId>        pool_assign(pool_id, app_id, override)
 pool_unassign(pool_id, app_id)             pool_assignment_list(app_id) -> Vec<Assignment>
 pool_decide(pool_id, app_id) -> Decision   pool_detect_duplicates() -> Vec<DupGroup>
@@ -274,12 +299,17 @@ pool_consolidate(groups, keys) -> Report   pool_set_enabled(bool) / pool_get_ena
 pool_retry_apply(pool_id, app_id) -> ApplyOutcome        // FR-11：只重试失败的那一个 agent
 ```
 
-**写侧命令返回 `FanoutReport`，不是 `bool`**：`pool_create` / `pool_update` / `pool_assign` / `pool_unassign` 都要返回逐 agent 结局，UI 才有东西可显示。
+**写侧命令返回 `FanoutReport`，不是 `bool`**：`pool_create` / `pool_update` / `pool_assign` / `pool_unassign` 都要返回逐 agent 结局，UI 才有东西可显示。`pool_delete` 同属此列（FR-13）。
 
 ```rust
 struct FanoutReport { entry: PoolEntry, outcomes: Vec<ApplyOutcome> }
 enum ApplyState { AppliedLive, WaitsUntilSwitch, SkippedDrift, Failed }  // ⌁ / ◌ / ⚠ / ✗
 struct ApplyOutcome { app_id: AppId, state: ApplyState, error: Option<String> }
+
+// FR-13：删除是池独有的动作，且删一个仍被指派的条目本身就是一次扇出
+struct DeleteReport { removed: PoolEntryId, outcomes: Vec<ApplyOutcome> }
+// unassign_all == false 且仍有指派 → Err(AppError::PoolStillAssigned(Vec<AppId>))
+//   调用方先用 pool_blast_radius(id) 拿到名单，确认后带 unassign_all = true 再来一次
 ```
 
 判定 `AppliedLive` 与 `WaitsUntilSwitch` 的分界是**该条目是否正是这个 agent 的当前项** —— 这条分界不是实现细节，是 FR-11 对用户承诺的内容本身（[§4.10](#410-编辑生效路径扇出--edit-propagation-fan-out)）。
@@ -316,10 +346,18 @@ struct ApplyOutcome { app_id: AppId, state: ApplyState, error: Option<String> }
   - 19 个 agent 装不下图标串 → **长按动作槽或按 `A`** 打开 agent 多选弹层，逐项显示判定，**不可指派项保留可见并附理由**，不折叠成"将成功"
   - **符号规则**：状态用填充表示，动作用符号表示；每枚符号必须有 tooltip 与 `aria-label`；**文字保留在 toast、对话框与后果确认里** —— 符号承担高频重复动作，文字承担不可逆后果。符号集合上限 12 枚，新增走 §10
   - **符号可用性实测**：本机 Segoe UI 下 `⏻`(U+23FB) 与 `⭘`(U+2B58) **无字形**，"已写入文件但进程未重载"改用 `◐`；`⌁ ⊕ ⊖ ✓ ◌ ⚠ ✗ ↻ ◐ ⬤ ⣿` 可用。**实现必须换成 SVG 图标**，Unicode 只用于本稿
+- **删除动词只属于池（FR-13）**：中栏是子集视图，它看不到"这条还被谁指派着"，所以它没有资格提出"删掉会怎样"这个问题 —— **把删除放在信息最少的地方，等于让用户在最看不清后果的位置做不可逆决定**。
+  - 上游的删除**不是卡片上的垃圾桶图标**，而是 `⋯` 菜单底部一条红色 `Delete`（[ProviderCardActions.tsx:229-240](../src/components/providers/ProviderCardActions.tsx#L229-L240)）。所以"中栏不放删除标记"不等于"什么都不用做"：池条目的投影行在中栏仍是上游真卡片，那条 `Delete` 默认就在。实现见受控触点 5（整行不渲染），指路由行上的 `◈ pool · N agents` 徽章 tooltip 承担
+  - **例外只有一种**：非池条目（`＋ Add agent-local entry`、以及[库里读不出来的行](../src/components/providers/ProviderList.tsx#L600)只能删除的那类）保留上游自己的 Delete —— 它们从不在池里，若中栏也拿掉删除，这些行就永远删不掉了。官方登录卡另有上游自己的拒绝逻辑（`ensure_card_deletable`，[mod.rs:7491](../src-tauri/src/services/provider/mod.rs#L7491)），不由本功能改动
+  - 池侧删除 = 一次显式动作，`Delete from pool` **用文字不用符号**（不可逆后果由文字承担，FR-12 的同一规则），确认框逐名列出被指派的 agent 并说明这是"先解除 N 个指派、再删条目"的两步合一；未指派任何 agent 的条目直接删，不打断
+  - **`pool_delete` 因此不再返回 `bool`**（见 §4.5）：删一个被 N 个 agent 持有的条目本身就是一次扇出，必须逐 agent 报告
+  - 防御层次：UI 不入口是第一层；**不**额外去改 `services/provider/mod.rs`（窗口内 38/800，最热的上游文件之一）来硬拒投影行删除 —— 改为在 M3 加一条枚举测试，把上游所有能删 providers 行的入口列出来，真有能命中投影行的路径再花这个触点。理由：FR-6 已保证投影行被删时**池条目与凭据都还在**，后果是"重新指派即可恢复"，不是丢密钥
+
 - **编辑后的实时扇出（FR-11）**：池行显示扇出条 `⌁2 ◌1 ⚠1 ✗1↻` 与 `edited <time>`；保存后 toast 汇总逐 agent 结局；rail 页脚有 `⚠ 1 skipped · ✗ 1 failed → review` 汇总入口；失败项行内 `↻` 只重试该 agent。详见 [§4.10](#410-编辑生效路径扇出--edit-propagation-fan-out)
 - 界面文案一律英文进代码，i18n key 走自有 bundle；**任何计数（分母/分子）必须来自同一次查询**，避免"3 of 12"与"9 not assigned"互相打架；扇出条上的 `⌁2 ◌1 ⚠1` 之和必须等于该条目的指派数
 - **子集视图的落点（实测后定型）**：上游 `ProviderList.tsx` 渲染的**本来就是该 agent 的 providers**，投影落地后它天然就是子集——无需改写。要补的只有两样：顶部的 `N of M` 计数条 与 下方的补集区块。二者都由我们在 `App.tsx` 的 `renderProviderList()`（实测位于 `App.tsx:1684`）**包一层** `<PoolAssignedView>` 实现，`ProviderList.tsx` **零 diff**。
-  - 为什么不进 `ProviderList.tsx`：近 800 次提交内 `App.tsx` 27 次、`ProviderList.tsx` 15 次、`AddProviderDialog.tsx` 11 次 —— 中栏卡片是高频演化区，把补集逻辑塞进去等于把"计数条"挂到冲突面上；而包一层只增加已有的受控触点（T-31 已经改 `App.tsx`，不新增上游文件）
+  - 为什么不进 `ProviderList.tsx`：近 800 次提交内 `App.tsx` 27 次、`ProviderList.tsx` 14 次、`AddProviderDialog.tsx` 10 次 —— 中栏卡片是高频演化区，把补集逻辑塞进去等于把"计数条"挂到冲突面上；而包一层只增加已有的受控触点（T-31 已经改 `App.tsx`，不新增上游文件）
+    - **测量方法（写死在此，避免下一次自己踩）**：`BASE=$(git rev-list --max-count=800 HEAD | tail -1)`，再 `git rev-list --count $BASE..HEAD -- <path>`。窗口随上游新提交滑动，所以这些数会 ±1 动。反例：`git log --oneline -800 -- <path>` 的 `-800` 限制的是**输出条数**而不是窗口，用它测出来的是"该文件全历史被改次数（上限 800）"——本仓库会给出 `App.tsx 307 / ProviderList.tsx 92`，比真值大一个数量级；本文档 2026-12-14 复核时就是这样错了一次，改回窗口法
   - 代价与边界：包一层意味着补集区块的灰显行由我们自绘（不与上游卡片同构），因此补集行**只承载"指派"这一个动作**，不复制配额页脚、故障转移徽标等上游卡片细节 —— 那些只在真卡片（已指派项）上出现，由上游自己维护
   - kill switch 关闭时该包装层直接渲染 `<ProviderList>`，不插入任何 DOM（NFR-4 / AC-10.1）
 
@@ -459,6 +497,8 @@ Pool rows also carry a fan-out strip (`⌁2 ◌1 ⚠1 ✗1↻` plus `edited <tim
 | T-33 | 扇出确认对话框 | T-22,T-30 | 新增 | S | 1d | AC-2.1 文案含具体 agent 名 |
 | T-34 | 自有 i18n bundle（`addResourceBundle`） | T-30 | 新增 | S | 1d | I-5 守卫绿（八份 locale 零 diff） |
 | T-35 | `PoolAssignedView`：计数条 + 补集灰显区 | T-21 | 新增 | M | 1.5d | `git diff` 证明 `ProviderList.tsx` 零改动；计数与分母同源 |
+| **T-37** | **删除入口收归池**：池条目在中栏不渲染 Delete + 池侧 `Delete from pool` 确认（名单 + 两步合一）+ `pool_delete` 改返回 `DeleteReport` + 枚举上游删除入口的守卫测试 | T-20,T-30,T-32 | **改 `ProviderCardActions.tsx` 1 处（受控触点 5）** | M | 1.5d | AC-13.1 与 AC-13.2 通过；非池条目的 Delete 逐档不变 |
+| T-24b | 核实"删掉的条目正是某 agent 当前项"时上游对 live 文件的处理（`ProviderService::delete_inner` 各 agent 分支） | T-24 | 读码，无改动 | S | 0.5d | 结论写回 AC-13.2 的确认文案；上游级联形态参考 `delete_universal`，但其 `let _ =` 吞错不可照抄 |
 | **M4** | **P3 收拢与安全** | | | | | |
 | T-40 | 重复检测启发式（URL+Key 归一化） | T-11 | 新增 | M | 2d | 假阳性样本入测试 |
 | T-41 | 收拢向导 UI + 自动备份 | T-40 | 新增 | L | 3d | AC-8.1（默认不勾选） |
@@ -484,7 +524,7 @@ Only five tasks touch upstream files at all: T-20 (`lib.rs`), T-31 (`App.tsx`), 
 | **M0 前置** | 骨架、守卫、核实、开关 | T-02 守卫能变红；T-03 结论回填；AC-10.1 通过 | — |
 | **M1 数据层** | P0 | `project()` 属性测试绿；临时 HOME 集成测试绿；**NFR-1 首次核算：新增文件 LOC 占比 ≥90%**；I-5 守卫绿 | — |
 | **M2 服务层** | P1 | AC-2.1、AC-4.1 通过；**AC-11.1 / AC-11.2 通过（一次 Save 的三层生效与逐 agent 结局）**；I-3 断言测试绿；T-1 结论已落实 | T-03 若发现同步路径不脱敏 → 先修再继续 |
-| **M3 右栏 UI** | P2 | AC-6.1 通过；rail 五态齐备；`⊕/⊖` 动作槽纯键盘可用（FR-12）；扇出呈现与 T-24 返回一致；NFR-5 实测 P95 < 300 ms（含最坏 19 个 agent 的扇出） | **D-1 未定则 M3 不启动** |
+| **M3 右栏 UI** | P2 | AC-6.1 通过；rail 五态齐备；`⊕/⊖` 动作槽纯键盘可用（FR-12）；**中栏对池条目无任何删除入口（AC-13.1）**；扇出呈现与 T-24 返回一致；NFR-5 实测 P95 < 300 ms（含最坏 19 个 agent 的扇出） | **D-1 未定则 M3 不启动** |
 | **M4 收拢与安全** | P3 | AC-8.1 通过；导出默认脱敏有测试；`UniversalProvider` 入口退役但数据保留 | AC 未全绿不得退役 |
 
 **每个里程碑通用出口**：`cargo check` + `cargo test` + `pnpm typecheck` + `pnpm test:unit` 全绿；完成一次上游同步（[§4 of PLAN](./PLAN.md)）并记录 `downstream.merged-upstream`；不变量 I-1…I-9 逐条自查签核。

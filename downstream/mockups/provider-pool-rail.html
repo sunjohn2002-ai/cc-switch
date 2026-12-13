@@ -199,9 +199,10 @@ table.gly{display:table;margin-left:auto;margin-right:auto}
 <body>
 
 <div class="hdr">
-  <h1>Provider Pool right rail · mockup v0.3</h1>
+  <h1>Provider Pool right rail · mockup v0.4</h1>
   <p>Changes from v0.2: <b>every assign and revoke is now a symbol in one fixed action slot</b> — v0.2 showed unassign but left "where do I click to assign" implicit, which is a design failure, not a copy problem. Plus a new <b>edit → fan-out</b> layer: saving a pooled entry pushes it to every agent that already holds it.</p>
   <p>v0.3 新增：符号化指派/收回（固定动作槽）、指派弹层（19 个 agent 的情形）、编辑后的实时扇出与逐 agent 结局。</p>
+  <p><b>v0.4 新增：删除动词只属于池。</b>中栏（某 agent 的子集视图）对池条目<b>不提供删除</b>，只提供 <code>⊖ unassign</code>——中栏看不见指派数，就没有资格问"谁会失去它"，而这个问题只有池能回答。帧 0 的 ④ 画出两边菜单的差别，规格见 DEV-PLAN <code>FR-13</code>。</p>
 </div>
 
 <div class="warnbar"><b>脱敏</b>：URL 用 RFC5737 文档保留段（<code>192.0.2.x / 198.51.100.x / 203.0.113.x</code>），Key 一律 <code>sk-****</code> 掩码。依 DEV-PLAN §8 A-5，真实内网地址与凭据不得进入被跟踪文件。</div>
@@ -236,6 +237,18 @@ table.gly{display:table;margin-left:auto;margin-right:auto}
       <div class="zoomrow"><span class="n" style="color:var(--fg2)">Kimi K3</span><span class="s" style="font-family:inherit">not assigned to Codex</span>
         <span class="slot"><span class="vbadge">direct</span><span class="glyph assign lg">⊕</span></span></div>
     </div>
+    <div class="zoom">
+      <div class="lab">④ <b>"那我在中栏怎么删除？"——不在中栏删。</b>中栏池条目的 <code>⋯</code> 菜单里<b>没有 Delete 这一行</b>；删除只出现在池行上，而且用文字不用符号。</div>
+      <div class="zoomrow" style="align-items:flex-start">
+        <span class="n" style="min-width:96px;color:var(--fg2)">centre ⋯</span>
+        <span class="s" style="font-family:inherit;line-height:1.55">Duplicate<br>Connectivity check<br>Configure usage<br><span style="color:#7d858c">— no Delete row —</span></span>
+      </div>
+      <div class="zoomrow" style="align-items:flex-start;margin-top:9px">
+        <span class="n" style="min-width:96px">pool ⋯</span>
+        <span class="s" style="font-family:inherit;line-height:1.55">Rename · Duplicate<br>Assign to…<br><span style="color:#f0a3a8">Delete from pool</span><br><span style="color:#7d858c">assigned to 2 · Claude Code, Codex</span></span>
+      </div>
+      <div class="lab" style="margin:8px 0 0"><b>理由</b>：只有池知道"谁会失去它"。中栏看不到指派数，所以它没有资格问这个问题——把删除放在那里，等于让用户在信息最少的地方做不可逆的决定。</div>
+    </div>
   </div>
 
   <div>
@@ -257,7 +270,8 @@ table.gly{display:table;margin-left:auto;margin-right:auto}
     </table>
     <div class="note" style="margin-top:12px"><b>符号规则</b>：<b>状态用填充表示，动作用符号表示，符号只出现在固定槽位。</b>
       每个符号必须有 tooltip 与 <code>aria-label</code>（无文字则不可用 = 违反 §7 DoD）；
-      <b>文字保留在 toast、对话框与后果确认里</b> —— 符号承担高频重复动作，文字承担不可逆后果。符号集合上限 12 枚，新增须过变更控制（§10）。</div>
+      <b>文字保留在 toast、对话框与后果确认里</b> —— 符号承担高频重复动作，文字承担不可逆后果。符号集合上限 12 枚，新增须过变更控制（§10）。
+      <br><b>所以删除故意不在符号集合里</b>：它不可逆，只以文字出现在池的菜单里（<code>Delete from pool</code> + 指派名单），中栏不提供任何删除入口（<code>FR-13</code>）。</div>
   </div>
 </div>
 
@@ -321,29 +335,30 @@ table.gly{display:table;margin-left:auto;margin-right:auto}
         <span class="of">3 of 12 pooled entries · plus 1 official card that cannot be pooled</span>
         <span class="tgl">Show not assigned (9) <span class="sw on"></span></span>
       </div>
-      <div class="hint">A slice of the pool on the right. <b>⊕</b> assigns to Codex, <b>⊖</b> unassigns from Codex — always in the same place at the right edge.</div>
+      <div class="hint">A slice of the pool on the right. <b>⊕</b> assigns to Codex, <b>⊖</b> unassigns from Codex — always in the same place at the right edge. <b>Nothing in this column can delete a pooled entry</b>: unassign keeps the credential, and deleting lives in the pool, where it can tell you who loses it.</div>
     </div>
 
     <div class="sect">ASSIGNED FROM POOL <span style="color:var(--ok)">3</span></div>
     <div class="list" style="padding-top:2px">
       <div class="pc">
         <span class="dot" style="width:26px;height:26px;background:#3a4048">O</span>
-        <div><div class="nm">One-API <span class="src">◈ pool · 3 agents</span></div><div class="url">http://198.51.100.7:5310/v1</div></div>
+        <div><div class="nm">One-API <span class="src" title="Pooled entry — shared across agents. Edit or delete it in the Provider Pool, not here.">◈ pool · 3 agents</span></div><div class="url">http://198.51.100.7:5310/v1</div></div>
         <div class="acts"><span class="btn sm">⇄</span><span class="btn sm">⎘</span><span class="btn sm">✎</span>
-          <span class="glyph unassign" title="Unassign from Codex">⊖</span><span class="btn sm">⋯</span></div>
+          <span class="glyph unassign" title="Unassign from Codex">⊖</span><span class="btn sm" title="Duplicate · connectivity check · usage — no Delete here: a pooled entry is deleted from the Provider Pool">⋯</span></div>
       </div>
       <div class="pc active">
         <span class="dot" style="width:26px;height:26px;background:#3a4048">V</span>
-        <div><div class="nm">v100 <span class="src">◈ pool · 2 agents</span></div><div class="url">http://192.0.2.10:30000/v1</div></div>
+        <div><div class="nm">v100 <span class="src" title="Pooled entry — shared across agents. Edit or delete it in the Provider Pool, not here.">◈ pool · 2 agents</span></div><div class="url">http://192.0.2.10:30000/v1</div></div>
         <div class="acts"><span class="routing"><i></i>Routing</span><span class="btn sm">⎘</span><span class="btn sm">✎</span>
-          <span class="glyph unassign" title="Unassign from Codex">⊖</span><span class="btn sm">⋯</span></div>
+          <span class="glyph unassign" title="Unassign from Codex">⊖</span><span class="btn sm" title="Duplicate · connectivity check · usage — no Delete here: a pooled entry is deleted from the Provider Pool">⋯</span></div>
       </div>
       <div class="pc">
         <span class="dot" style="width:26px;height:26px;background:#58a6ff">Z</span>
-        <div><div class="nm">Zhipu GLM <span class="src">◈ pool · 4 agents</span> <span style="color:#e0a458" title="Claude Code apply failed">✗</span></div>
+        <div><div class="nm">Zhipu GLM <span class="src" title="Pooled entry — shared across agents. Edit or delete it in the Provider Pool, not here.">◈ pool · 4 agents</span>
+          <span class="fx fail" title="Applying to Claude Code failed: file locked. Retry with ↻ on the pool row.">✗ apply failed · Claude Code</span></div>
           <div class="url">https://open.bigmodel.cn</div></div>
         <div class="acts"><span class="btn sm">⇄</span><span class="btn sm">⎘</span><span class="btn sm">✎</span>
-          <span class="glyph unassign" title="Unassign from Codex">⊖</span><span class="btn sm">⋯</span></div>
+          <span class="glyph unassign" title="Unassign from Codex">⊖</span><span class="btn sm" title="Duplicate · connectivity check · usage — no Delete here: a pooled entry is deleted from the Provider Pool">⋯</span></div>
       </div>
     </div>
 
@@ -361,17 +376,17 @@ table.gly{display:table;margin-left:auto;margin-right:auto}
     <div class="list" style="padding-top:2px">
       <div class="pc ghosted">
         <span class="dot" style="width:26px;height:26px;background:#d97757">K</span>
-        <div><div class="nm" style="color:var(--fg2)">Kimi K3 <span class="src">◈ pool · 1 agent</span></div><div class="url">https://api.moonshot.cn/anthropic</div></div>
+        <div><div class="nm" style="color:var(--fg2)">Kimi K3 <span class="src" title="Pooled entry — shared across agents. Edit or delete it in the Provider Pool, not here.">◈ pool · 1 agent</span></div><div class="url">https://api.moonshot.cn/anthropic</div></div>
         <div class="acts"><span class="vbadge">direct</span><span class="glyph assign" title="Assign to Codex">⊕</span></div>
       </div>
       <div class="pc ghosted">
         <span class="dot" style="width:26px;height:26px;background:#58a6ff">G</span>
-        <div><div class="nm" style="color:var(--fg2)">Gemini Flash <span class="src">◈ pool · 1 agent</span></div><div class="url">https://generativelanguage.googleapis.com</div></div>
+        <div><div class="nm" style="color:var(--fg2)">Gemini Flash <span class="src" title="Pooled entry — shared across agents. Edit or delete it in the Provider Pool, not here.">◈ pool · 1 agent</span></div><div class="url">https://generativelanguage.googleapis.com</div></div>
         <div class="acts"><span class="vbadge rt">via router</span><span class="glyph assign" title="Assign to Codex">⊕</span></div>
       </div>
       <div class="pc ghosted" style="opacity:.45">
         <span class="dot" style="width:26px;height:26px;background:#9aa4af">B</span>
-        <div><div class="nm" style="color:var(--fg3)">Bedrock Claude <span class="src">◈ pool · 2 agents</span></div>
+        <div><div class="nm" style="color:var(--fg3)">Bedrock Claude <span class="src" title="Pooled entry — shared across agents. Edit or delete it in the Provider Pool, not here.">◈ pool · 2 agents</span></div>
           <div class="url">https://bedrock-runtime.us-east-1.amazonaws.com</div></div>
         <div class="acts"><span class="vbadge no">no route</span><span class="glyph block" title="Cannot route to Codex — PROTOCOL_UNSUPPORTED_NO_ROUTER">🔒</span></div>
       </div>
@@ -400,7 +415,7 @@ table.gly{display:table;margin-left:auto;margin-right:auto}
             <span class="a" style="background:#58a6ff">G</span><span class="a" style="background:#d97757">C</span></span>
             <span class="fan"><span class="fx live">⌁ 1</span><span class="fx wait">◌ 1</span></span>
             <span class="upd">edited 2 min ago</span></div></div>
-        <span class="slot"><span class="glyph unassign" title="Unassign from Codex">⊖</span></span></div>
+        <span class="slot"><span class="glyph unassign" title="Unassign from Codex">⊖</span><span class="btn sm" title="Rename · Duplicate · Assign to… · Delete from pool">⋯</span></span></div>
 
       <div class="pi"><span class="grip">⣿</span>
         <div><div class="n">One-API <span class="wire oa">OPENAI</span></div>
@@ -587,7 +602,7 @@ table.gly{display:table;margin-left:auto;margin-right:auto}
         <span class="slot"><span class="glyph unassign">⊖</span></span></div>
     </div>
     <div class="unassign" style="border-style:solid;border-color:#8b4a52;background:#251314">⊖ UNASSIGN — remove from Codex · <b>credential kept in pool</b></div>
-    <footer><div class="r" style="color:#4d565f">Deleting a pool entry is a separate explicit action — never a drag, never ⊖</div></footer>
+    <footer><div class="r" style="color:#4d565f">Deleting a pool entry is a separate explicit action, offered <b>only in the pool</b> — never a drag, never ⊖, never in the centre column</div></footer>
   </aside>
 </div>
 

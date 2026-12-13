@@ -607,7 +607,7 @@ Changes to this document go through a PR whose body names the affected FR and in
 | ID | 问题 | 影响 | 当前处理 |
 | --- | --- | --- | --- |
 | **D-1** | 是否支付 Apple Developer（$99/年）做 macOS 签名与公证 | **阻塞 M3**；决定产品是"给开发者用"还是"给普通用户用" | 未决。未定则 M3 不启动 |
-| **D-2** | 是否购买 Windows 代码签名证书 | 上游疑似未签名，这是少数能在体验上超过原版的点 | 未决 |
+| **D-2** | 是否购买 Windows 代码签名证书 | 价值取决于"上游是否已签名"——**未核实，别当已知**。核实前先分清两件事：Tauri updater 的 `.sig` 文件 ≠ Windows Authenticode 签名，看到 `.sig` 不代表 SmartScreen 会放行；真正的判据是 `Get-AuthenticodeSignature <发布物>.exe` 返回 `Valid` 且含证书主体。若上游确未签名，这是少数能在安装体验上区别于原版的点 | 未决（先在 PLAN.md §11 待决问题 2 关闭核实） |
 | **D-3** | 新产品名 | 决定 `identifier`、deep link scheme、UI 文案、域名 | 未决。M4 前必须定 |
 | **D-4 / T-1** | 导出 / WebDAV / S3 / 备份路径今天是否脱敏 API Key | 决定 FR-9 的实现范围与 T-42 规模 | **已核实（T-03 关闭）**：四条路径全部携带明文 key；导出是唯一可合理脱敏处，同步/备份必须保真。详见 §4.7 |
 
@@ -620,7 +620,7 @@ Changes to this document go through a PR whose body names the affected FR and in
 
 **English**
 
-D-1 Apple Developer ($99/yr) for macOS signing and notarization — **blocks M3**; decides whether the product serves developers or general users; M3 does not start while open. D-2 Windows code-signing certificate — upstream appears unsigned, one of the few places we can beat it on experience; open. D-3 product name — determines `identifier`, deep-link scheme, UI copy, domain; must be settled before M4. D-4 / T-1 whether export, WebDAV, S3 and backup paths redact keys today — sets FR-9's scope and T-42's size; **unverified**, handled by T-03.
+D-1 Apple Developer ($99/yr) for macOS signing and notarization — **blocks M3**; decides whether the product serves developers or general users; M3 does not start while open. D-2 Windows code-signing certificate — its value rests on upstream being unsigned, which is **unverified**; the test is `Get-AuthenticodeSignature` returning `Valid` on a released binary (a Tauri updater `.sig` is not Authenticode); open. D-3 product name — determines `identifier`, deep-link scheme, UI copy, domain; must be settled before M4. D-4 / T-1 whether export, WebDAV, S3 and backup paths redact keys today — sets FR-9's scope and T-42's size; **resolved by T-03**: all four carry plaintext keys, only export can safely redact (§4.7).
 
 Standing assumptions (update via §10 if facts conflict): v1 keeps plaintext SQLite with no keyring, matching upstream's status quo; the four existing `AppSpec` bits are sufficient to drive every decision, and any new bit is appended at the enum's end keeping I-8 green; the `providers` schema and the `sync_current_to_live` signature will not break during development (watched as R-1); and P0–P2 can proceed regardless of the distribution decision, being pure code with no signing dependency.
 

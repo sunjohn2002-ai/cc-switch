@@ -197,7 +197,7 @@ env -u HTTPS_PROXY -u HTTP_PROXY -u ALL_PROXY git push -u origin downstream --fo
 
 > **不要 `git push origin main`。** fork 建立时 GitHub 已把上游最新（实测 `f89bd58e6`）作为 fork 的 `main`，而本地 `main` 停在基线 `8f0a0e4`（v4.0.53，落后 18 个提交）。往回推会被拒（non-fast-forward），强推则把你自己 fork 的默认分支弄成落后状态。**基线用标签 `downstream-base-v4.0.53` 锚定，不用 `main`**；`main` 的职责是"永远等于上游最新"。
 >
-> **代理注意（实测）**：本机 `HTTP(S)_PROXY/ALL_PROXY` 指向 `127.0.0.1:7897` 且会令 git 的 TLS 握手失败（此前补全历史时连续报 `schannel: failed to receive handshake`）。推送前用上面的 `env -u …`，或一次性设 `git config --global http.https://github.com.proxy ""`（属改全局配置，需你批准）。
+> **代理注意（实测：间歇性，不是必然）**：本机 git 被用户级环境变量 `HTTP(S)_PROXY/ALL_PROXY` 指向一个本地环回代理，它对较大流量的 TLS 传输会**间歇**截断——此前补全历史时连续报 `schannel: failed to receive handshake`；但 2026-12-14 复测，带着这些环境变量跑 `git ls-remote` 是 `exit=0`、正常返回全部 tag。所以推不动时先重试，别立刻断定代理坏了；确认为代理问题时再用上面的 `env -u …`，或一次性设 `git config --global http.https://github.com.proxy ""`（属改全局配置，需你批准）。
 >
 > **为什么 `remote.origin.fetch` 必须是 `refs/remotes/*`**：`+refs/heads/*:refs/heads/*` 是 bare-mirror 写法，前导 `+` 表示强制，于是普通 `git fetch origin` 会**移动你的本地分支指针**。若远端 `downstream` 曾落后于本地（force-push、另一台机器 reset、推送中断），这一次 fetch 就会让未推送的提交变成孤儿。fetch 只准写 `refs/remotes/<name>/*`；动本地分支要靠**显式 merge**。本文件早期版本写过 mirror 写法，已在 2026-12-14 修正。
 >
@@ -674,9 +674,9 @@ Upstream's [CONTRIBUTING.md:466](../CONTRIBUTING.md) and [:501](../CONTRIBUTING.
 ### 待决问题
 
 1. **是否为该产品支付 Apple Developer 账号（$99/年）？** 这个答案决定 P2/P3 的优先级顺序。不付，则右栏 UI 做得再好也只有开发者会用，策略上应先把力气放在上游 PR 与社区共识上。
-2. **是否购买 Windows 代码签名证书？** 上游疑似未签名，这是少数能在体验上超过原版的点。
+2. **是否购买 Windows 代码签名证书？** 前提"上游未签名"**尚未核实**——判据是 `Get-AuthenticodeSignature <发布物>.exe` 返回 `Valid`（Tauri updater 的 `.sig` 不算）。核实后才知道这是不是差异点，见 DEV-PLAN §11 D-2。
 3. **新产品名。** 需同时满足：不含 `CC Switch` 字样、可注册域名、不与上游官网/Logo 相似。
-4. 导出 / 同步 / 备份路径当前是否脱敏 API Key —— **尚未核实**。
+4. 导出 / 同步 / 备份路径当前是否脱敏 API Key —— **已核实**：四条路径全部携带明文 key，导出是唯一可合理脱敏处，同步/备份必须保真。见 DEV-PLAN §4.7 与 D-4。
 
 ### 待批动作（本文件写下时**均未执行**）
 
@@ -702,9 +702,9 @@ Upstream's [CONTRIBUTING.md:466](../CONTRIBUTING.md) and [:501](../CONTRIBUTING.
 ### Open questions
 
 1. **Will the product pay for an Apple Developer account ($99/yr)?** This answer reorders P2/P3. Without it the right rail is only usable by developers regardless of quality, and effort should go to upstream PRs and community consensus first.
-2. **Buy a Windows code-signing certificate?** Upstream appears unsigned; this is one of the few places we can beat the original on experience.
+2. **Buy a Windows code-signing certificate?** The premise — "upstream is unsigned" — is **unverified**: the test is `Get-AuthenticodeSignature <release>.exe` returning `Valid` (a Tauri updater `.sig` does not count). Verify before treating it as a differentiator; see DEV-PLAN §11 D-2.
 3. **New product name.** Must avoid "CC Switch", be registrable as a domain, and not resemble upstream's site or logo.
-4. Do the export / sync / backup paths redact API keys today — **not yet verified**.
+4. Do the export / sync / backup paths redact API keys today — **verified**: all four carry plaintext keys; export is the one place redaction is safe, while sync/backup must stay faithful. See DEV-PLAN §4.7 and D-4.
 
 ### Pending actions (**not executed** when this file was written)
 
@@ -750,7 +750,7 @@ git for-each-ref --format='%(refname:short)%09%(creatordate:short)' refs/tags | 
 
 开发机上已查明、会影响后续操作的三件事：
 
-1. **git 走了一个 flaky 的本地代理。** `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` = `127.0.0.1:7897` 是**持久化的用户级环境变量**（`HKCU\Environment`），而 Windows 系统代理是关的（`ProxyEnable = 0`）。所以浏览器走直连一切正常，只有认环境变量的工具（git / curl / npm / pip）被塞进该代理，而它对较大流量的 TLS 传输会截断（`schannel: unexpected eof`、`expected 'acknowledgments'`）。小请求侥幸、大请求必断。
+1. **git 走了一个 flaky 的本地代理。** `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` 指向**本机的一个环回端口**（端口值随机器与代理客户端而变，本文件刻意不复述），且是**持久化的用户级环境变量**（`HKCU\Environment`），而 Windows 系统代理是关的（`ProxyEnable = 0`）。所以浏览器走直连一切正常，只有认环境变量的工具（git / curl / npm / pip）被塞进该代理，而它对较大流量的 TLS 传输会**间歇**截断（`schannel: unexpected eof`、`expected 'acknowledgments'`、`failed to receive handshake`）。小请求通常侥幸、大请求易断——不是确定性故障，2026-12-14 复测小请求可正常通过，所以先看日志再下结论。
    **解法**：`git config --global http.https://github.com.proxy ""`（仅作用于 github.com）。实测绕开环境变量后渐进加深 10 轮全部成功。
 2. **克隆原本是 depth=1 浅克隆**，只抓了 `main` 与 1 个 tag，没有共同祖先可寻，`merge` 会退化成无关历史合并。**已修复**：渐进加深至完整历史（4348 提交 / 110 tag）。一次性 `--unshallow` 在该代理下会中断，`--deepen=400` 分轮可行。
 3. **`init.defaultbranch master`** 是全局设置，与本仓库的 `main` 不一致；不影响本仓库，但新建仓库时会别扭。

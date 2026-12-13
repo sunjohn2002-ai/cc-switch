@@ -75,6 +75,8 @@
 | FR-8 | 存量重复配置收拢向导（不自动） | PLAN §6 | 默认不勾选；逐组确认；收拢前自动 `create_db_backup` |
 | FR-9 | 导出脱敏 | PLAN §6 凭据集中 | 导出文件默认不含 pool key，需显式勾选 |
 | FR-10 | 单一事实源 | 用户原始需求 | 同一供应商跨 agent 的 key/URL 在库中只有一份权威值 |
+| FR-11 | 编辑池条目后，**已指派的 agent 实时获得更新** | 用户追加需求 · mockup v0.3 | 保存即一次原子操作：全部指派行同事务更新（L1）；该条目为其当前项的 agent 同次写入 live 文件（L2）；逐 agent 给出 `⌁/◌/⚠/✗` 结局，失败可逐项 `↻` |
+| FR-12 | 指派与收回是**固定槽位的符号动作**，不依赖 hover 发现 | mockup v0.3 | 每个池行右端恒有一枚动作槽：未指派显示 `⊕`、已指派显示 `⊖`；纯键盘可达且有 `aria-label`；符号集合 ≤12 枚受变更控制 |
 
 ### 关键验收场景（Given / When / Then）
 
@@ -100,6 +102,18 @@ AC-8.1  Given 库中存在同一 URL+Key 在 3 个 agent 下的 3 行 providers
 AC-10.1 Given 任意时刻 pool 功能被关闭（kill switch）
         When   启动应用
         Then   providers 表仍是完整可用状态，19 个 editor 与切换功能行为与今天一致
+
+AC-11.1 Given P 已指派给 A（P 是 A 的当前项）、B（P 不是 B 的当前项）、C（C 的投影行已漂移）
+        When   在池中把 P.apiKey 由 K 改为 K' 并保存（一次 Save）
+        Then   A/B/C 三行 providers 在同一事务内都是 K'（L1）
+        And    仅 A 的 live 配置文件被写入 K'，返回 ⌁（L2）；B 返回 ◌"切换时生效"，文件未被写
+        And    C 返回 ⚠ 且其手改内容字节不变（未被覆盖）
+        And    UI 逐 agent 显示上述三种结局，不把结果折叠成一句"已保存"
+
+AC-11.2 Given 扇出中 B 的 live 写入失败（文件被占用）
+        When   保存返回
+        Then   已成功的 A 不回滚；B 标 ✗ 并给出错误原因，提供仅针对 B 的 ↻ 重试
+        And    重试成功后 B 转 ⌁/◌，其余 agent 不被再次写入（幂等，NFR-3）
 ```
 
 ### 非功能需求
@@ -118,7 +132,9 @@ AC-10.1 Given 任意时刻 pool 功能被关闭（kill switch）
 
 Every requirement has an ID, a source and acceptance criteria; commits and PRs must cite an FR/NFR ID — no ID, no code ([§8 A-1](#8-ai-协作开发规范--ai-assisted-development-norms)).
 
-FR-1 pool CRUD (agent-agnostic credential) · FR-2 assign a pool entry to any agent (one key, ≥3 agents live) · FR-3 auto-route on protocol mismatch, full decision table with table-driven tests · FR-4 grey out impossible assignments with an enumerated reason code + i18n key + test · FR-5 blast radius visible and confirmed before changing key/URL · FR-6 unassigning never deletes the credential · FR-7 the right rail is the pool and the centre column is a subset view of it, with assignment offered at three tiers — chip toggle, pick-and-click, drag — all keyboard-equivalent, revoke never deleting the credential, and `＋ Add` living only in the pool header · FR-8 duplicate-consolidation wizard, off by default, per-group confirm, `create_db_backup` first · FR-9 exports redact pool keys unless explicitly opted in · FR-10 single source of truth: one authoritative key/URL per vendor across agents.
+FR-1 pool CRUD (agent-agnostic credential) · FR-2 assign a pool entry to any agent (one key, ≥3 agents live) · FR-3 auto-route on protocol mismatch, full decision table with table-driven tests · FR-4 grey out impossible assignments with an enumerated reason code + i18n key + test · FR-5 blast radius visible and confirmed before changing key/URL · FR-6 unassigning never deletes the credential · FR-7 the right rail is the pool and the centre column is a subset view of it, with assignment offered at three tiers — chip toggle, pick-and-click, drag — all keyboard-equivalent, revoke never deleting the credential, and `＋ Add` living only in the pool header · FR-8 duplicate-consolidation wizard, off by default, per-group confirm, `create_db_backup` first · FR-9 exports redact pool keys unless explicitly opted in · FR-10 single source of truth: one authoritative key/URL per vendor across agents · **FR-11 editing a pooled entry propagates to every agent that already holds it**: one Save is one atomic operation, all assigned rows update in the same transaction (L1), agents for which the entry is their current provider get their live config rewritten in the same save (L2), and each agent reports back `⌁ applied live / ◌ waits until you switch / ⚠ skipped by drift / ✗ failed` with a per-agent retry · **FR-12 assign and revoke are symbol actions in a fixed slot**, never discovered by hovering: every pool row carries one action glyph at its right edge (`⊕` when not assigned to the current agent, `⊖` when assigned), keyboard-reachable with an `aria-label`, and the glyph set is capped at twelve and held under change control.
+
+The five Given/When/Then scenarios above plus **AC-11.1 and AC-11.2** are the M1–M3 exit gate.
 
 NFR-1 upstream-mergeability: ≥90% of our code in new files, ≤5 upstream files touched and all additively (counted at M1 exit). NFR-2 crash safety: assignment must reuse the existing live write lock and pre-write intent log — no bespoke write path. NFR-3 projection is idempotent (property test, byte-identical on re-run). NFR-4 kill switch restores pre-feature behavior exactly (AC-10.1). NFR-5 assign/unassign are local-only, target P95 < 300 ms, overruns are defects. NFR-6 byte-level rollback available via existing `create_db_backup`. NFR-7 all integration tests run under a temporary HOME, never touching `~/.cc-switch/`.
 
@@ -255,7 +271,18 @@ pool_blast_radius(id) -> Vec<AppId>        pool_assign(pool_id, app_id, override
 pool_unassign(pool_id, app_id)             pool_assignment_list(app_id) -> Vec<Assignment>
 pool_decide(pool_id, app_id) -> Decision   pool_detect_duplicates() -> Vec<DupGroup>
 pool_consolidate(groups, keys) -> Report   pool_set_enabled(bool) / pool_get_enabled()
+pool_retry_apply(pool_id, app_id) -> ApplyOutcome        // FR-11：只重试失败的那一个 agent
 ```
+
+**写侧命令返回 `FanoutReport`，不是 `bool`**：`pool_create` / `pool_update` / `pool_assign` / `pool_unassign` 都要返回逐 agent 结局，UI 才有东西可显示。
+
+```rust
+struct FanoutReport { entry: PoolEntry, outcomes: Vec<ApplyOutcome> }
+enum ApplyState { AppliedLive, WaitsUntilSwitch, SkippedDrift, Failed }  // ⌁ / ◌ / ⚠ / ✗
+struct ApplyOutcome { app_id: AppId, state: ApplyState, error: Option<String> }
+```
+
+判定 `AppliedLive` 与 `WaitsUntilSwitch` 的分界是**该条目是否正是这个 agent 的当前项** —— 这条分界不是实现细节，是 FR-11 对用户承诺的内容本身（[§4.10](#410-编辑生效路径扇出--edit-propagation-fan-out)）。
 
 前端对应 `src/lib/api/pool.ts`（invoke 封装）与 `src/lib/query/pool.ts`（Query key 与失效策略），沿用现有 `src/lib/api/providers.ts` + `src/lib/query/` 的分层，不新造范式。
 
@@ -283,7 +310,14 @@ pool_consolidate(groups, keys) -> Report   pool_set_enabled(bool) / pool_get_ena
 - 关键状态：空态（含 `Consolidate existing…`）/ 全部已分派 / 部分分派 / DRIFT（两出口：Absorb into override 或 Discard local edit，不猜意图）/ Pool 关闭 —— 五态各有文案
 - 例外入口降级：`Add agent-local entry (not pooled)…` 只作为中栏底部的次级链接存在。**v0.1 中栏那个「＋ 添加供应商」二分按钮取消** —— 添加只在池头发生，"入不入池"这个分支就不再存在
 - 破坏性确认：FR-5 的扇出确认必须显示**具体 agent 名清单**，不接受"确定吗"式泛化文案；收回对话框默认勾选且灰显 `Credential kept in pool — no key is deleted`
-- 界面文案一律英文进代码，i18n key 走自有 bundle；**任何计数（分母/分子）必须来自同一次查询**，避免"3 of 12"与"9 not assigned"互相打架
+- **指派与收回是符号，且符号只出现在固定槽位（FR-12）**：每个池行右端恒有一枚**动作槽**，语义由 rail 顶部的指派上下文决定 —— 未指派给当前 agent 显示 `⊕`（点一下即指派，无对话框），已指派显示 `⊖`（点一下即收回）。**位置不变、语义翻转**。中栏补集行右端是同一枚 `⊕`，旁边带判定徽章；已指派卡片用 `⊖` 取代文字按钮。
+  - v0.1/v0.2 把 assign 藏进"悬停 agent 图标才发现"，是设计失误而非文案问题：收回看得见、指派找不到。**不得依赖 hover 作为唯一发现路径**
+  - 图标串（4–5 个高频 agent）保留为"给别的 agent 指派"的次要路径：淡=未指派、实=已指派，悬停/聚焦时在图标上叠 `⊕`/`⊖`
+  - 19 个 agent 装不下图标串 → **长按动作槽或按 `A`** 打开 agent 多选弹层，逐项显示判定，**不可指派项保留可见并附理由**，不折叠成"将成功"
+  - **符号规则**：状态用填充表示，动作用符号表示；每枚符号必须有 tooltip 与 `aria-label`；**文字保留在 toast、对话框与后果确认里** —— 符号承担高频重复动作，文字承担不可逆后果。符号集合上限 12 枚，新增走 §10
+  - **符号可用性实测**：本机 Segoe UI 下 `⏻`(U+23FB) 与 `⭘`(U+2B58) **无字形**，"已写入文件但进程未重载"改用 `◐`；`⌁ ⊕ ⊖ ✓ ◌ ⚠ ✗ ↻ ◐ ⬤ ⣿` 可用。**实现必须换成 SVG 图标**，Unicode 只用于本稿
+- **编辑后的实时扇出（FR-11）**：池行显示扇出条 `⌁2 ◌1 ⚠1 ✗1↻` 与 `edited <time>`；保存后 toast 汇总逐 agent 结局；rail 页脚有 `⚠ 1 skipped · ✗ 1 failed → review` 汇总入口；失败项行内 `↻` 只重试该 agent。详见 [§4.10](#410-编辑生效路径扇出--edit-propagation-fan-out)
+- 界面文案一律英文进代码，i18n key 走自有 bundle；**任何计数（分母/分子）必须来自同一次查询**，避免"3 of 12"与"9 not assigned"互相打架；扇出条上的 `⌁2 ◌1 ⚠1` 之和必须等于该条目的指派数
 - **子集视图的落点（实测后定型）**：上游 `ProviderList.tsx` 渲染的**本来就是该 agent 的 providers**，投影落地后它天然就是子集——无需改写。要补的只有两样：顶部的 `N of M` 计数条 与 下方的补集区块。二者都由我们在 `App.tsx` 的 `renderProviderList()`（实测位于 `App.tsx:1684`）**包一层** `<PoolAssignedView>` 实现，`ProviderList.tsx` **零 diff**。
   - 为什么不进 `ProviderList.tsx`：近 800 次提交内 `App.tsx` 27 次、`ProviderList.tsx` 15 次、`AddProviderDialog.tsx` 11 次 —— 中栏卡片是高频演化区，把补集逻辑塞进去等于把"计数条"挂到冲突面上；而包一层只增加已有的受控触点（T-31 已经改 `App.tsx`，不新增上游文件）
   - 代价与边界：包一层意味着补集区块的灰显行由我们自绘（不与上游卡片同构），因此补集行**只承载"指派"这一个动作**，不复制配额页脚、故障转移徽标等上游卡片细节 —— 那些只在真卡片（已指派项）上出现，由上游自己维护
@@ -327,9 +361,32 @@ pool_consolidate(groups, keys) -> Report   pool_set_enabled(bool) / pool_get_ena
 | 属性 | NFR-3 投影幂等：随机 pool/assignment 重放两次比对 | quickcheck 风格属性测试 |
 | 集成 | 指派→`sync_current_to_live`→临时 HOME 下客户端文件断言；I-7 删池字节不变 | Rust + 临时 HOME（NFR-7） |
 | 契约 | I-8 AppSpec 前后端一致 | 复用 `frontend_parity_tests.rs` + 重新生成 `tests/config/appSpecs.json` |
-| 前端 | rail 五态、三档指派（含纯键盘路径）、拖放合法性、扇出与收回确认 | vitest + Testing Library + msw |
+| 前端 | rail 五态、三档指派（含纯键盘路径与 `⊕/⊖` 动作槽）、拖放合法性、扇出结局呈现与收回确认 | vitest + Testing Library + msw |
 | 守卫 | I-4 / I-5（locale 零 diff、schema 梯零 diff） | 自有 CI job |
-| 手工 | AC-2.1 / 4.1 / 6.1 / 8.1 / 10.1 | 真机清单，M 出口逐条签核 |
+| 手工 | AC-2.1 / 4.1 / 6.1 / 8.1 / 10.1 / **11.1 / 11.2** | 真机清单，M 出口逐条签核 |
+
+### 4.10 编辑生效路径（扇出） / Edit propagation (fan-out)
+
+需求原文是"每次修改 provider pool 中某个 provider 时，已被指派的 agent 应获得实时更新"。**"实时"必须拆成三层，否则承诺无法兑现**：
+
+| 层 | 更新对象 | 覆盖范围 | 是否由我们保证 |
+| --- | --- | --- | --- |
+| **L1 库内投影** | 所有指派行的 `providers` 行（key / URL / 协议） | **全部已指派 agent** | 是 —— 同一次事务，恒成立 |
+| **L2 本地配置文件** | 该 agent 的 live 配置，走既有 `sync_current_to_live` 与写锁 | **仅"该条目正是其当前项"的 agent** | 是 —— 同一次 Save 内 |
+| **L3 运行中的进程** | agent 应用是否重读配置 | 取决于各 agent 自身行为 | **否** —— 只标 `◐ relaunch pending`，绝不说"已生效" |
+
+**为什么 L2 只覆盖当前项不是缺陷**：你正在用的不是它。L1 已经把新值写进该 agent 的投影行，切换过去时读到的就是新值。把 19 个 agent 的 live 文件全部重写，等于替用户改了他没在用的东西。
+
+**为什么 L3 不敢承诺**：上游自己就为这件事写了横幅（真机 Codex 页面顶部那条"切换前打开的会话可能仍在使用旧账号"），明确承认无法探测桌面端 / 编辑器扩展是否在运行。我们若宣称"已实时生效"，就是在替别人的进程做我们无法验证的承诺 —— 沿用上游 `⌘Q` 那句措辞，把不确定性交回用户。
+
+**四条实现约束**
+
+1. **一次 Save = 一次扇出**。对话框内输入不落盘（否则逐字符触发 N 次文件写，也违反 NFR-2 的意图日志语义）。保存按钮上直接显示 `⌁ apply to N`，**FR-5 的爆炸半径确认由此前移为按钮文案**，不再另弹一个确认框。
+2. **结局不是成/败两态**，是 `⌁ AppliedLive / ◌ WaitsUntilSwitch / ⚠ SkippedDrift / ✗ Failed` 四态，逐 agent 返回（见 [§4.5](#45-tauri-命令面命名沿用仓库-snake_case-惯例)）。折叠成"已保存"就等于没实现 FR-11 —— 用户下一个问题必然是"我改了为什么没变"。
+3. **漂移项被跳过，不被覆盖**，并在 toast、行内计数、rail 页脚三处显式露出；两出口（吸收为 override / 丢弃本地改动）由人选择（§4.3）。
+4. **失败不回滚已成功项**，提供仅针对失败 agent 的 `pool_retry_apply`；回滚已成功的一批只会制造更长的不一致窗口。重试必须幂等（NFR-3 保证重放字节一致）。
+
+**性能判据**：NFR-5 的 P95 < 300 ms 覆盖整条扇出（最坏 19 个 agent 的本地文件写）。超标即视为缺陷，处理方式是把逐 agent 写合并为一次批写，而不是把提示改成"稍后生效"。
 
 **English**
 
@@ -341,7 +398,7 @@ pool_consolidate(groups, keys) -> Report   pool_set_enabled(bool) / pool_get_ena
 
 **4.4 Protocol decision** — a pure function `decide(app: &AppSpec, pool_wire, app_native) -> Decision`, short-circuiting in order: official card → `OFFICIAL_NOT_POOLABLE`; wire supported natively → Direct; `route_mode == false` → `PROTOCOL_UNSUPPORTED_NO_ROUTER`; routing available → `PROTOCOL_VIA_ROUTER`; otherwise `CAPABILITY_UNKNOWN`. It reads only the four existing `AppSpec` bits — no new capability fields. Coexist/launch-only write semantics stay with the existing editors; this function only yields direct / routed / blocked.
 
-**4.5 Command surface** — thirteen snake_case `pool_*` commands as listed; frontend mirrors them through `pool.ts` api + query modules, reusing the repo's existing api/query split rather than inventing a new pattern.
+**4.5 Command surface** — fourteen snake_case `pool_*` commands as listed, with `pool_retry_apply` added for FR-11; write-side commands return `FanoutReport` (`⌁ AppliedLive / ◌ WaitsUntilSwitch / ⚠ SkippedDrift / ✗ Failed`) rather than a boolean, because the UI has nothing to show otherwise; the L2 split between `AppliedLive` and `WaitsUntilSwitch` is decided by whether the entry is that agent's current provider, which is the promise FR-11 makes to the user, not an implementation detail; frontend mirrors them through `pool.ts` api + query modules, reusing the repo's existing api/query split rather than inventing a new pattern.
 
 **4.6 UI states** — fixed by mockup v0.2 ([mockups/provider-pool-rail.html](mockups/provider-pool-rail.html)). Three zones, three jobs: the **right rail is the pool** (agent-agnostic, and the **only `＋ Add` entry point**); the **centre column is a subset view of the pool** — the entries assigned to the selected agent, never a place to create; the **left rail is the assign target**. The subset relation is stated in words: `Assigned to <agent> — N of M pooled entries`, and a `Show not assigned (M−N)` toggle renders the complement inline in the same list as greyed rows carrying `＋ Assign to <agent> · direct / via router`, so subset and complement sit on one screen instead of two columns. Non-poolable official sign-in cards get their own `NOT POOLABLE — OFFICIAL SIGN-IN` group offering only `Manage in Auth Center`; the centre is therefore "pool subset plus non-poolable official cards", and the spec says so rather than pretending it is a pure subset.
 
@@ -353,7 +410,18 @@ Collapsed 56px icon column / expanded 320–400px, persisted in `settings`; coll
 
 **4.8 Migration & rollback** — kill switch `settings.pool_enabled`; first launch creates tables **disabled**, no silent enablement; rollback is switch-off plus dropping two tables, and since `providers` was never re-shaped there is no reverse migration; retire `UniversalProvider` in strict order (Pool passes AC → remove its entry at `AddProviderDialog.tsx:672` → keep its data and struct for at least one major version); consolidation is a separate opt-in wizard, mirroring upstream's existing `import_*_providers_from_live` reverse-import pattern.
 
-**4.9 Test strategy** — table-driven unit tests for `decide()`; property test for NFR-3; integration tests under a temporary HOME (NFR-7) asserting client files after `sync_current_to_live` and byte-stability under delete (I-7); contract reuse of `frontend_parity_tests.rs`; vitest + Testing Library + msw for the rail's five states, drag legality and the confirm dialog; own CI guards for I-4/I-5; manual checklist for the five AC scenarios, signed off per milestone.
+**4.10 Edit propagation (fan-out)** — the requirement is "when a pooled entry is edited, every agent that already holds it must get the update in real time", and **"real time" has to be split into three layers or the promise cannot be kept**. **L1, the DB projection**: every assigned `providers` row takes the new key/URL/protocol in the same transaction, for *all* assigned agents — guaranteed. **L2, the local config file**: rewritten through the existing `sync_current_to_live` under the existing write lock, but **only for agents whose current provider this entry is** — also guaranteed, within the same save. **L3, the running process**: whether the agent app re-reads its config is the agent's own behaviour — **not ours to guarantee**; we mark `◐ relaunch pending` and never say "applied".
+
+L2's narrow scope is not a bug: you are not using that entry on that agent right now, and L1 already holds the new value for whenever you switch to it. Rewriting all 19 live files would be changing what the user isn't using. L3 is not promised because upstream itself prints a banner about exactly this (the "a session opened before the switch may still use the previous account" notice) and admits it cannot detect whether the desktop app or an extension is running — claiming "applied in real time" would be making a promise about someone else's process that we cannot verify, so we reuse upstream's `⌘Q` wording and hand the uncertainty back to the user.
+
+Four implementation constraints: **(1) one Save is one fan-out** — nothing hits disk while the user types, and the Save button itself reads `⌁ apply to N`, which moves FR-5's blast-radius confirmation from a dialog into the button label; **(2) the outcome is not pass/fail** but `⌁ AppliedLive / ◌ WaitsUntilSwitch / ⚠ SkippedDrift / ✗ Failed` per agent (see §4.5) — collapsing it into "saved" means FR-11 is not implemented, because the user's next question is always "I changed it, why did nothing change"; **(3) drifted rows are skipped, never overwritten**, surfaced in the toast, the row counter and the rail footer, with the two exits left to the human (§4.3); **(4) a failure does not roll back the agents that succeeded** — `pool_retry_apply` retries that one agent only, since rolling back successes buys a longer window of inconsistency, and any retry must be idempotent (NFR-3). NFR-5's P95 < 300 ms covers the whole fan-out, worst case 19 local file writes; if it overruns we batch the writes, we do not soften the message to "applies later".
+
+**4.6 UI states (cont.) — symbols live in one fixed slot.** Every pool row carries an **action slot** at its right edge whose meaning is set by the assignment context shown at the top of the rail: `⊕` when the row is not assigned to the current agent (one click assigns it, no dialog), `⊖` when it is (one click unassigns it). **The position never moves; only the meaning flips.** The centre column's complement rows use the same `⊕` next to a verdict badge, and assigned cards replace their wordy "Unassign" button with `⊖`. Hiding assign behind "hover the agent chip and discover it" (v0.1/v0.2) was a design failure, not a copy problem — revoke was visible while assign was not, so **hover must never be the only discovery path**. The agent-chip strip stays as the secondary path for assigning to *other* agents (dim = unassigned, filled = assigned, `⊕`/`⊖` overlaid on hover or focus), and since 19 agents cannot fit in a chip strip, **long-pressing the action slot or pressing `A`** opens a multi-select popover that lists every agent with its verdict and keeps blocked ones visible with their reason rather than folding them into "will succeed".
+
+Symbol discipline: **state is shown by fill, action by glyph**; every glyph has a tooltip and an `aria-label`, and **words stay in toasts, dialogs and consequence confirmations** — symbols carry the high-frequency repeated action, words carry the irreversible consequence. The set is capped at twelve and new glyphs go through §10. **Glyph coverage was measured, not assumed**: under Segoe UI on this machine `⏻` (U+23FB) and `⭘` (U+2B58) have no glyph, so "in the file but not yet in the process" uses `◐`; `⌁ ⊕ ⊖ ✓ ◌ ⚠ ✗ ↻ ◐ ⬤ ⣿` render. **Implementation must ship SVG icons** — the Unicode here is for the mockup only.
+
+Pool rows also carry a fan-out strip (`⌁2 ◌1 ⚠1 ✗1↻` plus `edited <time>`), the post-save toast lists per-agent outcomes, the rail footer aggregates what needs attention (`⚠ 1 skipped · ✗ 1 failed → review`), and a failed row offers `↻` that retries that single agent. The strip's parts must sum to the assignment count, same single-query rule as every other count.
+**4.9 Test strategy** — table-driven unit tests for `decide()`; property test for NFR-3; integration tests under a temporary HOME (NFR-7) asserting client files after `sync_current_to_live` and byte-stability under delete (I-7); **fan-out tests for AC-11.1 asserting all three outcomes at once (one current agent gets `⌁`, one non-current agent gets `◌` with its file untouched, one drifted agent gets `⚠` with its bytes unchanged) and AC-11.2 asserting that a failing agent neither rolls back nor re-writes the others**; contract reuse of `frontend_parity_tests.rs`; vitest + Testing Library + msw for the rail's five states, the three assignment tiers including the pure-keyboard path and the `⊕`/`⊖` action slot, drag legality, the fan-out outcome strip and retry, and the confirm dialog; own CI guards for I-4/I-5; manual checklist for the seven AC scenarios (2.1, 4.1, 6.1, 8.1, 10.1, 11.1, 11.2), signed off per milestone.
 
 ---
 
@@ -378,14 +446,16 @@ Collapsed 56px icon column / expanded 320–400px, persisted in `settings`; coll
 | T-14 | 漂移指纹与 `DRIFT` 状态 | T-13 | 新增 | M | 2d | 手改投影行后停止自动覆盖 |
 | T-15 | 临时 HOME 集成测试骨架 | T-13 | 新增 | M | 2d | NFR-7：测试不读写真实配置目录 |
 | **M2** | **P1 服务层** | | | | | |
-| T-20 | `commands/pool.rs` 13 条命令 + `lib.rs` 注册 | T-11 | 新增+**改1处** | M | 2d | `pool_list` 端到端可 invoke |
+| T-20 | `commands/pool.rs` 14 条命令 + `lib.rs` 注册 | T-11 | 新增+**改1处** | M | 2d | `pool_list` 端到端可 invoke；写侧返回 `FanoutReport` |
 | T-21 | 指派/撤销接 `sync_current_to_live` | T-13,T-20 | 新增 | M | 2.5d | I-3 断言：不经该函数无 live 变更 |
-| T-22 | 扇出查询 + FR-5 确认数据 | T-21 | 新增 | S | 1d | AC-2.1 |
+| T-22 | 扇出查询 + `⌁ apply to N` 预览数据（FR-5 / FR-11） | T-21 | 新增 | S | 1d | AC-2.1；保存按钮上的数字与逐个 agent 结局同源 |
 | T-23 | 协议不匹配挂路由 | T-21 | 新增 | M | 2.5d | AC-4.1 + Routed 路径真机通 |
+| **T-24** | **编辑扇出：L1 同事务 + L2 逐 agent 写 + 四态结局 + `pool_retry_apply`** | T-21,T-22 | 新增 | L | 3d | **AC-11.1 / AC-11.2**；漂移项字节不变；失败项不回滚成功项 |
 | **M3** | **P2 右栏 UI**（受 D-1 门） | | | | | |
 | T-30 | `ProviderPoolRail` 骨架 + 五态 | T-21 | 新增 | M | 2d | 五态截图入 PR |
 | T-31 | `App.tsx` 挂载 rail 与 `PoolAssignedView`（受控触点 2） | T-30,T-35 | **改1处** | S | 0.5d | 折叠态不遮挡现有布局；Pool 关闭时零插入 DOM |
-| T-32 | 指派三档（chip 开关 / 拾取-点选 / 拖放）＋ 收回 | T-30 | 新增 | L | 3d | 三档均可纯键盘完成；非法目标显示理由码 |
+| T-32 | 指派三档（chip 开关 / 拾取-点选 / 拖放）＋ **`⊕/⊖` 固定动作槽** ＋ agent 弹层 | T-30 | 新增 | L | 3d | 三档均可纯键盘完成；动作槽不依赖 hover 可见；非法目标显示理由码 |
+| **T-36** | **扇出呈现：保存预览 / 逐 agent 结局 / 行内 `↻`** | T-24,T-30 | 新增 | M | 1.5d | `Save · ⌁ apply to N` 与实际结局一致；`⌁+◌+⚠+✗` 之和 = 指派数 |
 | T-33 | 扇出确认对话框 | T-22,T-30 | 新增 | S | 1d | AC-2.1 文案含具体 agent 名 |
 | T-34 | 自有 i18n bundle（`addResourceBundle`） | T-30 | 新增 | S | 1d | I-5 守卫绿（八份 locale 零 diff） |
 | T-35 | `PoolAssignedView`：计数条 + 补集灰显区 | T-21 | 新增 | M | 1.5d | `git diff` 证明 `ProviderList.tsx` 零改动；计数与分母同源 |
@@ -399,7 +469,7 @@ Collapsed 56px icon column / expanded 320–400px, persisted in `settings`; coll
 
 Estimates are **rough human-days excluding review and upstream-sync overhead**; S/M/L/XL are relative sizes. The "layer" column is what reviewers read first — it marks whether a task touches an upstream-tracked file at all.
 
-M0 lays the guardrails before any feature code: CI guards for I-4/I-5 (T-02 must go red when someone edits a locale file), the T-1 verification of redaction on the sync/export paths (T-03), and the kill switch threaded through both read and write (T-04 → AC-10.1). M1 is the pure-function core — schema (idempotent on second launch), DAOs, `decide()` with all five reason codes covered, `project()` with the I-2 property test, drift fingerprinting, and a temporary-HOME integration harness (NFR-7). M2 exposes thirteen commands and wires assignment through `sync_current_to_live` under the I-3 assertion. M3 (gated on D-1) builds the rail, wraps the agent page in `PoolAssignedView` (count strip plus greyed complement, with `ProviderList.tsx` left byte-identical), adds the three assignment tiers and the unassign affordance, the blast-radius dialog and our own i18n bundle. M4 does duplicate detection with false-positive fixtures, the opt-in consolidation wizard, export redaction, and finally retires `UniversalProviderPanel`'s entry point while keeping its data and struct for at least one major version.
+M0 lays the guardrails before any feature code: CI guards for I-4/I-5 (T-02 must go red when someone edits a locale file), the T-1 verification of redaction on the sync/export paths (T-03), and the kill switch threaded through both read and write (T-04 → AC-10.1). M1 is the pure-function core — schema (idempotent on second launch), DAOs, `decide()` with all five reason codes covered, `project()` with the I-2 property test, drift fingerprinting, and a temporary-HOME integration harness (NFR-7). M2 exposes fourteen commands, wires assignment through `sync_current_to_live` under the I-3 assertion, and lands the edit fan-out (T-24) so a single Save updates every assigned row and reports per-agent outcomes. M3 (gated on D-1) builds the rail, wraps the agent page in `PoolAssignedView` (count strip plus greyed complement, with `ProviderList.tsx` left byte-identical), adds the three assignment tiers with the `⊕/⊖` action slot, the fan-out presentation (save preview, per-agent outcomes, inline retry) and our own i18n bundle. M4 does duplicate detection with false-positive fixtures, the opt-in consolidation wizard, export redaction, and finally retires `UniversalProviderPanel`'s entry point while keeping its data and struct for at least one major version.
 
 Only five tasks touch upstream files at all: T-20 (`lib.rs`), T-31 (`App.tsx`), T-42 (export path), T-43 (`AddProviderDialog.tsx`), plus conditional `AppSpec` appends — which is how NFR-1 and I-6 are held.
 
@@ -413,15 +483,15 @@ Only five tasks touch upstream files at all: T-20 (`lib.rs`), T-31 (`App.tsx`), 
 | --- | --- | --- | --- |
 | **M0 前置** | 骨架、守卫、核实、开关 | T-02 守卫能变红；T-03 结论回填；AC-10.1 通过 | — |
 | **M1 数据层** | P0 | `project()` 属性测试绿；临时 HOME 集成测试绿；**NFR-1 首次核算：新增文件 LOC 占比 ≥90%**；I-5 守卫绿 | — |
-| **M2 服务层** | P1 | AC-2.1、AC-4.1 通过；I-3 断言测试绿；T-1 结论已落实 | T-03 若发现同步路径不脱敏 → 先修再继续 |
-| **M3 右栏 UI** | P2 | AC-6.1 通过；rail 五态齐备；NFR-5 实测 P95 < 300 ms | **D-1 未定则 M3 不启动** |
+| **M2 服务层** | P1 | AC-2.1、AC-4.1 通过；**AC-11.1 / AC-11.2 通过（一次 Save 的三层生效与逐 agent 结局）**；I-3 断言测试绿；T-1 结论已落实 | T-03 若发现同步路径不脱敏 → 先修再继续 |
+| **M3 右栏 UI** | P2 | AC-6.1 通过；rail 五态齐备；`⊕/⊖` 动作槽纯键盘可用（FR-12）；扇出呈现与 T-24 返回一致；NFR-5 实测 P95 < 300 ms（含最坏 19 个 agent 的扇出） | **D-1 未定则 M3 不启动** |
 | **M4 收拢与安全** | P3 | AC-8.1 通过；导出默认脱敏有测试；`UniversalProvider` 入口退役但数据保留 | AC 未全绿不得退役 |
 
 **每个里程碑通用出口**：`cargo check` + `cargo test` + `pnpm typecheck` + `pnpm test:unit` 全绿；完成一次上游同步（[§4 of PLAN](./PLAN.md)）并记录 `downstream.merged-upstream`；不变量 I-1…I-9 逐条自查签核。
 
 **English**
 
-M0 exits when the guards can actually go red, T-03's verdict is written back, and AC-10.1 holds. M1 exits when the `project()` property test and temporary-HOME integration tests pass, **NFR-1 is measured for the first time (≥90% of new LOC in new files)** and the I-5 guard is green. M2 exits on AC-2.1 and AC-4.1 plus the I-3 assertion — and if T-03 found that sync paths do not redact, that fix blocks M2 completion. M3 exits on AC-6.1, all five rail states, and measured P95 < 300 ms; **M3 does not start while D-1 is undecided**. M4 exits on AC-8.1 with a tested default-redacted export; retiring `UniversalProviderPanel` requires every AC green beforehand.
+M0 exits when the guards can actually go red, T-03's verdict is written back, and AC-10.1 holds. M1 exits when the `project()` property test and temporary-HOME integration tests pass, **NFR-1 is measured for the first time (≥90% of new LOC in new files)** and the I-5 guard is green. M2 exits on AC-2.1, AC-4.1 **and AC-11.1 / AC-11.2** (one Save, three layers of effect, per-agent outcomes) plus the I-3 assertion — and if T-03 found that sync paths do not redact, that fix blocks M2 completion. M3 exits on AC-6.1, all five rail states, a keyboard-usable `⊕/⊖` action slot (FR-12), fan-out UI that matches T-24's report, and measured P95 < 300 ms including the worst-case 19-agent fan-out; **M3 does not start while D-1 is undecided**. M4 exits on AC-8.1 with a tested default-redacted export; retiring `UniversalProviderPanel` requires every AC green beforehand.
 
 Standing exit criteria for every milestone: `cargo check`, `cargo test`, `pnpm typecheck`, `pnpm test:unit` all green; one upstream sync completed with `downstream.merged-upstream` recorded; invariants I-1…I-9 checked off individually.
 
@@ -500,12 +570,14 @@ This project leans heavily on AI-assisted coding, so the norms must be explicit 
 | R-8 | 每周同步不可持续（人力） | 中 | 中 | I-4/I-5 守卫 + rerere + 放置规则把冲突压到每 3 次 1 次小冲突（PLAN §5） |
 | R-9 | 退役 `UniversalProvider` 引起用户数据困惑 | 中 | 低 | 严格顺序（PLAN §6 / T-43）：数据与结构体保留 ≥1 大版本，只撤入口 |
 | R-10 | `git merge --ff-only` 镜像被自有提交污染 | 高 | 低 | 见下方"执行注意"；CI 断言 `main` 相对 `upstream/main` 无 ahead |
+| **R-11** | **把扇出说成"实时生效"，而 agent 进程并未重载** | 高 | **高** | 生效分三层，只承诺 L1/L2（[§4.10](#410-编辑生效路径扇出--edit-propagation-fan-out)）；L3 一律标 `◐ relaunch pending` 并沿用上游 `⌘Q` 文案；AC-11.1 断言逐 agent 结局，禁止折叠成"已保存" |
+| **R-12** | **符号在无字形的字体下渲染成豆腐块**（本机已实测 `⏻` `⭘` 缺失） | 中 | 中 | 实现用 SVG 图标而非 Unicode；本稿的符号可用性是**测出来的**，新增符号先测字形覆盖再进集合（§10 第 6 条） |
 
-**执行注意（当前实况）**：`downstream/` 目录下这两个文档目前**未跟踪且位于 `main` 分支**。未跟踪时无害，但**一旦在 `main` 上提交，镜像分支的 `--ff-only` 性质立即失效**（R-10）。它们必须提交到 `downstream` 分支上——这需要先执行 PLAN §11 的待批动作 #1。
+**执行注意（当前实况，2026-12-13 更新）**：本文件族与 `mockups/` 已提交在 `downstream` 分支上（基线标签 `downstream-base-v4.0.53` = `main` = 上游 `v4.0.53`），镜像分支的 `--ff-only` 性质未被污染（R-10 已闭合）。**仍然悬着的**：`origin` 目前指向上游 `farion1231/cc-switch`，任何 `git push` 都会推进到别人的仓库 —— 远端建立与重命名（PLAN §11 待批动作 #1/#2）必须先由人类执行；在那之前本分支只在本地存在，界面稿与本文档也都还没离开这台机器。
 
 **English**
 
-R-1 upstream refactors what the projection leans on (`services/provider/mod.rs` 39 edits, `proxy/handlers.rs` 34 in the last 800 commits) — mitigated by depending only on the `providers` schema and the `sync_current_to_live` signature, weekly sync with `cargo check` as the net, and I-3 keeping us out of their internals. R-2 silently overwriting hand-edited rows — mitigated by §4.3. R-3 rerere auto-applying a wrong past resolution — keep `autoUpdate` but **review rerere output with `git diff` after every merge**, added to the review checklist. R-4 credential concentration — FR-5, FR-9, T-03. R-5 **upstream ships its own 19-agent universal provider and our differentiation evaporates** — mitigate by landing Line A upstream fast, so our implementation becomes upstream's. R-6 distribution signing undecided (D-1/D-2): M3 finishes with nobody able to install it — hence the decision gate sits before M3, and without signing we explicitly pivot to the upstream-contribution route. R-7 AI code variance — §8 plus two reviewers plus test-first. R-8 weekly sync not sustainable — guards + rerere + placement rules. R-9 user confusion when retiring UniversalProvider — strict ordering, data and struct kept one major version. R-10 the `--ff-only` mirror gets polluted by our own commits.
+R-1 upstream refactors what the projection leans on (`services/provider/mod.rs` 39 edits, `proxy/handlers.rs` 34 in the last 800 commits) — mitigated by depending only on the `providers` schema and the `sync_current_to_live` signature, weekly sync with `cargo check` as the net, and I-3 keeping us out of their internals. R-2 silently overwriting hand-edited rows — mitigated by §4.3. R-3 rerere auto-applying a wrong past resolution — keep `autoUpdate` but **review rerere output with `git diff` after every merge**, added to the review checklist. R-4 credential concentration — FR-5, FR-9, T-03. R-5 **upstream ships its own 19-agent universal provider and our differentiation evaporates** — mitigate by landing Line A upstream fast, so our implementation becomes upstream's. R-6 distribution signing undecided (D-1/D-2): M3 finishes with nobody able to install it — hence the decision gate sits before M3, and without signing we explicitly pivot to the upstream-contribution route. R-7 AI code variance — §8 plus two reviewers plus test-first. R-8 weekly sync not sustainable — guards + rerere + placement rules. R-9 user confusion when retiring UniversalProvider — strict ordering, data and struct kept one major version. R-10 the `--ff-only` mirror gets polluted by our own commits. **R-11 promising "real-time" when the agent's process never reloaded** — likelihood high and impact high, because the user's first reaction to a silent no-op is to distrust the whole pool. Mitigated by the three-layer split in §4.10 (we promise L1 and L2 only), by always labelling L3 as `◐ relaunch pending` in upstream's own `⌘Q` phrasing, and by AC-11.1 which fails the build if outcomes collapse into "saved". **R-12 a glyph rendering as tofu where the font lacks it** — already measured, not speculated: `⏻` and `⭘` have no glyph in this machine's Segoe UI. Mitigated by shipping SVG icons and by testing glyph coverage before a symbol joins the set (§10 item 6).
 
 **Execution note (live state)**: the two documents in `downstream/` are currently **untracked and sitting on the `main` branch**. Harmless while untracked, but **committing them on `main` immediately destroys that branch's `--ff-only` mirror property** (R-10). They belong on `downstream`, which requires executing pending action #1 from PLAN §11.
 
@@ -520,10 +592,11 @@ R-1 upstream refactors what the projection leans on (`services/provider/mod.rs` 
 3. 新增"受控触点"（改上游文件的点）需要显式登记进 [§4.1](#41-分层) 与 T 任务表，否则视同破坏 I-6。
 4. 决策门 D-1…D-4 一旦有人类答复，在 [§11](#11-决策门与假设--decision-gates--assumptions) 记录**决定、日期、决策人**，不删原假设文本（保留决策轨迹）。
 5. 已退役的方案不删除，标注 `deprecated` 与原因——下游分支的历史就是它的说服力来源。
+6. **符号集合是受控接口**（上限 12 枚）：新增/替换一枚符号须附（a）该符号在 Segoe UI / PingFang 下的**字形覆盖实测**，（b）`aria-label` 文案，（c）与本表既有符号的语义距离说明。凭据集中功能的动作语义一旦改动，用户肌肉记忆成本由所有人承担。
 
 **English**
 
-Changes to this document go through a PR whose body names the affected FR and invariant IDs. Changing an invariant (I-1…I-9) or non-goal (N-1…N-9) requires a written rationale plus the revised conflict-exposure estimate, mirrored into PLAN.md; where the two disagree, PLAN.md wins. New controlled upstream touches must be registered in §4.1 and the WBS or they count as breaking I-6. When a human answers a decision gate, record decision, date and decider in §11 without deleting the original assumption — keep the decision trail. Retired approaches are marked `deprecated` with the reason rather than deleted: on a downstream branch, history is the source of its persuasiveness.
+Changes to this document go through a PR whose body names the affected FR and invariant IDs. Changing an invariant (I-1…I-9) or non-goal (N-1…N-9) requires a written rationale plus the revised conflict-exposure estimate, mirrored into PLAN.md; where the two disagree, PLAN.md wins. New controlled upstream touches must be registered in §4.1 and the WBS or they count as breaking I-6. When a human answers a decision gate, record decision, date and decider in §11 without deleting the original assumption — keep the decision trail. Retired approaches are marked `deprecated` with the reason rather than deleted: on a downstream branch, history is the source of its persuasiveness. **The symbol set is a controlled interface** (cap twelve): adding or replacing a glyph requires (a) measured glyph coverage under Segoe UI and PingFang, (b) its `aria-label` copy, (c) a note on how far its meaning sits from the glyphs already in the set — action semantics on a credential-concentrating feature become muscle memory that every user pays to relearn.
 
 ---
 

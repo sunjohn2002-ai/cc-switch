@@ -391,10 +391,11 @@ providers 表（保持原样，退化为"渲染后的投影"）
 - **三种指派方式**：点行上目标 agent 图标切换；**拖 pool 条目到左栏某 agent** = 指派、拖出 = 撤销（项目已在用 `@dnd-kit`，复用现成拖拽上下文）；批量勾选一键指派
 - **不可指派的情况必须显式禁用并说明原因**，全部判定来自现成 `AppSpec`：官方订阅卡（官方供应商不走本地路由，Codex 的 OpenAI Official 除外）、`route_mode=false` 且协议不匹配、启动式卡片（Copilot 官方登录、Antigravity 不写配置文件）
 
-**两条安全语义是池化新引入的风险，必须做进 UI，非可选项**：
+**三条安全语义是池化新引入的风险，必须做进 UI，非可选项**：
 
 1. **撤销指派 ≠ 删除 pool 条目。** 默认只解除接线，不删凭据。
 2. **修改 Key / Base URL 前显示扇出面**：「该供应商正被 5 个 agent 使用，改 Key 会同时改这 5 处」。池化的固有代价——以前改错一个 Key 只影响一个 agent。
+3. **修改必须真的到达已指派的 agent，并且说清到达在哪一层。** 池化把"一处改动，多处生效"变成承诺，于是"我改了为什么没变"成为最可能的一类投诉。生效分三层：库内投影（全部已指派 agent，同事务，可保证）→ 各 agent 的本地配置文件（仅当该条目正是它的当前项，同一次保存内，可保证）→ **运行中的 agent 进程是否重读**（取决于各 agent 自身，**不可保证**，只能标注"待重启"）。上游自己就为第三层写了横幅并承认无法探测桌面端/编辑器扩展是否在运行——我们不得替别人的进程做无法验证的承诺。落地见 DEV-PLAN §4.10 与 AC-11.1。
 
 ### 存量收拢：保守，不自动合并
 
@@ -459,10 +460,11 @@ New `src/components/pool/ProviderPoolRail.tsx`, collapsible, ~320–380px, right
 - **Three ways to assign**: click the target agent icon on a row; **drag a pool entry onto a left-rail agent** to assign, drag out to unassign (the project already uses `@dnd-kit`); bulk checkbox assignment
 - **Impossible assignments must be greyed out with a reason**, all decided from existing `AppSpec`: official subscription cards (official vendors cannot use the local router, except Codex's OpenAI Official), `route_mode=false` with a protocol mismatch, launch-only cards (Copilot official sign-in, Antigravity write no config)
 
-**Two safety semantics are new risks created by pooling and are mandatory in the UI:**
+**Three safety semantics are new risks created by pooling and are mandatory in the UI:**
 
 1. **Unassigning ≠ deleting the pool entry.** By default only the wiring is removed; the credential survives.
 2. **Show the blast radius before changing Key / Base URL**: "This vendor is used by 5 agents; changing the key changes all 5." An inherent cost of pooling — previously a wrong key broke one agent.
+3. **An edit must actually reach the agents that hold the entry, and say which layer it reached.** Pooling turns "change once, applies everywhere" into a promise, which makes "I changed it, why did nothing change" the likeliest class of complaint. Effect has three layers: the in-DB projection (all assigned agents, same transaction — guaranteeable) → each agent's local config file (only when that entry is its current one, within the same save — guaranteeable) → **whether the running agent process re-reads its config** (depends on each agent — **not guaranteeable**, only labelable as "relaunch pending"). Upstream already prints a banner about that third layer and admits it cannot detect whether the desktop app or an extension is running; we must not make an unverifiable promise about someone else's process. See DEV-PLAN §4.10 and AC-11.1.
 
 ### Consolidating existing rows: conservative, never automatic
 

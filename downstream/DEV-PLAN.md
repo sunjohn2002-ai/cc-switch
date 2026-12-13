@@ -215,7 +215,8 @@ src-tauri/src/commands/pool.rs  Tauri 命令
 1. `lib.rs` 的 `generate_handler!` 末尾（[lib.rs:1640](../src-tauri/src/lib.rs)，113 条）+ `downstream_schema::ensure()` 调用 —— **已落地**：顶部一行 `mod downstream;` + 末尾 11 条 `pool_*` 命令（diff 共 16 行，纯加性）。`ensure()` 没有放在启动路径，改在第一次 `pool_*` 写命令里跑，理由见 [§13.5](#135-建表不在启动路径上)
 2. `App.tsx` 挂载右栏与 `PoolAssignedView`
 3. `AppSpec` 若需加位则枚举末尾追加
-4. **`README.md` 顶部 fork 横幅**（v0.4 新增）：一段引用块 + 界面稿 `downstream/mockups/frame-A-main.png`，用 `<!-- downstream:fork-banner:start/end -->` 两个哨兵包起来，**整块置于上游内容之上**。窗口内 `README.md` 被改 **16/800** 次（≈每 4–5 周遇上一次），届时**整块重贴**而不是合并进它——这是本条能进预算的全部理由
+4. **`README.md` 顶部 fork 横幅**（v0.4 新增）：一段引用块 + 界面稿 `downstream/mockups/frame-A-main.png`，用 `<!-- downstream:fork-banner:start/end -->` 两个哨兵包起来，**整块置于上游内容之上**。窗口内 `README.md` 被改 **18/800** 次（在 `upstream/main` 上量，2026-12-14；`HEAD` 窗口是 17——两个窗口的 800 条提交不是同一批。≈每 4–5 周遇上一次），届时**整块重贴**而不是合并进它——这是本条能进预算的全部理由。
+   **横幅里的图必须用 Markdown 图片语法，不能用 `<img src="…">`**：上游有 `tests/config/readmeParity.test.ts`，它把八份 README 里每一个 `href="…"` / `src="…"` 按出现顺序逐个比对（`htmlLinks()`），只给英文版加一张图就会让其余七份各红一条。这条是踩过之后写下来的（提交 `ccd43e10c` 引入、`06b9391d1` 之后才发现）。同理横幅里不写 `>` 标题以外的 HTML。
 5. **`ProviderCardActions.tsx` 隐藏池条目的 Delete**（FR-13）：实测该文件窗口内改动 **0/800**（全历史 14 次），是全仓库最冷的高价值触点；对比 `presentation.ts` 12/800、`ProviderCard.tsx` 29/800，选它冲突面最小。上游把 Delete 放在这个文件的 `⋯` 菜单里（[ProviderCardActions.tsx:229-240](../src/components/providers/ProviderCardActions.tsx#L229-L240)），且它已支持 `deleteDisabledReason`（禁用 + 理由）——我们选择**整行不渲染**，因为要求是"中栏不得出现删除标记"，而不是"出现但灰着"；指路信息由行上的 `◈ pool · N agents` 徽章承担
 
 窗口内一次也不改的文件不等于永远不会改；`0/800` 只说明"当前冲突期望值最低"，不减免 PR 里逐行列出改动行的要求（[§10.3](#10-变更控制--change-control)）。
@@ -764,8 +765,18 @@ Glossary: **Pool entry** — a vendor credential record independent of any agent
 - `cargo test --lib downstream::` → **67 passed / 0 failed**
 - 全量 `cargo test --lib` → **5658 passed / 2 failed**：两个失败是本机 Windows 符号链接特权缺失（os error 1314，`codex_config::tests::resolve_catalog_rejects_symlink_escaping_config_dir`、`services::session_usage_grokbuild::tests::symlink_cycle_does_not_cause_stack_overflow`），单跑同样失败，与本分支无关
 - `cargo clippy --lib --tests` → `src/downstream` **零告警**；`cargo fmt --check` 干净
-- 前端一行未动，`pnpm typecheck` / `pnpm test:unit` 本批未跑（无前端改动）
+- 前端**数据层**（`src/types/pool.ts` + `src/lib/api/pool.ts` + `src/lib/query/pool.ts`，17 个测试）已落地；`pnpm typecheck` / `pnpm knip` / `pnpm format:check` 干净，全量 `pnpm test:unit` → **5325 passed / 8 failed**，其中 7 条是我们自己的 README 横幅撞了 `readmeParity`（已修，修后该文件 39/39），1 条 `IconPicker` 在全量并发下抖、单跑绿（§13.8）
+- 本节早先写过"前端一行未动，pnpm 门禁未跑"——那句按 §10 口径留痕更正：跑全量之后才暴露出 §13.8 那两条红
 - 工具链：这台开发机原本没有 Rust。已在用户目录装 rustup / rustc（`%USERPROFILE%\.cargo\bin`，`--no-modify-path`，PATH 未改），所以以上都是**本地结果**：M0 的自有 CI 守卫 workflow 还没写，"CI 也绿"这句话现在还不能说
+
+### 13.8 上游两条"调用点"守卫红在我们自己的提交上
+
+这两条都不是实现 bug，而是**上游把"注册了却没人用"当缺陷**，它们各自拦住了一类我们会犯的错：
+
+1. `tests/lib/registeredCommands.test.ts`（node-unisolated）扫 `src/**` 里传给 `invoke()` 的字面量，要求**每条注册过的命令都有前端够得着的调用点**。`06b9391d1` 只注册 11 条 `pool_*` 就收工，这条守卫全红。修法不是放宽守卫，而是补上 `src/lib/api/pool.ts` + `src/lib/query/pool.ts` + `src/types/pool.ts`（纯加性新文件，**不花受控触点**）。习惯由此定下：**注册命令与提供调用点是同一件事的两半，一批交**。
+2. `tests/config/readmeParity.test.ts` 把八份 README 里每一个 `href="…"` / `src="…"` 按出现顺序逐个比对（`htmlLinks()`）。`ccd43e10c` 只给英文版顶部横幅加了一张 `<img src="…">`，其余七份各少一项 → 七条断言红。修法：横幅里的图改用 **Markdown 图片语法**（`![…](…)`），不产生 `src="…"`；横幅里也不写其它内联 HTML。这条已写进 [§4.1 第 4 条](#4-架构--architecture)，合并时照做。
+
+共性：两条都**只在跑全量 `pnpm test:unit` 时才红**。所以 §13.7 的"没跑门禁等于没验证"不是套话——本分支两次红都是先提交、后跑全量才发现的。M0 的自有 workflow 必须把**全量** `pnpm test:unit`（不是只跑我们自己的文件）列成必过项。
 
 **English**
 

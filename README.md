@@ -1,12 +1,13 @@
 <!-- downstream:fork-banner:start · controlled touch, registered in DEV-PLAN §4.1.
-     Kept contiguous and ABOVE the upstream block on purpose: upstream edits the top of this
-     file constantly (241 of the last 800 commits), so on merge re-apply this block verbatim
-     instead of merging into it. -->
+     Kept contiguous and ABOVE the upstream block on purpose: upstream touches this file in
+     18 of the last 800 commits (window method, see DEV-PLAN §4.1), so on merge re-apply this
+     block verbatim instead of merging into it. The image stays in Markdown syntax:
+     tests/config/readmeParity.test.ts compares every href=/src= across the eight READMEs. -->
 > ### This is a downstream fork of [cc-switch](https://github.com/farion1231/cc-switch), working on a **Provider Pool**
 > Define each LLM provider once, assign it to any of the 19 supported agents, and let one edit fan out to every agent that already holds it.
-> **Design stage only — no feature code yet.** [PLAN](downstream/PLAN.md) · [DEV-PLAN](downstream/DEV-PLAN.md) · [interactive mockup](downstream/mockups/provider-pool-rail.html)
+> **Backend landed and off by default; the right-rail UI is not built yet.** [PLAN](downstream/PLAN.md) · [DEV-PLAN](downstream/DEV-PLAN.md) · [PROGRESS](downstream/PROGRESS.md) · [interactive mockup](downstream/mockups/provider-pool-rail.html)
 
-<img src="downstream/mockups/frame-A-main.png" alt="Provider Pool right rail, main view: the pool on the right, the selected agent's assigned subset in the centre column, and one fixed action slot per row for assign and unassign" width="100%">
+![Provider Pool right rail, main view: the pool on the right, the selected agent's assigned subset in the centre column, and one fixed action slot per row for assign and unassign](downstream/mockups/frame-A-main.png)
 
 <!-- downstream:fork-banner:end -->
 

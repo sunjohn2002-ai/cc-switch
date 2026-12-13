@@ -163,21 +163,45 @@ git diff main..downstream --stat        # 全部自有差异
 
 ### 一次性准备
 
-> 历史补全已在本地完成（原本 depth=1）。
+> 历史补全已在本地完成（原本 depth=1）。**2026-12-14 更新**：下列步骤按状态分栏，本地已完成的不再重复执行。
+
+**已完成（本地，无需重做）**
 
 ```bash
+git tag -a downstream-base-v4.0.53 'v4.0.53^{}' -m "下游基线 / downstream baseline"   # 已打，注：需解引用附注标签
+git switch -c downstream v4.0.53                                                        # 已建，自有提交在此
+git config rerere.enabled true && git config rerere.autoUpdate true                     # 已开
+git config --local user.email "sunjohn2002-ai@users.noreply.github.com"                 # 已设（仓库级，未动全局）
+```
+
+**待执行 —— 前半段必须你本人点鼠标**（`gh` CLI 未安装，且建仓库属 A-10 需明确同意的外发动作）
+
+```bash
+# A. 在 GitHub 上：farion1231/cc-switch → Fork → Create fork（保留 fork 网络，见 §8 单向门说明）
+#    然后 Settings → Features 勾选 Issues 与 Discussions（fork 默认关）
+
+# B. 本地：先解除"误推上游"的能力，再改名 —— 顺序不能反
 git remote rename origin upstream
+git remote set-url --push upstream DISABLED-never-push-to-upstream      # 物理断掉 push
 git remote add origin https://github.com/<USER>/<REPO>.git
 git config remote.upstream.fetch '+refs/heads/*:refs/remotes/upstream/*'
-git config remote.origin.fetch   '+refs/heads/*:refs/heads/*'
-git config rerere.enabled true
-git config rerere.autoUpdate true
-git fetch upstream --tags
+git config remote.origin.fetch   '+refs/heads/*:refs/remotes/origin/*'  # 必须是 remotes/*，见下方红字
+git config --get-all remote.origin.fetch                                # 落地前先自查这一行
 
-git tag -a downstream-base-v4.0.53 v4.0.53 -m "下游基线 / downstream baseline"
-git switch -c downstream v4.0.53
-git push -u origin downstream
+# C. 对齐远端，再推自有分支
+git fetch --dry-run origin && git fetch origin
+git switch main && git merge --ff-only origin/main     # fork 的 main 是上游最新，本地 main 落后 → 快进而不是 push
+git switch downstream && git merge main                # 自有分支追平基线（当前差距实测 18 个提交）
+env -u HTTPS_PROXY -u HTTP_PROXY -u ALL_PROXY git push -u origin downstream --follow-tags
 ```
+
+> **不要 `git push origin main`。** fork 建立时 GitHub 已把上游最新（实测 `f89bd58e6`）作为 fork 的 `main`，而本地 `main` 停在基线 `8f0a0e4`（v4.0.53，落后 18 个提交）。往回推会被拒（non-fast-forward），强推则把你自己 fork 的默认分支弄成落后状态。**基线用标签 `downstream-base-v4.0.53` 锚定，不用 `main`**；`main` 的职责是"永远等于上游最新"。
+>
+> **代理注意（实测）**：本机 `HTTP(S)_PROXY/ALL_PROXY` 指向 `127.0.0.1:7897` 且会令 git 的 TLS 握手失败（此前补全历史时连续报 `schannel: failed to receive handshake`）。推送前用上面的 `env -u …`，或一次性设 `git config --global http.https://github.com.proxy ""`（属改全局配置，需你批准）。
+>
+> **为什么 `remote.origin.fetch` 必须是 `refs/remotes/*`**：`+refs/heads/*:refs/heads/*` 是 bare-mirror 写法，前导 `+` 表示强制，于是普通 `git fetch origin` 会**移动你的本地分支指针**。若远端 `downstream` 曾落后于本地（force-push、另一台机器 reset、推送中断），这一次 fetch 就会让未推送的提交变成孤儿。fetch 只准写 `refs/remotes/<name>/*`；动本地分支要靠**显式 merge**。本文件早期版本写过 mirror 写法，已在 2026-12-14 修正。
+>
+> **fork 是单向资产**：GitHub 文档明写离开 fork 网络是永久性的，且不能重新接回（"Leaving the fork network is permanent and the new repository cannot be reconnected"）。所以若将来 D-3 定了新名字要独立品牌，**做法是新建第二个仓库推同一段历史，不要 detach 这个 fork**（detach 连 issue/star/PR 通道一起失去，且不可撤销）。
 
 ### 每周同步
 
@@ -230,7 +254,9 @@ git diff main..downstream --stat        # the full delta vs upstream
 
 > History completion is already done locally (it was a depth=1 clone).
 
-Use the command block above: rename `origin` → `upstream`, add your remote, widen both fetch refspecs (the clone arrived single-branch), enable `rerere`, tag the baseline, branch off the tag.
+Use the command block above: rename `origin` → `upstream`, add your remote, set both fetch refspecs to the **remote-tracking** form (the clone arrived single-branch), disable pushing to `upstream`, enable `rerere`, tag the baseline, branch off the tag.
+
+> **Why the refspec must target `refs/remotes/*`, never `refs/heads/*` (corrected 2026-12-14).** An earlier revision of this document carried `remote.origin.fetch = +refs/heads/*:refs/heads/*`, which is the **bare-mirror** form and is a data-loss bug in a working clone: the leading `+` means force, so an ordinary `git fetch origin` moves your **local branch pointers** to match the remote. If the remote's `downstream` were ever behind your local one — after a reset, a force-push from another machine, or a partial push — that fetch would silently orphan your unpushed commits. Fetch must only ever write `refs/remotes/<name>/*`; you move a local branch by **merging**, deliberately, after seeing what arrived. Verify with `git config --get-all remote.origin.fetch` before the first fetch, and prefer `git fetch --dry-run` when unsure.
 
 ### Weekly sync
 

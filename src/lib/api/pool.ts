@@ -1,0 +1,88 @@
+/**
+ * Provider Pool 的 invoke 封装（下游分支自有；DEV-PLAN §4.5）。
+ *
+ * 约定与仓库其余 `src/lib/api/*` 一致：一命令一方法，参数名用 camelCase
+ * （Tauri 把 Rust 的 snake_case 参数按 camelCase 收）。**这里不放业务规则**：
+ * 判定、投影、扇出都在 Rust 里，本文件只负责把命令名与参数形状对上。
+ *
+ * 为什么每个命令都真的要有前端够得着的包装：仓库自带的守卫
+ * `tests/lib/registeredCommands.test.ts` 会红——"注册了但没人调"的 Tauri 命令在
+ * 这个仓库是被当作缺陷的。这条守卫也提醒我们：注册命令和提供调用点是**同一件事**
+ * 的两半，不能先注册完再补界面。
+ */
+
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  ApplyOutcome,
+  DecisionView,
+  DeleteReport,
+  FanoutReport,
+  PoolAssignment,
+  PoolEntry,
+  PoolEntryInput,
+  PoolStatus,
+  PoolWire,
+} from "@/types/pool";
+
+export const poolApi = {
+  /** 右栏顶部的状态；**不受 kill switch 影响**，否则开关自己画不出来 */
+  async status(): Promise<PoolStatus> {
+    return invoke("pool_status");
+  },
+
+  /** 开 / 关这个功能。开之前 Rust 侧会先确保两张自有表存在 */
+  async setEnabled(enabled: boolean): Promise<PoolStatus> {
+    return invoke("pool_set_enabled", { enabled });
+  },
+
+  /** 池的全部条目；功能关闭时是空数组（不是报错） */
+  async listEntries(): Promise<PoolEntry[]> {
+    return invoke("pool_list_entries");
+  },
+
+  /** 点名效应（FR-7）：这个条目被哪些 agent 持有；删除确认框原样列出 */
+  async entryHolders(poolId: string): Promise<string[]> {
+    return invoke("pool_entry_holders", { poolId });
+  },
+
+  /** 某个 agent 现在挂着哪些池条目（中间那一列的数据源） */
+  async providersForApp(appType: string): Promise<PoolAssignment[]> {
+    return invoke("pool_providers_for_app", { appType });
+  },
+
+  /** 新建条目：只入池，不指派（FR-1） */
+  async createEntry(input: PoolEntryInput): Promise<PoolEntry> {
+    return invoke("pool_create_entry", { input });
+  },
+
+  /** 编辑条目 → 同一次调用里扇出到每个持有者（FR-11），返回逐 agent 六态报告 */
+  async updateEntry(input: PoolEntryInput): Promise<FanoutReport> {
+    return invoke("pool_update_entry", { input });
+  },
+
+  /**
+   * 删除条目（FR-13）。仍被指派且 `unassignAll=false` 时会失败，文本以
+   * `POOL_STILL_ASSIGNED:` 开头并带名单——用 `stillAssignedTo()` 解析，别自己数。
+   */
+  async deleteEntry(
+    poolId: string,
+    unassignAll = false,
+  ): Promise<DeleteReport> {
+    return invoke("pool_delete_entry", { poolId, unassignAll });
+  },
+
+  /** 指派（FR-3）：接线 + 立刻投影成这个 agent 的一行 */
+  async assign(poolId: string, appType: string): Promise<ApplyOutcome> {
+    return invoke("pool_assign", { poolId, appType });
+  },
+
+  /** 收回（FR-6）：解除接线；投影行按漂移情况决定删除还是降级成本地供应商 */
+  async unassign(poolId: string, appType: string): Promise<ApplyOutcome> {
+    return invoke("pool_unassign", { poolId, appType });
+  },
+
+  /** 能不能指派（纯函数判定，不碰库）：`＋` 点不点得动 + 理由码 */
+  async decide(appType: string, wire: PoolWire): Promise<DecisionView> {
+    return invoke("pool_decide", { appType, wire });
+  },
+};

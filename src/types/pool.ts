@@ -1,0 +1,153 @@
+/**
+ * Provider Pool 的前端类型（下游分支自有；DEV-PLAN §4.5 / §4.6）。
+ *
+ * 这些形状是 Rust 侧 `src-tauri/src/downstream/` 的 serde 输出镜像（一律
+ * camelCase）。**这里不重述判定规则**：`decision()` 命令把 `canAssign` 与理由码
+ * 一起返回，前端因此完全不需要知道 `Wire` 有哪些、哪个 agent 原生说什么
+ * （I-8：判定表只有一份，在 Rust 里）。
+ *
+ * 一处命名差异值得说明：Rust 的 `ApplyState::NeedsRouter` 在这里是
+ * `"needsRouter"`，`Blocked` 是 `"blocked"`。它们是"写之前就被拒"的两种结局，
+ * 与 `skippedDrift`（写过、但你的手改更值钱）不是一回事，见 DEV-PLAN §13.1。
+ */
+
+/** 供应商说话的协议；与 `downstream::model::Wire` 的 serde 改名一致。 */
+export type PoolWire =
+  | "anthropic"
+  | "openai_chat"
+  | "openai_responses"
+  | "gemini_native";
+
+/** 池条目：与 agent 无关的一份凭据 + 展示信息。 */
+export interface PoolEntry {
+  id: string;
+  name: string;
+  baseUrl: string;
+  /** 明文回传给本机 UI；导出脱敏是 FR-9 的事，不在这里做 */
+  apiKey: string;
+  wire: PoolWire;
+  category?: string | null;
+  icon?: string | null;
+  iconColor?: string | null;
+  notes?: string | null;
+  websiteUrl?: string | null;
+  sortIndex?: number | null;
+  createdAt?: number | null;
+}
+
+/** 一个池条目与一个 agent 之间的接线。删掉它 = 收回，凭据仍在池里（FR-6）。 */
+export interface PoolAssignment {
+  poolId: string;
+  appId: string;
+  enabled: boolean;
+  isCurrent: boolean;
+  sortIndex?: number | null;
+  inFailoverQueue: boolean;
+  overrideJson?: Record<string, unknown>;
+  /** 上次投影写出的那行内容的指纹；`null` = 从未投影 */
+  projectedHash?: string | null;
+}
+
+/** 创建 / 更新入参。`id` 只在更新时用，且必须带 `pool-` 前缀（DEV-PLAN §13.2 旁注）。 */
+export interface PoolEntryInput {
+  id?: string | null;
+  name: string;
+  baseUrl: string;
+  apiKey?: string;
+  wire: PoolWire;
+  category?: string | null;
+  icon?: string | null;
+  iconColor?: string | null;
+  notes?: string | null;
+  websiteUrl?: string | null;
+  sortIndex?: number | null;
+}
+
+/**
+ * 逐 agent 的结局。**六个**，不是四个：`needsRouter` / `blocked` 在任何写入发生
+ * 之前就被判定表拒掉，一个字节都没碰。
+ */
+export type ApplyState =
+  | "appliedLive"
+  | "waitsUntilSwitch"
+  | "skippedDrift"
+  | "needsRouter"
+  | "blocked"
+  | "failed";
+
+/** 一个 agent 的结局。界面渲染 `reason`，永远不翻译 `detail`。 */
+export interface ApplyOutcome {
+  appId: string;
+  state: ApplyState;
+  /** 机器可读理由码：`Reason::code()` 或 `service::reason::*` */
+  reason?: string | null;
+  /** 人读兜底文本，供日志与"复制详情"；语言不保证跟随 UI 语言 */
+  detail?: string | null;
+}
+
+/** 一次写侧操作的完整结果；扇出条画的就是它（DEV-PLAN §4.6）。 */
+export interface FanoutReport {
+  entry: PoolEntry;
+  outcomes: ApplyOutcome[];
+}
+
+/** 删除条目的结果（FR-13）。仍被指派且未确认时会失败，见 `POOL_STILL_ASSIGNED`。 */
+export interface DeleteReport {
+  removed: string;
+  unassignedFrom: string[];
+}
+
+/** `pool_status` 的返回：右栏顶部一次读到的全部状态。 */
+export interface PoolStatus {
+  enabled: boolean;
+  /** 我们自己的两张表装好了没 */
+  schemaInstalled?: number | null;
+  /** 上游梯子当前值，只用于诊断展示，我们从不写它 */
+  upstreamSchemaVersion: number;
+}
+
+export type DecisionOutcome = "direct" | "routed" | "blocked";
+
+/** `pool_decide` 的返回：`＋` 点不点得动 + 说不清时用哪个文案键。 */
+export interface DecisionView {
+  outcome: DecisionOutcome;
+  canAssign: boolean;
+  reasonCode?: string | null;
+  i18nKey?: string | null;
+}
+
+/** `pool_delete_entry` 被拒时的前缀码（`dao::STILL_ASSIGNED_CODE`）。 */
+export const POOL_STILL_ASSIGNED = "POOL_STILL_ASSIGNED";
+
+/**
+ * 把删除被拒的文本拆成"名单"。前端按前缀分支，不自己数名字（DEV-PLAN §13.2）。
+ * 不是那个前缀就返回 `null`，让调用方原样显示服务端文本。
+ */
+export function stillAssignedTo(message: string): string[] | null {
+  const prefix = `${POOL_STILL_ASSIGNED}:`;
+  if (!message.startsWith(prefix)) return null;
+  return message
+    .slice(prefix.length)
+    .split(",")
+    .map((name) => name.trim())
+    .filter((name) => name.length > 0);
+}
+
+/**
+ * 扇出条的分段计数（`⌁2 ◌1 ⚠1 …`）。各段之和恒等于 `outcomes.length`——
+ * DEV-PLAN §4.6 的"每个计数出自同一份数据"要求在这里天然成立：只有一个来源。
+ */
+export function summarizeOutcomes(
+  outcomes: ApplyOutcome[],
+): Record<ApplyState, number> {
+  const totals: Record<ApplyState, number> = {
+    appliedLive: 0,
+    waitsUntilSwitch: 0,
+    skippedDrift: 0,
+    needsRouter: 0,
+    blocked: 0,
+    failed: 0,
+  };
+  for (const outcome of outcomes) totals[outcome.state] += 1;
+  return totals;
+}

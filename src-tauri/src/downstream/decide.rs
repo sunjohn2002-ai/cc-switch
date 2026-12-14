@@ -4,7 +4,8 @@
 //! **不新增能力字段**（I-8）。需要加位时在 `AppSpec` 枚举末尾追加。
 //!
 //! 短路顺序是规格的一部分，不是实现细节：官方卡先看（它根本不该进判定），
-//! 协议匹配其次（能直连就不要绕路由器），然后才问"这个 agent 有没有路由器"。
+//! 协议匹配其次（能直连就不要绕路由器），然后问"这个 agent 有没有路由器"，
+//! 最后才问"这台路由器转不转这一对协议"（[`super::router`]）——不转就拒，不许诺。
 
 use serde::Serialize;
 
@@ -12,7 +13,7 @@ use crate::app_config::AppSpec;
 
 use super::model::Wire;
 
-/// 不可指派 / 需路由的理由码。FR-4 要求：每个理由码同时有 i18n key 与测试。
+/// 不可指派 / 需路由的理由码（今天五个）。FR-4 要求：每个理由码同时有 i18n key 与测试。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Reason {
     /// 官方订阅登录卡：没有 base_url / api_key 可池化，只能留在 Auth Center
@@ -21,6 +22,11 @@ pub enum Reason {
     ProtocolUnsupportedNoRouter,
     /// 协议不匹配，走本地路由器改写
     ProtocolViaRouter,
+    /// 这个 agent 有路由器，但路由器不转这一对协议（例如 gemini 客户端接 anthropic
+    /// 上游——`GeminiAdapter` 没有转换器）。和
+    /// [`Reason::ProtocolUnsupportedNoRouter`] 的区别是给界面看的：那一种是"这个 agent
+    /// 没开路由"，这一种是"开了也不会好"，文案与引导动作完全不同。
+    RouterCannotConvert,
     /// 该 agent 的能力未登记（新增 agent 忘了登记，或上游加了新协议）——停下，不猜
     CapabilityUnknown,
 }
@@ -32,6 +38,7 @@ impl Reason {
             Reason::OfficialNotPoolable => "OFFICIAL_NOT_POOLABLE",
             Reason::ProtocolUnsupportedNoRouter => "PROTOCOL_UNSUPPORTED_NO_ROUTER",
             Reason::ProtocolViaRouter => "PROTOCOL_VIA_ROUTER",
+            Reason::RouterCannotConvert => "ROUTER_CANNOT_CONVERT",
             Reason::CapabilityUnknown => "CAPABILITY_UNKNOWN",
         }
     }
@@ -42,6 +49,7 @@ impl Reason {
             Reason::OfficialNotPoolable => "pool.reason.officialNotPoolable",
             Reason::ProtocolUnsupportedNoRouter => "pool.reason.noRouter",
             Reason::ProtocolViaRouter => "pool.reason.viaRouter",
+            Reason::RouterCannotConvert => "pool.reason.routerCannotConvert",
             Reason::CapabilityUnknown => "pool.reason.capabilityUnknown",
         }
     }
@@ -94,6 +102,15 @@ pub fn decide(app: &AppSpec, pool_wire: Wire, app_native: &[Wire]) -> Decision {
         return Decision {
             outcome: Outcome::Blocked,
             reason: Some(Reason::ProtocolUnsupportedNoRouter),
+        };
+    }
+    // 有路由器 ≠ 这一对协议转得动。`route_mode` 是 agent 级的位，转换是协议对级的
+    // 事实（gemini 三个 agent 里唯一一位为 true、却一个都不转的那个）。
+    // 少这一问，右栏就会对 gemini 说"等路由器"，而那个路由器永远不会来。
+    if !super::router::is_routable(app.id, pool_wire) {
+        return Decision {
+            outcome: Outcome::Blocked,
+            reason: Some(Reason::RouterCannotConvert),
         };
     }
     Decision {
@@ -218,6 +235,38 @@ mod tests {
         );
     }
 
+    /// 有路由器 ≠ 这一对转得动。这是 T-25 查上游路由器时读出来的：三个登记 agent 的
+    /// `route_mode` 都是 `true`，但 `GeminiAdapter` 没有转换器，所以 gemini 那一格
+    /// 从前会被判成 `Routed`——右栏会画成"等路由器"，而那个路由器永远不来。
+    #[test]
+    fn a_router_that_cannot_convert_this_pair_is_blocked_not_routed() {
+        let gemini = spec(AppType::Gemini);
+        assert!(
+            gemini.route_mode,
+            "这个测试的前提：gemini 的路由模式位是 true"
+        );
+        for wire in [Wire::Anthropic, Wire::OpenAiChat, Wire::OpenAiResponses] {
+            let d = decide_entry(EntryKind::Shared, &gemini, wire);
+            assert_eq!(d.outcome, Outcome::Blocked, "gemini + {wire:?}");
+            assert_eq!(d.reason, Some(Reason::RouterCannotConvert));
+            assert!(!d.can_assign());
+        }
+        // 同一个判定函数在能转的那两格上照旧给 Routed（证明不是一刀切拒掉路由）。
+        assert_eq!(
+            decide_entry(EntryKind::Shared, &spec(AppType::Codex), Wire::Anthropic).reason,
+            Some(Reason::ProtocolViaRouter)
+        );
+        assert_eq!(
+            decide_entry(EntryKind::Shared, &spec(AppType::Claude), Wire::OpenAiChat).reason,
+            Some(Reason::ProtocolViaRouter)
+        );
+        // codex ← gemini 上游：路由器的枚举里没有这一格。
+        assert_eq!(
+            decide_entry(EntryKind::Shared, &spec(AppType::Codex), Wire::GeminiNative).reason,
+            Some(Reason::RouterCannotConvert)
+        );
+    }
+
     #[test]
     fn official_card_is_blocked_before_any_protocol_math() {
         let d = decide_entry(
@@ -319,6 +368,7 @@ mod tests {
             Reason::OfficialNotPoolable,
             Reason::ProtocolUnsupportedNoRouter,
             Reason::ProtocolViaRouter,
+            Reason::RouterCannotConvert,
             Reason::CapabilityUnknown,
         ];
         for (i, a) in all.iter().enumerate() {

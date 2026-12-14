@@ -532,7 +532,7 @@ mod tests {
         let entry = seeded_entry(); // anthropic
         insert_entry(&db, &entry);
         assign(&db, &entry.id, "claude"); // 原生 anthropic → Direct
-        assign(&db, &entry.id, "gemini"); // 原生 gemini_native → 要路由
+        assign(&db, &entry.id, "gemini"); // 原生 gemini_native，且路由器不替它转 → 直接拒
 
         let (report, currents) = apply_entry_to_assigned_db(&db, &entry).unwrap();
         assert_eq!(report.outcomes.len(), 2);
@@ -546,8 +546,10 @@ mod tests {
         assert_eq!(claude.reason, None);
 
         let gemini = outcome_for(&report, "gemini");
-        assert_eq!(gemini.state, ApplyState::NeedsRouter);
-        assert_eq!(gemini.reason, Some("PROTOCOL_VIA_ROUTER"));
+        // 不是 needsRouter：`GeminiAdapter` 没有转换器，"等路由器"是空头承诺
+        // （DEV-PLAN §13.12）。这一格今天就是拒，理由码说清楚是谁的问题。
+        assert_eq!(gemini.state, ApplyState::Blocked);
+        assert_eq!(gemini.reason, Some("ROUTER_CANNOT_CONVERT"));
 
         let claude_row = read_row(&db, AppType::Claude, &entry.id).expect("row written");
         assert_eq!(

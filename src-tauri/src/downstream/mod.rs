@@ -6,6 +6,12 @@
 //! `settings.downstream_schema_version`），也不自建 live 写入路径（I-3：所有生效
 //! 文件写入都必须走 `services::provider::live::sync_current_to_live`）。
 //!
+//! I-3 有一个必须先看清的例外：**某个 agent 处于路由模式时，它的生效文件归上游的
+//! `mode::controller` 写**（内容是本地代理地址），`sync_current_to_live` 那时不是
+//! 生效文件的作者。我们的漂移检测照常能读文件，但"改完 L1 立刻读文件验证生效"这类
+//! 断言在那个模式下不成立（DEV-PLAN §13.12）。今天没有任何一条路径会把 agent 推进
+//! 路由模式（[`router`] 只是登记表，没有写路径）。
+//!
 //! ## 一刀开关
 //!
 //! [`pool_enabled`] 是 kill switch，缺键即关闭。关闭时本模块的读路径返回空、
@@ -17,6 +23,7 @@ pub mod dao;
 pub mod decide;
 pub mod model;
 pub mod project;
+pub mod router;
 pub mod schema;
 pub mod service;
 

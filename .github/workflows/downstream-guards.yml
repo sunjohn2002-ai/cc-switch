@@ -87,17 +87,19 @@ jobs:
 
       # 必须全量，不能只跑我们自己的文件：DEV-PLAN §13.8 那两次红
       # （registeredCommands、readmeParity）都只有全量才看得见。
-      - name: Unit tests (full)
-        run: pnpm test:unit
-
-      # 本机在全量并发下反复见过这几个文件红，单跑（含一起跑）全绿：
-      #   IconPicker · integration/App · AppsPage.{manualCommands,uninstall,upgrades} · PiProviderForm.*
-      # 判定是并发下的资源竞争而不是回归（vitest 用 forks 池，一次起 cpus-1 个进程）。
-      # 这里不让它把 job 变绿，只在红的时候多打一行证据：单跑也红 = 真回归；单跑绿 = 抖动。
-      - name: Re-run known-flaky files (informational)
-        if: failure()
-        continue-on-error: true
-        run: pnpm test:unit --project=jsdom IconPicker integration/App AppsPage PiProviderForm
+      #
+      # 工人数刻意压到 50%，并且**必须同时给 --minWorkers**：
+      # 只给 `--maxWorkers` 会让 vitest 2.1 起不来（tinypool 报
+      # "options.minThreads and maxThreads must not conflict"），整个 job 一个测试都不跑。
+      # 为什么压：本机 16 核下默认 15 个 fork 会把这些文件跑红（同一批、单跑全绿），
+      # 红因是 `findBy*` 那 1 秒预算被 MSW 往返挤爆，不是断言失败。实测三跑：
+      #   默认        → 11 红 / 5361，197s
+      #   --maxWorkers=6 → 0 红，242s
+      #   --maxWorkers=50% → **0 红 / 5361，194s**（两跑复现，且不比默认慢）
+      # 所以这不是"用重试洗绿"——没有 `--retry`，一条测试都没跳过，只是别再让 15 个
+      # jsdom 进程互相踩。细节与不碰 vitest.workspace.ts 的理由见 DEV-PLAN §13.11。
+      - name: Unit tests (full, capped workers)
+        run: pnpm test:unit --minWorkers=1 --maxWorkers=50%
 
   backend:
     name: 后端门禁

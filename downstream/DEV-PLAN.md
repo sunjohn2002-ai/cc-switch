@@ -820,6 +820,32 @@ Glossary: **Pool entry** — a vendor credential record independent of any agent
 
 M1 之外没做到的，别混进来读：**M0 还差 T-03**（同步/导出路径的脱敏核实），自有 workflow 也仍没真跑过一次（§13.9）；**M2 的 AC-11.1 多 agent 场景仍卡在 T-25**（§13.3）。`decide()` 的理由码是四个不是五个，这一点 §13.1 已经回写过，别按 §9 的旧措辞数。
 
+### 13.11 前端全量的"抖动"：是排程问题，不是测试不稳定
+
+先给结论：**默认排程下红的那 9~11 条，没有一条是断言判错**。同一文件在全量里红、单独跑绿，报的是
+
+```
+TestingLibraryElementError: Unable to find role="button" and name "Relay A"
+```
+
+这是 `findBy*` 那 **1 秒默认预算**到点的样子（不是 `Test timed out`，所以看上去像"找不到元素"）。那些测试先把数据塞进 MSW 的假后端，再等 React 把列表画出来——16 核机器上默认起 15 个 fork，每个都在装 jsdom + React + MSW，这个来回就排到 1 秒以外。**"抖动"这个词在这儿不准确：不成立的是测试的超时假设，而触发它的是我们自己选的并发度。**
+
+同一份代码、同一台机器（16 核 / 64 GB）实测：
+
+| 排程 | 结果 | 用时 |
+| --- | --- | --- |
+| 默认（≈15 fork） | 5361 条中 **11 红**（`IconPicker`、`integration/App`、`AppsPage.*`、`PiProviderForm.*`） | 197s |
+| `--minWorkers=1 --maxWorkers=6` | 0 红 | 242s |
+| `--minWorkers=1 --maxWorkers=50%` | **0 红 / 5361**，两跑复现 | **194s（不比默认慢）** |
+
+三条决定与它们的边界：
+
+1. **自有 job 用 `--minWorkers=1 --maxWorkers=50%`；不加 `--retry`、不跳测试、不改快照**。这是排程选择而不是掩盖：每一条测试照样跑、跑一次、红了照红。用 `50%` 而不是写死数字，是因为 GitHub runner 只有 4 核——写死 6 在那边反而超订。守卫测试里加了一条断言盯着这个 flag（别被后来人当"多余的参数"优化掉），也盯着不许出现 `--retry` 与 `if: failure()` 那类续命步骤。§13.9 里那个"信息性重跑"步骤随此删除——它是在还不知道病因时的临时办法。
+2. **两个 flag 必须成对**。只给 `--maxWorkers` 会让 vitest 2.1 一个测试都不跑：tinypool 抛 `RangeError: options.minThreads and maxThreads must not conflict`，摘要打 `Test Files  no tests`，退出码仍是 1。单记一笔，因为报表面包的是"没测试"而不是"参数错"，谁试谁中。
+3. **不改 `vitest.workspace.ts` / `vitest.config.ts`**：那是上游文件，5 个受控触点已用尽（NFR-1）。在**我们自己的** workflow 里传 flag 拿到同样结果，成本为零、合并面也为零。
+
+没做的两件事，记在这里而不是忘掉：**没去把上游那些测试的 `findBy` 超时调大**（同样要动上游文件），也**没给上游提 PR**。这件事值得提——上游 CI 在 16 核 self-hosted runner 上大概率同样中招；但以 fork 的名义去开这个 PR 是人的决定（涉及"我们想以什么姿态出现在上游面前"），我不自己开。
+
 还没做到的，说清楚：**workflow 本身一次也没跑过**（这批提交未推送，本机也没有 `act`）。T-02 的验收"故意改一个 locale 文件 → CI 红"目前是**在本地由测试证明的**——它把 `src/i18n/locales/zh.json` 喂进 CI 要调的那个函数并断言出红。真正红一次 Actions，要等推送之后。另外前端全量 job 会继承本机看到的抖动集（`IconPicker`、`integration/App`、`AppsPage.*`、`PiProviderForm.*`：全量并发下红，单跑合跑共 156 条全绿），workflow 里为此加了一个 `if: failure()` 的**信息性**重跑步骤——它不会把红的 job 洗绿，只多打一行证据。
 
 **English**

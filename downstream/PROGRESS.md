@@ -59,7 +59,8 @@ await __TAURI__.core.invoke("pool_assign", { poolId: "<返回的 id>", appType: 
 | `pnpm format:check` | 干净 |
 | `node scripts/downstream-guards.mjs` | 基线 `upstream/main`（merge-base `f89bd58e6`）· 改动 23 个文件 = 自有 21 + 触点 **2/5**（`README.md`、`src-tauri/src/lib.rs`）· 新增行自有 6769 / 上游 29 → **99.6%**（I-6 门槛 90%） |
 | `tests/config/downstreamGuards.test.ts` | **28 passed** |
-| `pnpm test:unit`（全量，跑了三次） | 5325/8（横幅红 7）→ 修好后 **5331/2** → 加守卫文件后 **5350/11**。红的始终是同一批：`IconPicker`、`integration/App`、`AppsPage.*`、`PiProviderForm.*`；把它们单跑合跑共 **156 条全绿** → 判为并发抖动，不是回归。总条数 5333 → 5361（+28 是守卫测试） |
+| `pnpm test:unit`（全量，默认排程） | 5325/8（横幅红 7）→ 修好后 **5331/2** → 加守卫文件后 **5350/11**。红的始终是同一批：`IconPicker`、`integration/App`、`AppsPage.*`、`PiProviderForm.*`，单跑合跑 156 条全绿——**病因见下一行，已解决** |
+| `pnpm test:unit --minWorkers=1 --maxWorkers=50%` | **5361 passed / 0 failed，194s**（两跑复现，不比默认慢）。红的不是断言错，是 `findBy*` 那 1 秒预算被 15 个 jsdom 进程互抢挤爆；自有 job 从此带这两个 flag，守卫测试盯着它们别被删（DEV-PLAN §13.11） |
 
 所以本文件早先那句"本批未跑 pnpm：这批没有前端改动"是错的：跑起来才发现两个上游守卫已经被我先前的提交弄红了（§5.4、§5.5）。**"CI 也绿"这句话现在还是不能说** —— M0 的自有 CI 守卫 workflow（T-5x）还没写，见 §6。
 
@@ -106,10 +107,7 @@ DEV-PLAN §4.8 原写"首次启动建表（关闭状态）"。实现改成了**�
 
    远端 `upstream` 的 push URL 仍是 `DISABLED-never-push-to-upstream`，只有 `origin`（你的 fork）能推。
 2. **默认分支**：fork 的默认分支还是 `main`，README 横幅与界面稿在落地页仍看不见（详见 `d401b060b` 提交说明）。这一步只能在 web 上做。
-3. **下一步方向**（早上醒来看这条就够了）：
-   - ① 开 T-30 右栏组件 —— **我建议这条**。数据层已就位，组件是纯增量；`App.tsx` 是登记过的触点 2，不新增风险；看得见东西才谈得上评审界面稿对不对。
-   - ② 先做 T-25 路由投影 —— 价值最高也最险：AC-11.1"一次编辑、多 agent 同时收到"今天卡在这（§5.2）。要动就得先读懂上游路由器怎么写 `proxy_config` 行。
-   - ③ 把前端抖动集查清楚 —— 那 9 个文件在全量并发下红、单跑全绿；如果是本机内存压力，写进文档就行；如果是真不稳定，它会变成 CI 上反复的假红。
+3. **下一步方向**：你定了 ③ → ② → ①。**③ 已经做完**（病因与解法见 §3 最后一行与 DEV-PLAN §13.11），现在按顺序进 **② T-25 路由投影**，之后 ① T-30 右栏。剩下要你拍的只剩推送与默认分支那两条。
 
 ## 8. 环境记录
 
@@ -127,6 +125,6 @@ VS 2022 Community 与 Windows SDK 本来就有，链接器不缺东西。要卸�
 
 The backend is implemented and green, off by default. The frontend now has its **data layer** — `src/types/pool.ts`, `src/lib/api/pool.ts`, `src/lib/query/pool.ts` with 17 tests — added because the repo's own guard treats a registered command with no frontend call site as a defect; **no component imports it yet**, so the rail is still unbuilt and the real `~/.cc-switch/cc-switch.db` still sees zero pool writes (tables are created on the first real `pool_*` write, not at startup).
 
-M0's guards landed as three additive files: `scripts/downstream-guards.mjs` (NFR-1 touch budget, I-4 both forms, I-5, I-6 own-code share, the §13.8 banner rule), `tests/config/downstreamGuards.test.ts` (28 tests feeding synthetic input into the same module CI executes), and `.github/workflows/downstream-guards.yml`. Measured today against `upstream/main`: 23 changed files = 21 ours + **2 of 5** controlled touches; 6769 added lines of our own versus 29 upstream → **99.6% own code**, against the ≥90% bar. Two honest limits: **the workflow has never executed** (nothing pushed, no `act` on this machine) — T-02's "edit a locale file and CI goes red" is proven locally by a test, not by a red Actions run; and the full frontend suite shows a flake set (`IconPicker`, `integration/App`, `AppsPage.*`, `PiProviderForm.*`) that fails under full parallel load and passes 156/156 when run alone, so the workflow carries an `if: failure()` informational re-run rather than a green-washing retry.
+M0's guards landed as three additive files: `scripts/downstream-guards.mjs` (NFR-1 touch budget, I-4 both forms, I-5, I-6 own-code share, the §13.8 banner rule), `tests/config/downstreamGuards.test.ts` (28 tests feeding synthetic input into the same module CI executes), and `.github/workflows/downstream-guards.yml`. Measured today against `upstream/main`: 23 changed files = 21 ours + **2 of 5** controlled touches; 6769 added lines of our own versus 29 upstream → **99.6% own code**, against the ≥90% bar. Two honest limits: **the workflow has never executed** (nothing pushed, no `act` on this machine) — T-02's "edit a locale file and CI goes red" is proven locally by a test, not by a red Actions run; and the frontend suite's apparent flakiness (`IconPicker`, `integration/App`, `AppsPage.*`, `PiProviderForm.*`) turned out to be scheduling, not instability: those failures are `findBy*`'s 1-second budget expiring while 15 jsdom forks compete, and `pnpm test:unit --minWorkers=1 --maxWorkers=50%` runs all 5361 tests green in 194 s — measured twice, no slower than the default. Our job now passes those two flags (no `--retry`, no skipped tests, no snapshot edits), with a guard test watching that nobody removes them (§13.11).
 
 Findings written back into the spec: six outcome states, not four (§13.1); at most one agent can hold an entry directly under today's registry, so AC-11.1's multi-agent case is gated on T-25 (§13.3); `get_current_provider()` is a cache (§13.4); both upstream call-site guards went red on our own commits and only a *full* test run shows them (§13.8); and DEV-PLAN §12's own I-4 guard pointed at a file that does not exist, so it had been green forever (§13.9). Not done by choice: the rail components, T-25 routed projection, three deferred commands, T-24b's read of upstream's delete path. Nothing was pushed; pushing needs an explicit yes.

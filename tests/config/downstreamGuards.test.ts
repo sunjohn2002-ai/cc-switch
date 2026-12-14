@@ -337,6 +337,19 @@ describe("workflow 接线", () => {
     expect(allRuns).toContain("pnpm knip");
   });
 
+  it("全量那一跑压了工人数，也不靠重试洗绿", () => {
+    // 抖动的原因与实测见 DEV-PLAN §13.11：默认 15 个 fork 会把同一批文件挤红。
+    // 两个 flag 必须成对出现——只给 --maxWorkers 会让 vitest 2.1 一个测试都不跑。
+    expect(allRuns).toMatch(
+      /pnpm test:unit --minWorkers=\d+ --maxWorkers=\d+%?/,
+    );
+    expect(allRuns).not.toMatch(/--retry/);
+    // 也不许留 `if: failure()` 的续命步骤：红就是红
+    expect(read(".github/workflows/downstream-guards.yml")).not.toContain(
+      "if: failure()",
+    );
+  });
+
   it("后端 job 用 nextest 跑测试，并先单跑我们自己的模块", () => {
     // 与上游 ci.yml 一致：nextest --profile ci（超时与逐测试进程都在 src-tauri/.config/nextest.toml）
     expect(allRuns).toContain("cargo nextest run");

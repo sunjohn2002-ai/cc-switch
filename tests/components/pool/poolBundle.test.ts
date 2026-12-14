@@ -1,0 +1,109 @@
+import { readFileSync } from "node:fs";
+import i18n from "i18next";
+import { initReactI18next } from "react-i18next";
+import { beforeAll, describe, expect, it } from "vitest";
+
+import { poolResources, registerPoolBundle } from "@/i18n/pool";
+
+/**
+ * 自有 i18n bundle（T-34）的两条底线。
+ *
+ * 1. **不碰上游那八份文件**（I-5）：所有右栏文案都活在这个 bundle 里，
+ *    挂载方式是 `addResourceBundle`，不是改 `src/i18n/locales/*.json`。
+ * 2. **两种语言的键要对齐**。中文今天故意只交一份（其余六语走 `fallbackLng`），
+ *    但同一棵键树不能悄悄少一个分支——那正是"切到中文出现裸键"的来源。
+ */
+
+/** 摊平成 `a.b.c` 形式的叶子路径集合；复数后缀折回主干。 */
+function leafKeys(value: unknown, prefix = ""): Set<string> {
+  const out = new Set<string>();
+  if (value === null || typeof value !== "object") {
+    out.add(prefix);
+    return out;
+  }
+  for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+    const path = prefix ? `${prefix}.${key}` : key;
+    // i18next v23+ 用 `_one` / `_other`（以及少数语言的 `_few` 等）做复数变形
+    const base = path.replace(/_(one|two|few|many|other|zero)$/, "");
+    for (const leaf of leafKeys(child, base)) out.add(leaf);
+  }
+  return out;
+}
+
+const enKeys = leafKeys(poolResources.en);
+const zhKeys = leafKeys(poolResources.zh);
+
+it("bundle 挂在 pool.* 下面，不越界写别的命名空间", () => {
+  for (const key of enKeys) {
+    expect(key.startsWith("pool.")).toBe(true);
+  }
+});
+
+it("英文有的键，中文都有（复数变形折回主干后比）", () => {
+  const missing = [...enKeys].filter((key) => !zhKeys.has(key));
+  expect(missing).toEqual([]);
+});
+
+it("中文没有只属于自己的键（那种键在英文界面上会露出裸键）", () => {
+  const extra = [...zhKeys].filter((key) => !enKeys.has(key));
+  expect(extra).toEqual([]);
+});
+
+// jsdom 那批用例由 tests/setupTests.ts 统一 init 过（空资源，好让断言看得见键名）；
+// 这里不假设它跑过，所以缺什么补什么——测的是"我们的 bundle 会不会并进去"，
+// 不是"上游的初始化长什么样"。
+beforeAll(async () => {
+  if (i18n.isInitialized) return;
+  await i18n.use(initReactI18next).init({
+    lng: "en",
+    resources: { en: { translation: {} }, zh: { translation: {} } },
+    interpolation: { escapeValue: false },
+  });
+});
+
+it("bundle 不许把应用的 i18n 启动图拽进组件树", () => {
+  // 上游 `src/i18n/index.ts` 在 `App.tsx` 的静态 import 图**之外**（语言包由别处发起）。
+  // 我们的组件挂在 App 上，这个文件一旦 `import ... from "@/i18n"`，就等于替应用提前
+  // 发起语言包加载：`tests/integration/App.test.tsx` 里 13 条断言依赖"那时还没加载完"。
+  // 取裸单例（`i18next`）是同一个对象，却不动那张图。
+  const source = readFileSync("src/i18n/pool/index.ts", "utf8");
+  expect(source).not.toMatch(/from\s+"@\/i18n"/);
+});
+
+it("注册是幂等的，而且真的并进全局实例", () => {
+  registerPoolBundle();
+  registerPoolBundle();
+  expect(i18n.getResource("en", "translation", "pool.title")).toBeTruthy();
+  expect(i18n.getResource("zh", "translation", "pool.title")).toBeTruthy();
+  // 五个理由码必须有文案：判定表新增一个码而界面没词，右栏就会画裸码
+  for (const code of [
+    "OFFICIAL_NOT_POOLABLE",
+    "PROTOCOL_UNSUPPORTED_NO_ROUTER",
+    "PROTOCOL_VIA_ROUTER",
+    "ROUTER_CANNOT_CONVERT",
+    "CAPABILITY_UNKNOWN",
+  ]) {
+    expect(
+      i18n.getResource("en", "translation", `pool.reason.${code}`),
+      code,
+    ).toBeTruthy();
+  }
+});
+
+describe("理由码与六个结局都有词", () => {
+  it("六个 ApplyState 各有文案", () => {
+    for (const state of [
+      "appliedLive",
+      "waitsUntilSwitch",
+      "skippedDrift",
+      "needsRouter",
+      "blocked",
+      "failed",
+    ]) {
+      expect(
+        i18n.getResource("en", "translation", `pool.outcome.${state}`),
+        state,
+      ).toBeTruthy();
+    }
+  });
+});

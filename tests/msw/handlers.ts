@@ -683,4 +683,61 @@ export const handlers = [
       domain: null,
     }),
   ),
+  // ---- downstream fork: Provider Pool (T-31). Eleven commands, answered inert. ----
+  // Default answers say "feature off, pool empty", which is what a real install looks
+  // like before anyone enables it — so mounting the rail does not change what the
+  // existing App tests see (NFR-4 / AC-10.1). Pool-specific tests override these with
+  // server.use(...), the same way the rest of this file is used.
+  http.post(`${TAURI_ENDPOINT}/pool_status`, () =>
+    success({
+      enabled: false,
+      schemaInstalled: null,
+      upstreamSchemaVersion: 31,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/pool_set_enabled`, ({ request }) =>
+    request.json().then((body: any) =>
+      success({
+        enabled: Boolean(body?.enabled),
+        schemaInstalled: body?.enabled ? 1 : null,
+        upstreamSchemaVersion: 31,
+      }),
+    ),
+  ),
+  http.post(`${TAURI_ENDPOINT}/pool_list_entries`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/pool_entry_holders`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/pool_providers_for_app`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/pool_decide`, () =>
+    success({ outcome: "direct", canAssign: true }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/pool_create_entry`, () =>
+    success({
+      id: "pool-fake",
+      name: "Fake",
+      baseUrl: "https://192.0.2.10",
+      apiKey: "sk-****fake-not-a-real-key",
+      wire: "anthropic",
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/pool_update_entry`, () =>
+    success({
+      entry: {
+        id: "pool-fake",
+        name: "Fake",
+        baseUrl: "https://192.0.2.10",
+        apiKey: "sk-****fake-not-a-real-key",
+        wire: "anthropic",
+      },
+      outcomes: [],
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/pool_delete_entry`, () =>
+    success({ removed: "pool-fake", unassignedFrom: [] }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/pool_assign`, () =>
+    success({ appId: "claude", state: "waitsUntilSwitch" }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/pool_unassign`, () =>
+    success({ appId: "claude", state: "waitsUntilSwitch" }),
+  ),
 ];

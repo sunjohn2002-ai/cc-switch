@@ -22,14 +22,18 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-/** DEV-PLAN §4.1 登记的受控触点；再加第 6 个之前必须先改文档与 NFR-1。 */
+/** DEV-PLAN §4.1 登记的受控触点；再加第 7 个之前必须先改文档与 NFR-1。 */
 export const CONTROLLED_TOUCHES = Object.freeze([
-  "src-tauri/src/lib.rs", // 1 · mod + generate_handler
-  "src/App.tsx", // 2 · 挂载右栏（尚未使用）
-  // 3 · AppSpec 枚举：只有真要加位时才动，届时填这两条之一
-  //    "src/config/appSpecs.ts" / "src-tauri/src/app_config.rs"
-  "README.md", // 4 · fork 横幅
-  "src/components/providers/ProviderCardActions.tsx", // 5 · 隐藏池条目的 Delete
+  "src-tauri/src/lib.rs", // 1 · mod + generate_handler（已用）
+  "src/App.tsx", // 2 · 挂载右栏 + 中栏包层（T-31，已用）
+  "README.md", // 4 · fork 横幅（已用）
+  "src/components/providers/ProviderCardActions.tsx", // 5 · 隐藏池条目的 Delete（计划中，T-37）
+  "tests/config/localeParity.test.ts", // 6 · 让上游的"键都用得着"检查认我们的自有 bundle（已用）
+  "tests/msw/handlers.ts", // 7 · 11 条 pool_* 的惰性默认答案（已用）
+  // 6/6 满：NFR-1 已从 ≤5 显式提到 ≤6，理由写在 DEV-PLAN §4.1 第 7 条——
+  // 多出来的两格都是**测试替身与上游测试**，一行运行时代码都没多碰。
+  // AppSpec 加位（前端 src/config/appSpecs.ts + 后端 app_config.rs）仍然没有格子：
+  // 真要用，先在 §4.1 写理由再把数字改大。
 ]);
 
 /**
@@ -45,15 +49,22 @@ export const OWN_PATH_PATTERNS = Object.freeze([
   /^src\/lib\/api\/pool\.ts$/,
   /^src\/lib\/query\/pool\.ts$/,
   /^src\/components\/pool\//, // 右栏组件（T-30 起）
+  /^src\/i18n\/pool\//, // 自有 i18n bundle（T-34）：上游八份 locale 零 diff，I-5
   /^tests\/lib\/poolApi\.test\.ts$/,
   /^tests\/hooks\/poolQueries\.test\.tsx$/,
+  /^tests\/components\/pool\//, // 右栏组件测试
   /^tests\/config\/downstreamGuards\.test\.ts$/,
   /^\.github\/workflows\/downstream-guards\.yml$/,
   /^scripts\/downstream-guards\.mjs$/,
 ]);
 
-/** NFR-1：最多 5 个上游文件被改。 */
-export const TOUCH_BUDGET = 5;
+/**
+ * NFR-1：最多几个上游文件被改。原本 ≤5；挂右栏那天被两个**测试替身/上游测试**
+ * 文件顶到 6（`tests/msw/handlers.ts`、`tests/config/localeParity.test.ts`），
+ * 按 §4.1 的书面流程显式提到 6——不是"超了就当成没超"：数字仍在这里算给你看，
+ * 一行运行时代码也没多碰。理由与逐格账见 DEV-PLAN §4.1 第 7 条。
+ */
+export const TOUCH_BUDGET = 6;
 
 /** I-5：这八份文件由上游所有，我们一个字都不改（文案走我们自己的 bundle，T-34）。 */
 export const LOCALE_DIR = "src/i18n/locales/";

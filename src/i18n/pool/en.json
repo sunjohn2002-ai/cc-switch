@@ -1,0 +1,73 @@
+{
+  "pool": {
+    "title": "Provider Pool",
+    "assigningTo": "Assigning to {{app}}",
+    "enable": "Enable Provider Pool",
+    "disable": "Disable",
+    "off": {
+      "title": "Provider Pool is off",
+      "body": "Nothing is pooled and no configuration file is written. Enabling creates two tables of our own; your existing providers stay exactly as they are."
+    },
+    "empty": {
+      "title": "No pooled entries yet",
+      "body": "Add a credential once, then assign it to every agent that can speak its protocol.",
+      "consolidate": "Consolidate existing…",
+      "consolidatePending": "Duplicate detection and the consolidation wizard land in M4 — until then nothing here changes on its own."
+    },
+    "loading": "Reading the pool…",
+    "error": "Provider Pool could not be read.",
+    "retry": "Retry",
+    "state": {
+      "allAssigned_one": "All {{count}} pooled entry is assigned to {{app}}.",
+      "allAssigned_other": "All {{count}} pooled entries are assigned to {{app}}.",
+      "partial_one": "{{assigned}} of {{pooled}} pooled entry is assigned to {{app}}.",
+      "partial_other": "{{assigned}} of {{pooled}} pooled entries are assigned to {{app}}.",
+      "drift_one": "{{count}} pooled entry has a hand-edited copy that was not overwritten.",
+      "drift_other": "{{count}} pooled entries have a hand-edited copy that was not overwritten."
+    },
+    "assign": "Assign to {{app}}",
+    "unassign": "Unassign from {{app}} — credential kept in pool",
+    "drift": {
+      "tooltip": "A copy for one agent was edited by hand, so the pool did not overwrite it.",
+      "absorb": "Absorb into override",
+      "discard": "Discard local edit",
+      "pending": "Neither exit is offered yet: absorbing needs its own command, and guessing which side wins is not an option."
+    },
+    "reason": {
+      "OFFICIAL_NOT_POOLABLE": "Official sign-in cards have no base URL or key to pool.",
+      "PROTOCOL_UNSUPPORTED_NO_ROUTER": "This agent has no local router to rewrite the protocol.",
+      "PROTOCOL_VIA_ROUTER": "Served through the local router, which converts the protocol.",
+      "ROUTER_CANNOT_CONVERT": "The local router cannot convert this protocol pair — turning routing on will not help.",
+      "CAPABILITY_UNKNOWN": "This agent's capabilities are not registered yet."
+    },
+    "outcome": {
+      "appliedLive": "written and live",
+      "waitsUntilSwitch": "saved, applies on the next switch",
+      "skippedDrift": "skipped — your edit was kept",
+      "needsRouter": "needs the local router",
+      "blocked": "cannot be assigned",
+      "failed": "failed"
+    },
+    "assignedView": {
+      "title": "Assigned to {{app}} — {{assigned}} of {{pooled}} pooled entries",
+      "showNotAssigned": "Show not assigned ({{count}})",
+      "hideNotAssigned": "Hide not assigned",
+      "assignAction": "Assign to {{app}}",
+      "keptInPool": "Credential kept in pool — no key is deleted."
+    },
+    "via": {
+      "direct": "direct"
+    },
+    "assignGeneric": "Assign to this agent",
+    "unassignGeneric": "Unassign — credential kept in pool",
+    "add": "＋ Add",
+    "form": {
+      "name": "Name",
+      "baseUrl": "Base URL",
+      "apiKey": "API key",
+      "protocol": "Protocol",
+      "submit": "Add to pool",
+      "cancel": "Cancel"
+    }
+  }
+}

@@ -97,6 +97,10 @@ import {
 } from "@/components/shell/AppPageHeader";
 import { WindowControls } from "@/components/shell/WindowControls";
 import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
+// 下游分支自有：Provider Pool 的右栏与中栏包层（DEV-PLAN T-30/T-35，受控触点 2）。
+// 两者在 kill switch 关闭时都不渲染任何内容 / 不插入任何 DOM（NFR-4）。
+import { PoolRail } from "@/components/pool/PoolRail";
+import { PoolAssignedView } from "@/components/pool/PoolAssignedView";
 import { ProfileSwitcher } from "@/components/profiles/ProfileSwitcher";
 import { ProviderList } from "@/components/providers/ProviderList";
 import {
@@ -1722,51 +1726,57 @@ function App() {
     }
 
     return (
-      <div
-        ref={providerScrollContainerRef}
-        id="main-content"
-        className="min-h-0 flex-1 overflow-y-auto scroll-stable overflow-x-hidden px-6 pb-12 pt-4"
+      <PoolAssignedView
+        appType={activeApp}
+        appName={APP_DISPLAY_NAME[activeApp] ?? activeApp}
       >
-        <div className="space-y-4">
-          <ProviderList
-            {...listCallbacks}
-            providers={providers}
-            currentProviderId={currentProviderId}
-            appId={activeApp}
-            isLoading={isLoading}
-            onSwitch={(provider) =>
-              void (appHas(activeApp, "piFamily")
-                ? handleEnablePiProvider(provider, activeApp)
-                : activeApp === "kimi" ||
-                    activeApp === "copilot" ||
-                    activeApp === "qoder"
-                  ? handleAddNativeProvider(provider, activeApp)
-                  : switchProvider(provider))
-            }
-            onRemoveFromConfig={
-              appHas(activeApp, "additive")
-                ? (provider) => setConfirmAction({ provider, action: "remove" })
-                : undefined
-            }
-            onDisableOmo={
-              activeApp === "opencode" ? handleDisableOmo : undefined
-            }
-            onDisableOmoSlim={
-              activeApp === "opencode" ? handleDisableOmoSlim : undefined
-            }
-            onSetAsDefault={
-              activeApp === "openclaw" ||
-              activeApp === "opencode" ||
-              activeApp === "qoder"
-                ? (provider, modelId) =>
-                    void setAsDefaultModel(provider, modelId)
-                : activeApp === "hermes" || activeApp === "kimi"
-                  ? (provider) => void switchProvider(provider)
+        <div
+          ref={providerScrollContainerRef}
+          id="main-content"
+          className="min-h-0 flex-1 overflow-y-auto scroll-stable overflow-x-hidden px-6 pb-12 pt-4"
+        >
+          <div className="space-y-4">
+            <ProviderList
+              {...listCallbacks}
+              providers={providers}
+              currentProviderId={currentProviderId}
+              appId={activeApp}
+              isLoading={isLoading}
+              onSwitch={(provider) =>
+                void (appHas(activeApp, "piFamily")
+                  ? handleEnablePiProvider(provider, activeApp)
+                  : activeApp === "kimi" ||
+                      activeApp === "copilot" ||
+                      activeApp === "qoder"
+                    ? handleAddNativeProvider(provider, activeApp)
+                    : switchProvider(provider))
+              }
+              onRemoveFromConfig={
+                appHas(activeApp, "additive")
+                  ? (provider) =>
+                      setConfirmAction({ provider, action: "remove" })
                   : undefined
-            }
-          />
+              }
+              onDisableOmo={
+                activeApp === "opencode" ? handleDisableOmo : undefined
+              }
+              onDisableOmoSlim={
+                activeApp === "opencode" ? handleDisableOmoSlim : undefined
+              }
+              onSetAsDefault={
+                activeApp === "openclaw" ||
+                activeApp === "opencode" ||
+                activeApp === "qoder"
+                  ? (provider, modelId) =>
+                      void setAsDefaultModel(provider, modelId)
+                  : activeApp === "hermes" || activeApp === "kimi"
+                    ? (provider) => void switchProvider(provider)
+                    : undefined
+              }
+            />
+          </div>
         </div>
-      </div>
+      </PoolAssignedView>
     );
   };
 
@@ -2018,6 +2028,14 @@ function App() {
           </div>
           <AutoUpdatePrompt />
         </main>
+        {/* 下游分支自有：右栏 Provider Pool（T-31）。只在 agent 页出现；池关闭时它自己
+            只画一块"未启用"的说明板，后端也有同一道闸（NFR-4 / AC-10.1）。 */}
+        {isAppPage(currentView) && (
+          <PoolRail
+            appType={activeApp}
+            appName={APP_DISPLAY_NAME[activeApp] ?? activeApp}
+          />
+        )}
       </div>
 
       <Suspense fallback={null}>

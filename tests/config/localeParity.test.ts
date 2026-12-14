@@ -3,6 +3,8 @@ import path from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import en from "@/i18n/locales/en.json";
+// downstream fork: our own bundle, merged at runtime via addResourceBundle.
+import poolEn from "@/i18n/pool/en.json";
 
 // Include every translation file, so adding a locale immediately tests its
 // keys, interpolation variables, and rich-text tags against English.
@@ -170,10 +172,23 @@ describe("translation keys used in code", () => {
   // The session reader passes its scoped translator (keys under
   // sessionManager.reader) to helpers as `t`.
   const readerDir = path.join("components", "sessions", "reader");
+  // downstream fork (I-5): the eight upstream locale files stay at zero diff, so the
+  // right-rail copy lives in src/i18n/pool/*.json and is merged into the same
+  // "translation" namespace at runtime. A key defined only there is still defined —
+  // but only for this check: the locale-parity cases above deliberately keep looking at
+  // the upstream files alone, so our keys must NOT join `reference` itself (that would
+  // ask the other seven languages to translate a bundle they do not ship).
+  const ownBundle = flattenStrings(poolEn);
+  const inOwnBundle = (key: string) =>
+    ownBundle.has(key) ||
+    ownBundle.has(`${key}_one`) ||
+    ownBundle.has(`${key}_other`);
+
   const exists = (key: string) =>
     reference.has(key) ||
     reference.has(`${key}_one`) ||
-    reference.has(`${key}_other`);
+    reference.has(`${key}_other`) ||
+    inOwnBundle(key);
 
   it("defines every literal key passed to t() or i18nKey in English", () => {
     const missing: string[] = [];

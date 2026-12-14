@@ -13,7 +13,7 @@ import { parse } from "yaml";
  * 为什么用 `await import()` 加一份本地 interface，而不是顶部 `import`：脚本要保持
  * "CI 里 `node` 直接能跑"，所以是纯 JS；仓库的 `tsconfig.json` 没开 `allowJs`，
  * 而调 `tsconfig.json` 或 `knip.json` 都是动上游文件——为一个守卫脚本花掉一个受控
- * 触点不值（NFR-1 只有 5 个）。签名漂移不会悄悄溜过去：函数改名或参数错位，
+ * 触点不值（NFR-1 的触点预算很紧（今天 ≤6，DEV-PLAN §4.1 第 7 条））。签名漂移不会悄悄溜过去：函数改名或参数错位，
  * 下面这些断言会以"不是函数 / 结果不对"的形式直接红。
  * 那行 `@ts-expect-error` 会自己失效：等仓库哪天开了 `allowJs`，
  * TS 会报 "unused '@ts-expect-error' directive"，提醒我们把它删掉、改用真类型。

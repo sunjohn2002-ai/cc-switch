@@ -1,0 +1,70 @@
+{
+  "pool": {
+    "title": "Provider 池",
+    "assigningTo": "正在指派给 {{app}}",
+    "enable": "启用 Provider 池",
+    "disable": "关闭",
+    "off": {
+      "title": "Provider 池已关闭",
+      "body": "现在没有任何东西入池，也不会写任何配置文件。启用只会新建我们自己的两张表，你已有的 Provider 一个字节都不动。"
+    },
+    "empty": {
+      "title": "池里还没有条目",
+      "body": "凭据存一次，然后指派给每一个能说它那种协议的 agent。",
+      "consolidate": "归并已有配置…",
+      "consolidatePending": "重复检测与归并向导在 M4 落地——在那之前，这里不会自己改任何东西。"
+    },
+    "loading": "正在读取池…",
+    "error": "读不到 Provider 池。",
+    "retry": "重试",
+    "state": {
+      "allAssigned_other": "{{pooled}} 条池条目里有 {{assigned}} 条已指派给 {{app}}。",
+      "partial_other": "{{pooled}} 条池条目里有 {{assigned}} 条已指派给 {{app}}。",
+      "drift_other": "{{count}} 条池条目存在手改的副本，没有被覆盖。"
+    },
+    "assign": "指派给 {{app}}",
+    "unassign": "从 {{app}} 收回——凭据仍留在池里",
+    "drift": {
+      "tooltip": "某个 agent 的那一份被手改过，池没有覆盖它。",
+      "absorb": "把手改并进 override",
+      "discard": "丢弃本地修改",
+      "pending": "两个出口都还没做：并入手改需要一条专门的命令，而替你猜哪一边该赢不是选项。"
+    },
+    "reason": {
+      "OFFICIAL_NOT_POOLABLE": "官方登录卡没有可入池的 base URL 或 Key。",
+      "PROTOCOL_UNSUPPORTED_NO_ROUTER": "这个 agent 没有能改写协议的本地路由器。",
+      "PROTOCOL_VIA_ROUTER": "经本地路由器提供，由它转换协议。",
+      "ROUTER_CANNOT_CONVERT": "本地路由器转不了这一对协议——把路由打开也不会变好。",
+      "CAPABILITY_UNKNOWN": "这个 agent 的能力还没登记。"
+    },
+    "outcome": {
+      "appliedLive": "已写入并生效",
+      "waitsUntilSwitch": "已保存，下次切换时生效",
+      "skippedDrift": "已跳过——保留你的手改",
+      "needsRouter": "需要本地路由器",
+      "blocked": "不可指派",
+      "failed": "失败"
+    },
+    "assignedView": {
+      "title": "指派给 {{app}}——{{pooled}} 条池条目里占 {{assigned}} 条",
+      "showNotAssigned": "显示未指派（{{count}}）",
+      "hideNotAssigned": "隐藏未指派",
+      "assignAction": "指派给 {{app}}",
+      "keptInPool": "凭据留在池里——不删任何 Key。"
+    },
+    "via": {
+      "direct": "直连"
+    },
+    "assignGeneric": "指派给这个 agent",
+    "unassignGeneric": "收回——凭据仍留在池里",
+    "add": "＋ 添加",
+    "form": {
+      "name": "名称",
+      "baseUrl": "Base URL",
+      "apiKey": "API Key",
+      "protocol": "协议",
+      "submit": "加入池",
+      "cancel": "取消"
+    }
+  }
+}

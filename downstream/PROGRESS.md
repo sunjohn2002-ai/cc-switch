@@ -1,6 +1,6 @@
 # 实现进度 / Progress
 
-一句话：**后端跑起来了（默认关闭，67 个测试）；前端落了数据层；M0 的守卫也立起来了——但那条 workflow 还没真跑过一次。**
+一句话：**后端 + 数据层 + M0 守卫都立住了，M1 的四条出口条件今天凑齐（证据搬到磁盘上了）；右栏一个像素都还没画，那条 workflow 也还没真跑过一次。**
 
 写给两类读者：给你（早上看），也给以后想接手的社区成员。文末英文摘要。
 
@@ -16,6 +16,7 @@
 | M0 守卫（`scripts/downstream-guards.mjs` + 28 条测试 + `downstream-guards.yml`） | 判断逻辑**本地全绿**；那条 workflow **一次也没跑过**（未推送，本机无 `act`） |
 | 你机器上的 `~/.cc-switch/cc-switch.db` | **一个字节都没被这条分支改过**（见 §4） |
 | 远端 fork | 已建，但今晚的提交**还没推送**（A-10：推送要你点头） |
+| M1 出口四条（属性测试 / 临时 HOME 集成 / NFR-1 核算 / I-5 守卫） | **凑齐**，逐条对号见 DEV-PLAN §13.10 |
 
 功能怎么开（等你想试的时候，在 devtools 控制台里）：
 
@@ -41,6 +42,7 @@ await __TAURI__.core.invoke("pool_assign", { poolId: "<返回的 id>", appType: 
 | `downstream/service.rs`：L1 扇出 + L2 一次同步 + 漂移感知的收回 | T-27, T-28 | I-3：生效文件只有 `ProviderService::sync_current_to_live` 一个出口，本模块不自己写文件 |
 | `downstream/commands.rs` + `lib.rs` 注册 | T-29 | 受控触点 1 的两半；11 条命令全部挡 kill switch |
 | `src/types/pool.ts` + `src/lib/api/pool.ts` + `src/lib/query/pool.ts` | T-29 的另一半 | 上游守卫 `tests/lib/registeredCommands.test.ts` 把"注册了但前端没人调"当缺陷（见 §5.4）；这一层是加性文件，**没花受控触点** |
+| `downstream/integration_tests.rs`（4 条，临时 HOME + 内存库，读磁盘）+ `project.rs` 的 81 组属性测试 | M1 出口（NFR-7 / I-2 / I-7） | 端到端证明：投影行经 `sync_current_to_live` 真能落成一个合法的 claude `settings.json`；删条目后两份生效文件字节相等 |
 | `scripts/downstream-guards.mjs` + `tests/config/downstreamGuards.test.ts` + `.github/workflows/downstream-guards.yml` | **T-02** | I-4 / I-5 / NFR-1 触点预算 / I-6 占比 / §13.8 横幅规则，判断逻辑只有一份，测试 import 的就是 CI 跑的那份 |
 | `DEV-PLAN.md` §13 实现回写 | —— | 规格落后于实现的地方全部写进 §13，§4 只留指路句（§10 口径） |
 
@@ -48,8 +50,8 @@ await __TAURI__.core.invoke("pool_assign", { poolId: "<返回的 id>", appType: 
 
 | 命令 | 结果 |
 | --- | --- |
-| `cargo test --lib downstream::` | **67 passed / 0 failed** |
-| `cargo test --lib`（全量） | **5658 passed / 2 failed** —— 两个失败是本机 Windows 符号链接特权缺失（os error 1314），单跑同样失败，与本分支无关 |
+| `cargo test --lib downstream::` | **72 passed / 0 failed** |
+| `cargo test --lib`（全量） | **5659 passed / 5 failed**：2 条 Windows 符号链接特权缺失（os error 1314，单跑也红）；3 条 `proxy::server` 全量并发下红、单跑绿。都不在本分支改过的代码里 |
 | `cargo clippy --lib --tests` | `src/downstream` 零告警 |
 | `cargo fmt --check` | 干净（只重排了我们自己的文件） |
 | `pnpm typecheck` | 干净 |

@@ -20,6 +20,11 @@ pub mod project;
 pub mod schema;
 pub mod service;
 
+/// NFR-7：临时 HOME + 内存库，断言磁盘上的生效文件（L2 / I-7 / 漂移）。
+/// 单元测试证不了"用户打开配置文件看得见的那份"，所以单独一份集成测试。
+#[cfg(test)]
+mod integration_tests;
+
 use rusqlite::{params, Connection};
 
 /// kill switch 的 settings key。带前缀写进上游 `settings` 表，避免与上游将来

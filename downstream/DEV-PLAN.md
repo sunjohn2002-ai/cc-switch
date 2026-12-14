@@ -801,6 +801,25 @@ Glossary: **Pool entry** — a vendor credential record independent of any agent
 3. **I-4 有两种形式，都要**。硬的：`src-tauri/src/database/mod.rs` 整份不许出现在 diff 里（我们只需要读 `SCHEMA_VERSION`，`pool_status` 就是这么报 `upstream_schema_version` 的）。软的：上游侧任何增删行出现 `SCHEMA_VERSION` / `user_version` 即红；**我们自己的目录跳过**——第一版没跳过，把 `downstream/schema.rs` 里"不占上游梯子"的注释和那条证明上游没被动过的断言测试也算成违规，一次误报 7 条。
 4. **I-6 现在就能量**，不等 M1 出口那天临时想办法：脚本按新增行算自有占比。今天实测（基线 `upstream/main`，merge-base `f89bd58e6`）：改动 23 个文件 = 自有 21 + 触点 2（`README.md`、`src-tauri/src/lib.rs`）；新增行自有 6769、上游 29，**自有占比 99.6%**，门槛 ≥90%。
 
+### 13.10 M1 出口四项凑齐：把证据搬到磁盘上
+
+§9 给 M1 定的出口是四条（[§9.4 里程碑出口条件](#9-里程碑--任务分解-milestones--tasks)）。逐条对上今天的结果：
+
+| M1 出口项 | 落在哪儿 | 结果 |
+| --- | --- | --- |
+| `project()` 的 I-2 属性测试 | `project.rs` 的 `projecting_is_pure_idempotent_and_survives_hazardous_input`（3 个直连配对 × 3 个名字 × 3 个地址 × 3 份覆盖项 = **81 组**） | 绿 |
+| 临时 HOME 集成测试（NFR-7） | 新文件 [`src-tauri/src/downstream/integration_tests.rs`](../src-tauri/src/downstream/integration_tests.rs) 四条 | 绿 |
+| NFR-1 首次核算（≥90%） | `node scripts/downstream-guards.mjs` | **99.6%** |
+| I-5 守卫绿 | 同一脚本 + `tests/config/downstreamGuards.test.ts` | 绿 |
+
+三条值得写下来的决定：
+
+1. **集成测试测的是单元测试证不了的那一层**。此前 71 条测试全在内存里，能证明 L1（`providers` 表里的行长什么样），证明不了"用户打开配置文件看见的那份变了"（AC-11.1 的 L2）与"删条目不碰任何生效文件"（I-7）。现在四条读磁盘：**投影出来的 claude 行经唯一被批准的写入路径，真的落成一个合法的 `~/.claude/settings.json`**（新地址与 Key 都在里面），而 codex 的 `config.toml` 里只有它自己那条的地址——这条端到端的事实以前只是推断。另外三条：手改的副本不被覆盖且生效文件跟着手改走、删条目后两份生效文件**字节相等**、装好没开开关时库里根本没有我们两张表（§13.5 的懒建表）。
+2. **不为此加依赖**。属性测试本应上 `proptest`，但那是动 `Cargo.toml`（上游文件），而 5 个受控触点已用尽——改成固定输入集穷举（81 组），覆盖不如随机生成，但不引入合并面，扩空间只需往三个数组里加一行。同理测试里 `#[serial]` 用的是仓库已有的 `serial_test`，HOME 隔离用的是上游自己的 `test_support::TempUserHome`（同时改 `HOME`/`USERPROFILE`/`CC_SWITCH_TEST_HOME`），不另造一套。
+3. **测试不许碰到真用户目录**。每条测试开头都断言 `config::get_home_dir() == 临时目录`——隔离一旦失效，先红在这里。跑测试前把真实的 `~/.claude/settings.json` 与 `~/.codex/config.toml` 各算一次哈希、跑完再算：**一字未动**，`~/.cc-switch/cc-switch.db` 本体哈希也未变。（跑动期间看到 `cc-switch.db-wal` 时间戳在变，对照过：那是本机开着的 `cc-switch.exe` 在写，与测试无关——一条什么都不碰的测试跑完它照样在变。）
+
+M1 之外没做到的，别混进来读：**M0 还差 T-03**（同步/导出路径的脱敏核实），自有 workflow 也仍没真跑过一次（§13.9）；**M2 的 AC-11.1 多 agent 场景仍卡在 T-25**（§13.3）。`decide()` 的理由码是四个不是五个，这一点 §13.1 已经回写过，别按 §9 的旧措辞数。
+
 还没做到的，说清楚：**workflow 本身一次也没跑过**（这批提交未推送，本机也没有 `act`）。T-02 的验收"故意改一个 locale 文件 → CI 红"目前是**在本地由测试证明的**——它把 `src/i18n/locales/zh.json` 喂进 CI 要调的那个函数并断言出红。真正红一次 Actions，要等推送之后。另外前端全量 job 会继承本机看到的抖动集（`IconPicker`、`integration/App`、`AppsPage.*`、`PiProviderForm.*`：全量并发下红，单跑合跑共 156 条全绿），workflow 里为此加了一个 `if: failure()` 的**信息性**重跑步骤——它不会把红的 job 洗绿，只多打一行证据。
 
 **English**

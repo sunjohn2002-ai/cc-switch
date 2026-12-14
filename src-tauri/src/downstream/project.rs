@@ -647,4 +647,128 @@ mod tests {
         );
         assert_eq!(p.fingerprint.len(), 64);
     }
+
+    /// **I-2 的属性测试**：把输入空间扫一遍（三个直连配对 × 覆盖项形状 × 名字与地址里的
+    /// 危险字符 × 三种地址形状），每条输入都断五件事：
+    ///
+    /// ① 同输入必同输出——`project()` 是纯函数，没有隐藏状态（I-2 的原文）；
+    /// ② 返回的指纹就是 `fingerprint(自己的输出)`——否则下一次扇出会把我们刚写的行
+    ///    判成"有人手改过"，`⌁` 永远变成 `⚠`；
+    /// ③ 拿这份结果再判一次漂移是 `Safe`——幂等，重复保存不会自我否定；
+    /// ④ 名字原样进投影行，引号 / 换行 / `][` 一个不丢；
+    /// ⑤ 产出物能被读回：JSON 序列化再反序列化不炸，codex 那段 TOML 也能重新解析。
+    ///    上游 codex 那条 `format!` 拼接正是栽在 ⑤（用户给的名字能把配置写坏），
+    ///    我们改走 `toml::Value`，就用 ⑤ 把这条钉住。
+    ///
+    /// 没上 proptest/quickcheck：为一条属性测试加依赖要动 `Cargo.toml`（上游文件），
+    /// 而 NFR-1 的 5 个受控触点已经用尽。这里用固定输入集穷举——覆盖面不如随机生成，
+    /// 但不引入新的合并面；要扩空间就在下面三个数组里加一行。
+    #[test]
+    fn projecting_is_pure_idempotent_and_survives_hazardous_input() {
+        let wires = [
+            (AppType::Claude, Wire::Anthropic, "claude"),
+            (AppType::Codex, Wire::OpenAiResponses, "codex"),
+            (AppType::Gemini, Wire::GeminiNative, "gemini"),
+        ];
+        let names = [
+            "Demo Vendor",
+            "带\"引号\"和\n换行的名字",
+            "]= 注入尝试 [model_providers.custom]",
+        ];
+        let urls = [
+            "https://192.0.2.10",
+            "https://198.51.100.7/v1/",
+            "https://203.0.113.9:8443/base?a=1&b=2",
+        ];
+        let shared_overrides = [json!({}), json!({ "model": "m-one" })];
+
+        for (app, wire, app_id) in wires {
+            // 每个 agent 再带上它自己那一份独占覆盖项（别的 agent 给了会被 check_overrides 拒）
+            let mut per_agent = shared_overrides.to_vec();
+            match app_id {
+                "claude" => per_agent.push(json!({"model": "m-one", "haikuModel": "m-small"})),
+                "codex" => per_agent.push(json!({"model": "m-one", "reasoningEffort": "low"})),
+                _ => {}
+            }
+
+            for name in names {
+                for url in urls {
+                    for overrides in &per_agent {
+                        let mut entry = entry(wire);
+                        entry.name = name.to_string();
+                        entry.base_url = url.to_string();
+                        let asn = asn(app_id, overrides.clone());
+
+                        let first = project(&entry, &asn, &app)
+                            .unwrap_or_else(|err| panic!("{app_id} / {name:?}: {err}"));
+                        let second = project(&entry, &asn, &app)
+                            .unwrap_or_else(|err| panic!("第二次投影失败（第一次却成功）：{err}"));
+
+                        // ① 纯函数
+                        assert_eq!(
+                            first.fingerprint, second.fingerprint,
+                            "{app_id} 同输入两次投影指纹不同 = 有隐藏状态"
+                        );
+                        assert_eq!(
+                            serde_json::to_string(&first.provider.settings_config).unwrap(),
+                            serde_json::to_string(&second.provider.settings_config).unwrap(),
+                            "{app_id} 同输入两次投影内容不同"
+                        );
+                        // ② 指纹指的就是自己这份输出
+                        assert_eq!(
+                            first.fingerprint,
+                            fingerprint(&first.provider),
+                            "{app_id} 返回的指纹与产物不一致：漂移判据会失灵"
+                        );
+                        // ③ 幂等：自己的产物不会被判成手改过
+                        assert_eq!(
+                            check_drift(Some(&first.fingerprint), &first.provider),
+                            Drift::Safe,
+                            "{app_id} 把自己写的行判成漂移——下一次扇出永远不敢写"
+                        );
+                        // ④ 名字原样活着
+                        assert_eq!(first.provider.name, name, "{app_id} 改了条目名字");
+
+                        // ⑤ JSON 往返
+                        let json_text = serde_json::to_string(&first.provider.settings_config)
+                            .expect("settings_config 可序列化");
+                        let round: Value =
+                            serde_json::from_str(&json_text).expect("settings_config 可读回");
+                        assert!(round.is_object(), "{app_id} 的 settings_config 不是对象");
+
+                        match app_id {
+                            "claude" => assert_eq!(
+                                round["env"]["ANTHROPIC_BASE_URL"].as_str(),
+                                Some(url),
+                                "claude 的地址没落到 env 里"
+                            ),
+                            "gemini" => assert_eq!(
+                                round["env"]["GOOGLE_GEMINI_BASE_URL"].as_str(),
+                                Some(url),
+                                "gemini 的地址没落到 env 里"
+                            ),
+                            "codex" => {
+                                let toml_text = round["config"].as_str().expect("codex 段是字符串");
+                                let parsed: toml::Value = toml::from_str(toml_text).unwrap_or_else(
+                                    |err| panic!("{name:?} 这个名字把 codex 的 TOML 写坏了：{err}\n{toml_text}"),
+                                );
+                                let custom = &parsed["model_providers"]["custom"];
+                                assert_eq!(
+                                    custom["base_url"].as_str(),
+                                    Some(normalize_codex_base_url(url).as_str()),
+                                    "codex 的地址没落到 model_providers.custom 里"
+                                );
+                                assert_eq!(
+                                    custom["name"].as_str(),
+                                    Some(name),
+                                    "codex 的 TOML 里名字被改写了"
+                                );
+                            }
+                            _ => unreachable!("扫描表里只放直连配对"),
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

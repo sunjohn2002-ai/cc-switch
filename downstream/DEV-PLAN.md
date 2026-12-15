@@ -81,6 +81,8 @@
 | FR-13 | **删除动词只属于池**：中栏对池条目不提供删除，只提供 `⊖ unassign` | 用户追加需求 · mockup v0.4 | 中栏池行的 `⋯` 菜单里没有 Delete 项；删除只在池行的 `⋯` 里，且以文字 `Delete from pool` 出现（不进符号集合）并带指派名单；非池条目保留上游自己的 Delete |
 | FR-14 | **存量供应商读得出、进得了池**：原版（或本机既有）`providers` 行可被读出、预览、按行勾选入池 | 用户追加需求 · [§4.11](#411-读取存量供应商原版填过的-provider-要能读出来--reading-the-providers-the-original-cc-switch-already-created) | 默认全不勾；逐行显示"进不了池的字段名"；Key 只回掩码；入池不删源行；来源写自有 `meta` |
 | FR-15 | **跨安装读取**（外来 `cc-switch.db`）：只读、版本门、列交集 | 同上 · 受 D-5 门 | 只读 flag + 先拷副本；`user_version` 更高就拒绝；外来 `settings` 里的路径类键一律不采用 |
+| FR-16 | **各方言抽成一份统一语言（IR），指派时自动翻回该 agent 的方言** | 用户追加需求 · [§4.12](#412-provider-方言的统一表示与双向翻译ir--codec--a-canonical-form-for-provider-dialects-and-translating-both-ways) | 每 agent 一个 codec（`parse` / `render` / `grade`）；`parse(render(ir)) == ir`；render 交上游 `*Projection` + patch 引擎，不渲染整文件；`owns ⊆ 上游 floor` 守卫绿 |
+| FR-17 | **方言无损**：IR 不建模的键原样保留；损失按字段声明、可计算 | 同上 | `render(parse(row))` 在我方键上逐字节相等、非我方键一字节不变；门禁是字段级（`FIELD_NOT_RENDERABLE`）而非整模板；"会丢什么"由 grade 生成 |
 
 ### 关键验收场景（Given / When / Then）
 
@@ -295,6 +297,8 @@ project(pool_row, assignments_for_app) -> Provider 行：
 - 指纹不符 → 标 `DRIFT`，**停止自动投影**，UI 显式提示「该 agent 的配置已被手工修改，Pool 不再自动覆盖它」，并给两个出口：把手改吸收进 `override_json`，或放弃手改回到 Pool 值
 
 理由与上游一致：**宁可停下来问，不可静默覆盖用户手写内容**。
+
+> 本节的两处实现后来被 [§4.12](#412-provider-方言的统一表示与双向翻译ir--codec--a-canonical-form-for-provider-dialects-and-translating-both-ways) 换了底座：模板 match 变成 codec 的 `render`，指纹从"我们自己列的字段清单"改挂到上游 `Projection` 上。判据（三态、宁可停下来问）不变。
 
 ### 4.4 协议判定（纯函数，表驱动测试）
 
@@ -522,6 +526,7 @@ Pool rows also carry a fan-out strip (`⌁2 ◌1 ⚠1 ✗1↻` plus `edited <tim
 | grokbuild / omp / pi | 各自的 TOML / JSON | 同左 | 逐个核实 | `grok_config::extract_base_url`、`omp_config::provider_base_url`、`pi_config::provider_base_url` |
 
 **为什么必须复用上游那几个 `extract_*`，不许另写一份映射表**：那些函数是"上游今天怎么读自己写出去的配置"的权威。复制一份就会漂一份，而且**漂了不红**——上游改了字段名，我们的抽取器只是安静地把 Key 抽成 `None`，用户看见的是"导入进去没有 Key"。首版只做 claude / codex / gemini 三个（`project.rs` 已经核实过的三个），其余 6 个 app_type 报 `READ_UNSUPPORTED`：**有理由码，不静默跳过**。
+（再往前一步见 [§4.12](#412-provider-方言的统一表示与双向翻译ir--codec--a-canonical-form-for-provider-dialects-and-translating-both-ways)：这张抽取表会被 codec 表吸收——`parse` 与 §4.3 的 `render` 是**同一个模块的两个方向**，做成两份就必然漂。）
 
 **入池动作的三条硬规矩：**
 
@@ -548,6 +553,82 @@ pool_scan_external(path)   -> Vec<ReadRow>    // S3，依赖 D-5
 **测试（NFR-7）**：夹具 = 现造一个"假的原版库"（临时目录里建 `providers` + 手写三行假 Key、RFC5737 网址），喂给抽取器；外来库那支再加两条——缺列（少一个 `cost_multiplier`）与版本更高（`user_version` 大于 `SCHEMA_VERSION` → 拒绝而不是猜）。
 
 **English:** "read the providers the original created" is three questions, not one. **S1, seeing them** is already true and cost nothing: the database lives at `get_app_config_dir()/cc-switch.db`, which is *not* derived from the bundle identifier, so the fork and the original read the same file — what looks like "it can't read them" is a dev run under `CC_SWITCH_TEST_HOME` (an empty throwaway home) or a portable install pointed somewhere else. **S2, pooling them** is the missing reader: per-agent shape signatures that reuse upstream's own `extract_codex_base_url` / `extract_codex_api_key` / `extract_base_url` helpers rather than mirroring them, because a mirrored table drifts **silently** — when upstream renames a field our copy just yields no key and every test still passes. Ship claude/codex/gemini first (the three `project.rs` already verified) and report `READ_UNSUPPORTED` with a reason code for the rest. Three hard rules for the adopt step: **copy, never delete** (extraction is lossy — a `PoolEntry` cannot hold custom env/headers/model tiers or the `ProviderMeta` flags, so deleting the source row trades an irreversible act for a lossy one); **say what is lost** before anything is written, field *names* not values; **keep provenance in our own `provider_pool.meta`** (never `providers.meta`, §4.2) with a `rowHash` for idempotency. Measured against the real local database: 32 rows over 9 app types, four columns the create-table DDL does not have (so a foreign database must be read by `table_info` intersection, not by our column order), candidate URLs living in a separate `provider_endpoints` table, and `universal_providers` being a JSON blob in `settings` rather than a table — which makes those cards *lossless* to adopt. `providers.id` turns out to carry three namespaces (`pool-*`, `universal-{app}-*`, everything else), so provenance is derivable from the id prefix alone. Upstream's own export/import SQL is not the answer: importing swaps the whole database image, rewrites live config files, and takes our two tables with it. Cost in controlled touches: **zero** — the entry point is a secondary link in the pool head, while a per-row action would spend the last reserved slot in `ProviderCardActions.tsx`. Whether the cross-install reader (S3) is needed at all is gated on D-3/D-5, because it only matters once the fork moves to its own data directory.
+
+### 4.12 provider 方言的统一表示与双向翻译（IR + codec） / A canonical form for provider dialects, and translating both ways
+
+**中文**
+
+先盘点，再谈设计——**方言信息今天存在三处，方言知识散在六处**。要统一的是后者；前者不能动（动了就毁掉别人的配置）。
+
+**三层存储**
+
+| 层 | 是什么 | 谁是权威 |
+| --- | --- | --- |
+| 库内方言 | `providers.settings_config`：一 `(id, app_type)` 一行，自由 JSON，形状按 agent 而异 | 编辑与投影的输入 |
+| 生效方言 | 各 agent 自己的配置文件（JSON / JSONC / TOML / `.env` / profile 目录） | **对累加式那 13 家，"别人家的 provider" 只活在这里** |
+| 附属 | `meta`（强类型 `ProviderMeta`）、`provider_endpoints`、`provider_health`、`settings.universal_providers` | 各占一格，没有一份"总表" |
+
+库内方言分两族，形状与所有权都不同：
+
+- **切换式**（claude / codex / gemini / grokbuild / agy / claude-desktop）：行是生效文件的**镜像**——`{env:{…}}`、`{auth:{…}, config:"整段 TOML 文本"}`、`.env` 键、agy 的 gateway 块。"哪些键属于供应商"由上游那张**地板清单** [`live/floor.rs`](../src-tauri/src/live/floor.rs) 定义（关键字段 = 地址 / 凭据 / 模型名 / 协议选择器；另有"供应商独有字段"= 兼容开关与窗口值，切入时写、切走时只删上一家带进来且没被改过的），其余键归用户。
+- **累加式**（opencode / openclaw / hermes / pi / dsh / kimi / mcode / omp / codebuddy / copilot / qoder / workbuddy / zcode）：agent 的文件里本来就并存多家 provider，CC Switch 只拥有其中一条 entry，行里存的是**该 agent 的原生形状**（kimi 是 `{provider: LLMProvider, models:{key: LLMModel}}`；codebuddy 是原生 `models` 数组里的一条、provider key 就是 model `id`；omp 的 `models.yml` 按文本编辑，遇到 anchors / tags / flow style **直接拒写**）。
+
+**六处知识副本**（这才是病根）
+
+| 位置 | 它知道的那一份方言知识 |
+| --- | --- |
+| [`live/floor.rs`](../src-tauri/src/live/floor.rs) | 切换式 5 家的关键字段 / 独有字段清单（含"前缀不能乱用"这类血泪注释） |
+| [`live/project/{claude,codex,gemini,grok,agy}.rs`](../src-tauri/src/live/project/) | 每家的 `*Projection` 结构体，而且**三个方向都有**：`ClaudeProjection::of(settings)` 读、`direct_patch(prev, target)` 写文件、`store_into_row(row, projection)` 写回行 |
+| `services/provider/{agent}_editor.rs` + `editor_toml.rs` | 编辑器如何读写这一族 |
+| `services/provider/{agent}_direct.rs` + `proxy/providers/*.rs` | 本地路由器如何从方言里挖出上游地址 / Key / 协议（6 家有） |
+| 前端 `forms/`（~15 份 `*FormFields` / `*ProviderForm` + `*ConfigEditor` 那一族原生键编辑器） | 界面形状，以及"不认识的键"已有的编辑形态 |
+| **我们自己的两份**：`decide.rs::native_wires()` 与 `project.rs` 的 match | 可指派判定、投影模板 |
+
+于是"哪些键构成一个供应商"这句话**有六份答案**，且不一致时不会红：`decide` 说能指派、`project` 说没模板、router 说挖不出 Key 是三件互不知情的事。`PoolEntry{base_url, api_key, wire}` 是统一语言的第一版雏形——只有三个语义字段。`UniversalProvider` **不是**答案（只有 3 家、存在 `settings` 一坨 JSON、没有 auth scheme / headers / limits，而且是上游可改的资产，T-43 本来就要退役它的入口）。
+
+**设计：两级翻译，IR 坐在上游投影层之上，不在它旁边。**
+
+```
+方言 A 原文 ──parse──▶ ┌──────────────┐ ──render──▶ 该 agent 的 *Projection ──▶ 上游 patch ──▶ 生效文件
+                      │   语义 IR     │   （键级，仍是方言原生键名）    （保序；解析不了就停）
+池编辑器 / 别家的行 ───▶│ 一份，存我们的表 │◀── override_json ──┘
+                      └──────────────┘
+        下半段整体复用上游（I-2 / I-3 不破）；上半段每家一张表：downstream/codec/<agent>.rs
+```
+
+- **下半段不重写**：`live::project::*` 与 `live::patch::{json,toml,dotenv}` 的契约是"输入写前的字节，输出写后的字节；解析不了就报错，绝不退回空文档"。我们只交"哪些键等于什么"，**永不渲染整文件**。
+- **上半段是新写的**：一个模块 = `parse`（**§4.11 那个读取器就是这半边，两者是同一份代码，别做两份**）+ `render` + `grade`（见下）。
+
+**IR 第一版的字段**：identity（name / 排序）· endpoint（主地址 + `endpoints[]` 候选 + `wire`）· **auth**（scheme ∈ `bearer | xApiKey | apiKeyHeader | xGoogApiKey | oauthToken | apiKeyHelper{cmd,ttl} | awsOauth | vertexAdc | none`，加 secret / region / project / credentialsPath——Bedrock 与 Vertex 需要后三样）· **models**（角色表 `primary | haiku | sonnet | opus | subagent | review | reasoning | catalog` + `reasoningEffort`）· headers · compat（已知兼容开关的枚举 + passthrough）· cost（`cost_multiplier` / `limit_daily_usd` / `limit_monthly_usd` / `provider_type`——§13.17 发现真库里那 4 个孤儿列就落在这）· display（icon / 颜色 / 分类 / 备注 / 网址）· routing（`route_mode` 与协议选择器意图）· provenance（来源 + `rowHash` + `codecVersion` / `irVersion`）。
+
+**字段进门槛**（防止 IR 长成第二个 `settings_config`）：一个语义字段进 IR 的条件是「**≥2 家表达得出来，且每家都有仓库内证据行号**」；够不上的留在信封里。这条写死在这里，新增字段走 §10。
+
+**信封 = 不建模但不丢**。codec 声明它建模哪些键；未建模的原生键连同位置（`KeyPath`）存进新表 `provider_dialect(patch_json)`，render 时**先铺信封再盖 IR**。codex 那种"JSON 里塞一整段 TOML 文本"的行，信封按字符串的字节存，render 用 `live::patch::toml` 在信封上打补丁再塞回去——不 `format!` 重排（我们 `project.rs` 里那条"上游 `format!` 会被用户给的 name 写坏"就是同一个亏）。
+
+**分级与门禁**——这一步把"三家能指派"变成"很多家能安全指派"：codec 对每个 IR 字段三选一 `Owns / Preserves / Loses`；`decide` 从"整张模板没登记就拒"升级成**字段级**：只有当该条目上**非空**的字段在该 agent 上是 `Loses` 才拒（新理由码 `FIELD_NOT_RENDERABLE`，走 FR-4 的置灰 + 说明），其余放行。于是 codex 今天就能安全指派——`web_search`、`model_context_window` 那类是 `Preserves` 不是 `Loses`。连带好处：§4.11 预览里那句"会丢什么"**由 grade 生成**，不再手写文案。
+
+**六份答案并成一张表**：codec 登记表成为唯一权威——可指派判定（`decide` / 原生协议）、投影（`render`）、读取（`parse`）、损失清单（`grade`）都读它；`decide.rs::native_wires()`、`project.rs` 的 match、§4.11 的抽取表改为读 codec 表，各自守卫测试保留。**上游改一个字段名，红一处，而不是漂三处。**
+
+**漂移指纹改挂 Projection**：`projected_hash = sha256(canonical_json(Projection::of(row)))`。§4.3 第 3 条的要求不变（指纹要恰好覆盖"我们会覆盖的那些字段"），但实现换底座——"我们拥有哪些键"的定义权在 `live::floor.rs`，把它请进来，指纹就和所有权同一个定义，不再是我们自己猜的一份字段清单。
+
+**统一 ≠ 最小公分母**：池编辑器一份，编辑 IR；已知的 per-agent 差异走 `override_json`（模型档位那一类）；不认识的键走上游已有的原生键编辑器（`*ConfigEditor` 那一族）作第三级逃生口。**IR 不落地成第三种文件格式**：它只活在我们自己的表里，`providers.settings_config` 仍是那一族的方言原文——非池条目、上游的 UI、AC-10.1 的"关掉就等于没部署"因此全都不变。
+
+**落地顺序（不搞大爆炸）**：
+
+1. **T-50** IR 类型 + `Codec` 接口 + 登记表 + `grade` 三态（纯类型与表，先不接线）
+2. **T-51** claude codec：`render` 直接产 `ClaudeProjection`（写回行用上游 `store_into_row`），`parse` 复用 `ClaudeProjection::of` → 最快拿到第一份 round-trip 证据
+3. **T-52** codex codec（TOML 信封走 `live::patch::toml`）· **T-53** gemini codec
+4. **T-54** `provider_dialect` 表 + `DOWNSTREAM_SCHEMA_VERSION` → 2（自有梯子，幂等 `ALTER`，不碰 `PRAGMA user_version`）
+5. **T-55** 指纹改挂 Projection · **T-56** 字段级门禁 + `FIELD_NOT_RENDERABLE`
+6. **T-57** 逐家扩面：一家一个 PR、一份 golden 夹具，`owns ⊆ floor` 守卫与双判据 round-trip 过了才登记（沿用"未核实的 16 家显式留空"那条现有纪律）
+
+**测试（两条判据，不是一条）**：① `parse(render(ir)) == ir`（IR 侧自洽）；② `render(parse(row))` 在**我们拥有的那些键上**与原行逐字节相等，且**非我方键一个字节不变**——第二条才是用户感知的承诺，用每家一份手写方言夹具跑（假 Key、RFC5737 网址，A-5 / NFR-7）。守卫：`codec.owns(agent) ⊆ 上游该家 floor`，**import 上游谓词**（`floor::claude_floor_env` 等）而不是复制清单——`downstream/router.rs` 那招。上游新增关键字段而我们没建模时会红；**这个方向的失败是安全的**，floor 的模块注释原文写着："漏掉的键会被当作用户键原样保留"。
+
+**不做**：不把 IR 写进 `providers.settings_config`（那是上游会重写的列，也是别的 agent 的方言原文）；不重造 TOML / JSON 补丁器；不把 `UniversalProvider` 当 IR；不做"一次 19 家"。
+**风险**：信封过期（信封从**行**导出，live 侧的用户键由上游引擎负责保留，两个所有权域各管各的，漂移检测仍在 Projection 上）；IR 膨胀（进门槛 + 每字段带证据行号）；codec 版本漂移（`codecVersion` / `irVersion` 存进 `provider_dialect`，版本变了只标 `needsRerender`，**不自动写**——写是 FR-11 那次保存的事）。
+**D-6**：这套 IR 要不要反向输出给上游（提 PR / 让上游认这张表）？现假设**否**（N-1 / NFR-1），只把 codec 写成形似可为将来留门。
+
+**English:** the dialects live in three places (the free-form `settings_config` per `(id, app_type)`; the agent's own config file, which for the 13 accumulative agents is the *only* place other providers exist; plus `meta` / `provider_endpoints` / `provider_health` / the `universal_providers` blob), but knowledge about them is copied across **six** places — upstream's floor list, its five `*Projection` modules (which already do read, write-file and write-row), the per-agent editor and proxy-direct modules, ~15 frontend form sets, and two of our own (`native_wires`, `project.rs`'s match). Inconsistent copies do not fail: `decide` can say "assignable" while `project` says "no template" while the router says "no key". The design is a two-level translation with the semantic IR **above** upstream's projection layer, not beside it: `parse` (which is exactly §4.11's reader — one module per agent, not two implementations) and `render` producing the agent's existing `*Projection`, so the byte-touching half stays entirely upstream's order-preserving patch engine that "errors instead of starting from an empty document". The IR's first field set covers identity, endpoint + candidate URLs, auth **scheme** (bearer / x-api-key / x-goog-api-key / OAuth token / apiKeyHelper / Bedrock / Vertex ADC, plus region, project, credentials path — the two cloud dialects need them), model **roles**, headers, known compat switches, the four orphan columns found in the real database, display, routing intent and provenance — with an entry bar (a field enters only if ≥2 dialects express it and each mapping has an evidence line in the repo) so the IR never becomes a second `settings_config`. What the IR does not model is not lost: unmodelled native keys stay in an **envelope** (`provider_dialect.patch_json`, keyed by `KeyPath`; codex's TOML-in-a-string is patched with `live::patch::toml`, never re-emitted with `format!`), laid back down before the IR is stamped on top. Each codec grades every IR field `Owns / Preserves / Loses`, and that grade replaces the blanket "no template → refuse" with a **field-level** gate (`FIELD_NOT_RENDERABLE`): an agent is blocked only when a *populated* field is genuinely unrepresentable — which is why codex can be assigned today, since `web_search` and `model_context_window` are `Preserves`, not `Loses`. The same grade generates the reader's "what you will lose" list instead of hand-written copy, and the six copies collapse into one registry that `decide`, `project`, the reader and the loss list all read: **when upstream renames a field, one guard goes red instead of three copies silently drifting.** The drift fingerprint moves onto the projection itself (`sha256` of the canonical `Projection::of(row)`), so "what we would overwrite" and "what we own" share one definition. Two acceptance bars, not one: `parse(render(ir)) == ir`, and `render(parse(row))` byte-identical **on owned keys** with every foreign key untouched — the second is what the user actually experiences. Ownership is checked by importing upstream's own predicates (`owns ⊆ floor`) rather than mirroring the list, and the failure direction is the safe one, in upstream's own words: a key we miss is treated as a user key and preserved.
 
 ---
 
@@ -596,12 +677,21 @@ pool_scan_external(path)   -> Vec<ReadRow>    // S3，依赖 D-5
 | T-45 | 预览与入池：`pool_scan_providers` / `pool_adopt_providers` + 池头那条次级链接 + 逐行损失清单 + 写前 `create_db_backup` | T-44,T-41 的 UI 壳 | 新增 | L | 2.5d | AC-14.2；`registeredCommands` 守卫绿（新命令带调用点一起交） |
 | T-46 | 来源标记与幂等：`meta.source`（`kind`/`appType`/`providerId`/`importedAt`/`rowHash`） | T-44 | 新增 | S | 1d | 重复确认不产生第二批；`providers.meta` 零写入（I-4 / §4.2 第 1 条） |
 | T-47 | 跨安装只读导入（**受 D-5 门**，未决前不排期） | T-44,D-5 | 新增 | L | 2.5d | AC-15.1；缺列与版本更高两条负测各一条 |
+| **M5** | **统一方言层（IR + codec）**（§4.12 / FR-16 / FR-17；全部自有文件，**不花受控触点**） | | | | | |
+| T-50 | `downstream/codec/`：IR 类型 + `Codec` 接口 + 登记表 + `grade` 三态（先不接线） | T-11 | 新增 | M | 1.5d | 字段进门槛写进模块注释；登记表是 `decide` / `project` / 读取器 / 损失清单的唯一源 |
+| **T-51** | **claude codec**：`render` 产 `ClaudeProjection`（写回行用上游 `store_into_row`），`parse` 复用 `ClaudeProjection::of` | T-50 | 新增（import 上游 `pub` 项，不改其文件） | M | 2d | 双判据 round-trip 绿；`owns ⊆ floor::claude_floor_*` 守卫绿（import 谓词，不复制清单） |
+| T-52 | codex codec（TOML 信封走 `live::patch::toml`，不 `format!` 重排） | T-50 | 新增 | L | 2.5d | 用户 TOML 里未建模的键逐字节回来；`wire_api` 与 `model_providers.custom` 往返一致 |
+| T-53 | gemini codec | T-50 | 新增 | S | 1d | 同上双判据；`GOOGLE_*` 前缀键不误捡（floor 那条注释就是讲这个） |
+| T-54 | `provider_dialect` 表（信封 `patch_json` + `codecVersion` / `irVersion`）+ 自有版本 → 2 | T-50 | 新增 | M | 1.5d | 幂等 `ALTER`；`PRAGMA user_version` 不动（I-4，有测试钉住） |
+| T-55 | 漂移指纹改挂 `Projection::of(row)` | T-51 | 新增 | S | 0.5d | 用户键的手改**不**触发漂移；我方键的手改必触发（两条各一条测试） |
+| T-56 | 字段级门禁：`decide` 读 grade，新理由码 `FIELD_NOT_RENDERABLE` | T-50,T-51 | 新增 | M | 1d | codex 在 `web_search` 存在时仍可指派；`Loses` + 非空才拒；FR-4 的置灰文案覆盖新码 |
+| T-57 | 逐家扩面（累加式 13 家优先按用户实有数据排序） | T-51..T-54 | 新增 | 每家 M | 每家 1–2d | 一家一个 PR + 一份 golden 夹具；未登记的家继续显式 `Unsupported`（不猜） |
 
 **English**
 
 Estimates are **rough human-days excluding review and upstream-sync overhead**; S/M/L/XL are relative sizes. The "layer" column is what reviewers read first — it marks whether a task touches an upstream-tracked file at all.
 
-M0 lays the guardrails before any feature code: CI guards for I-4/I-5 (T-02 must go red when someone edits a locale file), the T-1 verification of redaction on the sync/export paths (T-03), and the kill switch threaded through both read and write (T-04 → AC-10.1). M1 is the pure-function core — schema (idempotent on second launch), DAOs, `decide()` with all five reason codes covered, `project()` with the I-2 property test, drift fingerprinting, and a temporary-HOME integration harness (NFR-7). M2 exposes fourteen commands, wires assignment through `sync_current_to_live` under the I-3 assertion, and lands the edit fan-out (T-24) so a single Save updates every assigned row and reports per-agent outcomes. M3 (gated on D-1) builds the rail, wraps the agent page in `PoolAssignedView` (count strip plus greyed complement, with `ProviderList.tsx` left byte-identical), adds the three assignment tiers with the `⊕/⊖` action slot, the fan-out presentation (save preview, per-agent outcomes, inline retry) and our own i18n bundle. M4 does duplicate detection with false-positive fixtures, the opt-in consolidation wizard, export redaction, and finally retires `UniversalProviderPanel`'s entry point while keeping its data and struct for at least one major version. Reading the pre-existing providers into the pool (T-44..T-46, §4.11) sits in the same milestone and **costs zero controlled touches** — the reader lives in a new `downstream/read.rs` and imports upstream's `extract_*` helpers instead of mirroring them, the preview/adopt pair gets its entry point as a secondary link in the pool head, and provenance goes into our own `provider_pool.meta`. T-47 (a foreign `cc-switch.db`) stays behind D-5, since it only matters if the fork moves to its own data directory.
+M0 lays the guardrails before any feature code: CI guards for I-4/I-5 (T-02 must go red when someone edits a locale file), the T-1 verification of redaction on the sync/export paths (T-03), and the kill switch threaded through both read and write (T-04 → AC-10.1). M1 is the pure-function core — schema (idempotent on second launch), DAOs, `decide()` with all five reason codes covered, `project()` with the I-2 property test, drift fingerprinting, and a temporary-HOME integration harness (NFR-7). M2 exposes fourteen commands, wires assignment through `sync_current_to_live` under the I-3 assertion, and lands the edit fan-out (T-24) so a single Save updates every assigned row and reports per-agent outcomes. M3 (gated on D-1) builds the rail, wraps the agent page in `PoolAssignedView` (count strip plus greyed complement, with `ProviderList.tsx` left byte-identical), adds the three assignment tiers with the `⊕/⊖` action slot, the fan-out presentation (save preview, per-agent outcomes, inline retry) and our own i18n bundle. M4 does duplicate detection with false-positive fixtures, the opt-in consolidation wizard, export redaction, and finally retires `UniversalProviderPanel`'s entry point while keeping its data and struct for at least one major version. Reading the pre-existing providers into the pool (T-44..T-46, §4.11) sits in the same milestone and **costs zero controlled touches** — the reader lives in a new `downstream/read.rs` and imports upstream's `extract_*` helpers instead of mirroring them, the preview/adopt pair gets its entry point as a secondary link in the pool head, and provenance goes into our own `provider_pool.meta`. T-47 (a foreign `cc-switch.db`) stays behind D-5, since it only matters if the fork moves to its own data directory. M5 (§4.12) is the canonical-dialect layer — an IR plus one codec per agent, with `parse` doubling as the reader above and `render` handing values to upstream's own projection and patch engines — and it is also entirely new files: **the whole layer costs no controlled touches**, which is the point of putting it above upstream's projection layer instead of beside it.
 
 Only five tasks touch upstream files at all: T-20 (`lib.rs`), T-31 (`App.tsx`), T-42 (export path), T-43 (`AddProviderDialog.tsx`), plus conditional `AppSpec` appends — which is how NFR-1 and I-6 are held. T-34 and T-31 have since added two more upstream paths, both test-side — `tests/config/localeParity.test.ts` (§4.1 item 6) and `tests/msw/handlers.ts` (item 7) — because our own bundle and our own queries make upstream test harnesses need to know they exist. NFR-1 was raised from ≤5 to ≤6 through the written process this section defines; the registry is full at 6/6 and `AppSpec` appends no longer have a slot (§13.13). No runtime file beyond `lib.rs` and `App.tsx` was touched.
 
@@ -620,6 +710,7 @@ Only five tasks touch upstream files at all: T-20 (`lib.rs`), T-31 (`App.tsx`), 
 | **M2 服务层** | P1 | AC-2.1、AC-4.1 通过；**AC-11.1 / AC-11.2 通过（一次 Save 的三层生效与逐 agent 结局）**；I-3 断言测试绿；T-1 结论已落实 | T-03 若发现同步路径不脱敏 → 先修再继续 |
 | **M3 右栏 UI** | P2 | AC-6.1 通过；rail 五态齐备；`⊕/⊖` 动作槽纯键盘可用（FR-12）；**中栏对池条目无任何删除入口（AC-13.1）**；扇出呈现与 T-24 返回一致；NFR-5 实测 P95 < 300 ms（含最坏 19 个 agent 的扇出） | **D-1 未定则 M3 不启动** |
 | **M4 收拢与安全** | P3 | AC-8.1 通过；导出默认脱敏有测试；`UniversalProvider` 入口退役但数据保留 | AC 未全绿不得退役 |
+| **M5 统一方言层** | P3+ | 三家（claude / codex / gemini）codec 双判据绿；`owns ⊆ floor` 守卫绿；`decide` / `project` / 读取器 / 损失清单四者读同一张 codec 表（各自旧守卫仍在）；`provider_dialect` 自有版本 = 2 且 `PRAGMA user_version` 未动 | 任一家的 `Loses` 字段清单未经真库核实前，该家不登记（沿用"未核实就显式 `Unsupported`"） |
 
 **每个里程碑通用出口**：`cargo check` + `cargo test` + `pnpm typecheck` + `pnpm test:unit` 全绿；完成一次上游同步（[§4 of PLAN](./PLAN.md)）并记录 `downstream.merged-upstream`；不变量 I-1…I-9 逐条自查签核。
 
@@ -745,6 +836,7 @@ Changes to this document go through a PR whose body names the affected FR and in
 | **D-3** | 新产品名 | 决定 `identifier`、deep link scheme、UI 文案、域名 | 未决。M4 前必须定 |
 | **D-4 / T-1** | 导出 / WebDAV / S3 / 备份路径今天是否脱敏 API Key | 决定 FR-9 的实现范围与 T-42 规模 | **已核实（T-03 关闭）**：四条路径全部携带明文 key；导出是唯一可合理脱敏处，同步/备份必须保真。详见 §4.7 |
 | **D-5** | 存量 provider 从哪儿读 —— **本 fork 要不要连数据目录一起换**（今天 `~/.cc-switch` 与上游共用，换 identifier 并不换库） | 决定 §4.11 的 S3（T-47）是主路径还是边角功能，也决定"两个 app 同时开着同时写一份 WAL 库"要不要防（§13.17 第 4 条）。**这是 D-3 的连带问题，但要分开答**：换 identifier 是安装与实例锁的事，换数据目录是"要不要跟原版共享凭据"的事 | 未决。**若维持共用**：T-47 不排期，S2（T-44..T-46）就够，且"原版填的 provider 能读出来"今天已经成立；**若换独立目录**：T-47 升级为首次运行的迁移向导（读一份外来库、挑几条、只读打开），并且必须同时决定共存策略 |
+| **D-6** | 统一方言层（§4.12 的 IR + codec）要不要**反向输出给上游**——提 PR，或至少把 codec 做成上游能直接采纳的形状 | 决定 codec 的写法约束（要不要守上游的命名与结构约定）、要不要为上游再写一份文档，也决定我们能否少维护一层私有方言表 | 未决。现假设**否**（N-1 / NFR-1 不改上游），但 codec 一律写成"一家一文件 + 一张登记表"的形状，将来要提 PR 不必重写 |
 
 **当前假设（若与后续事实冲突，按本文变更控制更新）**
 

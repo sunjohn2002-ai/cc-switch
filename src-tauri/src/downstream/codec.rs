@@ -63,6 +63,16 @@ pub enum Refusal {
     NoReader,
     /// 行里没有能搬走的静态 Key（OAuth / ADC / `apiKeyHelper` 这类）
     NoStaticKey,
+    /// Key 是有的，但它待在那种**池装不下的鉴权形状**里。claude 一家有两种：
+    /// `ANTHROPIC_AUTH_TOKEN` 发 `Authorization: Bearer`，`ANTHROPIC_API_KEY` 发
+    /// `x-api-key`（上游 `proxy::providers::claude::extract_key` 两种都认，并在
+    /// 同文件里写明策略按变量名推断）。我们的池条目只存 Key 值 + 协议，投影回去
+    /// 一律写 `ANTHROPIC_AUTH_TOKEN`（见 `project.rs`），所以收进来会**换掉请求头**。
+    /// 这不是"读不到"，是"搬过去就不是原来那家了"——宁缺毋滥，故单独一个码。
+    KeyShapeNotPortable,
+    /// 行里没有可搬的地址（Bedrock / Vertex 那种靠 region + 凭据的形状属于
+    /// §4.12 IR 的 AuthScheme 扩展，今天没做）
+    NoAddress,
     /// 方言里的协议取值我们不认（第五种协议、写错的 `wire_api`……）
     UnknownWire,
     /// 方言本身解析不了（TOML 坏了、`config` 不是字符串……）
@@ -74,6 +84,8 @@ impl Refusal {
         match self {
             Refusal::NoReader => "NO_READER",
             Refusal::NoStaticKey => "NO_STATIC_KEY",
+            Refusal::KeyShapeNotPortable => "KEY_SHAPE_NOT_PORTABLE",
+            Refusal::NoAddress => "NO_ADDRESS",
             Refusal::UnknownWire => "UNKNOWN_WIRE",
             Refusal::BrokenDialect => "BROKEN_DIALECT",
         }
@@ -83,6 +95,8 @@ impl Refusal {
         match self {
             Refusal::NoReader => "pool.import.refusal.noReader",
             Refusal::NoStaticKey => "pool.import.refusal.noStaticKey",
+            Refusal::KeyShapeNotPortable => "pool.import.refusal.keyShape",
+            Refusal::NoAddress => "pool.import.refusal.noAddress",
             Refusal::UnknownWire => "pool.import.refusal.unknownWire",
             Refusal::BrokenDialect => "pool.import.refusal.brokenDialect",
         }
@@ -131,17 +145,24 @@ fn usable(text: Option<&str>) -> Option<String> {
 /// 于是"读到的键 ⊆ 上游认作关键字段的键"由构造保证。
 fn read_claude(provider: &Provider) -> Read {
     let projection = ClaudeProjection::of(&provider.settings_config);
-    let Some(base_url) = usable(env_of(&projection, "ANTHROPIC_BASE_URL")) else {
-        // 地址是"同一家"的判据来源，没有地址就没有可搬的事实。Bedrock / Vertex
-        // 那类靠 region + 凭据的行属于 §4.12 IR 的 AuthScheme 扩展，今天先显式拒绝。
-        return Read::Refused(Refusal::NoStaticKey);
-    };
+    let base_url = usable(env_of(&projection, "ANTHROPIC_BASE_URL"));
     // Bedrock 的 Bearer 与标准网关 Token 都是"能直接搬走的静态 Key"，两个都认。
-    let api_key = match usable(env_of(&projection, "ANTHROPIC_AUTH_TOKEN"))
-        .or_else(|| usable(env_of(&projection, "AWS_BEARER_TOKEN_BEDROCK")))
-    {
-        Some(key) => key,
-        None => return Read::Refused(Refusal::NoStaticKey),
+    let api_key = usable(env_of(&projection, "ANTHROPIC_AUTH_TOKEN"))
+        .or_else(|| usable(env_of(&projection, "AWS_BEARER_TOKEN_BEDROCK")));
+
+    // 缺地址与缺 Key 是**两件不同的事**，真库里各有各的一批行（DEV-PLAN §13.19 实测：
+    // 这台机器 7 行 claude 里 1 行没地址、3 行投影里没有可搬的 Key，两批不重合）。
+    // 合并成一句"没有静态 Key"会让人以为我们漏读了——他那行明明填着东西。
+    let (base_url, api_key) = match (base_url, api_key) {
+        (Some(url), Some(key)) => (url, key),
+        // 有凭据、没地址 → Bedrock / Vertex 那类形状；没凭据 → 再看它是不是"形状带不走"
+        (_, key) => {
+            return Read::Refused(if key.is_some() {
+                Refusal::NoAddress
+            } else {
+                classify_missing_claude_key(provider)
+            })
+        }
     };
     let model = usable(env_of(&projection, "ANTHROPIC_MODEL"));
 
@@ -153,6 +174,42 @@ fn read_claude(provider: &Provider) -> Read {
         read_via: "claude_projection",
         lost: claude_lost(&projection),
     })
+}
+
+/// 投影里没有可搬的 Key 时，再分一次类：Key 可能仍躺在**上游认得、池却装不下**的那几个
+/// 变量名里（`ANTHROPIC_API_KEY` 发 `x-api-key`；OpenRouter / OpenAI / Gemini 那几个是
+/// 跨家网关；顶层 `apiKey` 是旧版预设的位置）。真库实测这台机器 3 行缺 Key 里有 2 行
+/// 就是 `ANTHROPIC_API_KEY`（§13.19）——说"没有 Key"是假话，说"搬过去会换请求头"才是。
+///
+/// **这次多看一眼只用来分类，不用来取值**：`Draft` 里那个 Key 永远来自投影，
+/// "读到的键 ⊆ 上游认作关键字段的键"这条纪律不松动。
+fn classify_missing_claude_key(provider: &Provider) -> Refusal {
+    const NOT_PORTABLE: [&str; 4] = [
+        "ANTHROPIC_API_KEY",
+        "OPENROUTER_API_KEY",
+        "OPENAI_API_KEY",
+        "GEMINI_API_KEY",
+    ];
+    let non_empty = |value: Option<&serde_json::Value>| {
+        value
+            .and_then(|item| item.as_str())
+            .is_some_and(|text| !text.trim().is_empty())
+    };
+    let env = provider.settings_config.get("env");
+    let found = NOT_PORTABLE
+        .iter()
+        .any(|name| non_empty(env.and_then(|map| map.get(*name))))
+        || non_empty(
+            provider
+                .settings_config
+                .get("apiKey")
+                .or_else(|| provider.settings_config.get("api_key")),
+        );
+    if found {
+        Refusal::KeyShapeNotPortable
+    } else {
+        Refusal::NoStaticKey
+    }
 }
 
 fn env_of<'a>(projection: &'a ClaudeProjection, key: &str) -> Option<&'a str> {
@@ -172,7 +229,7 @@ fn claude_lost(projection: &ClaudeProjection) -> Vec<String> {
             .top
             .keys()
             .filter(|key| key.as_str() != "model")
-            .map(|key| key.clone()),
+            .cloned(),
     );
     lost.sort();
     lost
@@ -203,15 +260,19 @@ fn read_codex(provider: &Provider) -> Read {
     let base_url = match doc
         .as_ref()
         .and_then(|doc| usable(active_provider_str(doc, "base_url")))
-        .or_else(|| usable(config_text.as_deref().and_then(extract_codex_base_url).as_deref()))
-    {
+        .or_else(|| {
+            usable(
+                config_text
+                    .as_deref()
+                    .and_then(extract_codex_base_url)
+                    .as_deref(),
+            )
+        }) {
         Some(url) => url,
         None => return Read::Refused(Refusal::NoStaticKey),
     };
 
-    let api_key = match usable(
-        extract_codex_api_key(auth, config_text.as_deref()).as_deref(),
-    ) {
+    let api_key = match usable(extract_codex_api_key(auth, config_text.as_deref()).as_deref()) {
         Some(key) => key,
         None => return Read::Refused(Refusal::NoStaticKey),
     };
@@ -275,10 +336,7 @@ fn codex_lost(doc: Option<&toml::Value>) -> Vec<String> {
         })
         .unwrap_or_default();
 
-    if let Some(providers) = doc
-        .get("model_providers")
-        .and_then(toml::Value::as_table)
-    {
+    if let Some(providers) = doc.get("model_providers").and_then(toml::Value::as_table) {
         let active = doc.get("model_provider").and_then(toml::Value::as_str);
         let others: Vec<String> = providers
             .iter()
@@ -325,10 +383,7 @@ fn read_gemini(provider: &Provider) -> Read {
         .env
         .iter()
         .map(|(key, _)| format!("env.{key}"))
-        .filter(|key| {
-            !["env.GOOGLE_GEMINI_BASE_URL", "env.GEMINI_API_KEY"]
-                .contains(&key.as_str())
-        })
+        .filter(|key| !["env.GOOGLE_GEMINI_BASE_URL", "env.GEMINI_API_KEY"].contains(&key.as_str()))
         .collect();
     lost.sort();
 
@@ -424,12 +479,44 @@ mod tests {
     }
 
     #[test]
-    fn claude_row_without_address_or_without_key_is_refused() {
+    fn claude_row_without_address_is_refused_as_no_address_not_no_key() {
+        // 这行明明填着凭据，缺的是地址（Bedrock / Vertex 那类靠 region + 凭据的形状）。
+        // 报"没有静态 Key"会让人以为我们漏读——真库里 7 行 claude 就有 1 行是这种。
         let no_url = row(json!({ "env": { "ANTHROPIC_AUTH_TOKEN": KEY } }));
         assert_eq!(
             read(&app("claude"), &no_url),
-            Read::Refused(Refusal::NoStaticKey)
+            Read::Refused(Refusal::NoAddress)
         );
+    }
+
+    /**
+     * 真库实测撞出来的这一条：这台机器 3 行"投影里没有可搬 Key"的 claude 行里，
+     * 2 行的凭据其实躺在 `ANTHROPIC_API_KEY` 里。上游的 `extract_key` 认它，但它发
+     * `x-api-key` 而不是 `Authorization: Bearer`，而我们的池条目只能带后者
+     * （`project.rs` 一律写 `ANTHROPIC_AUTH_TOKEN`）。所以正确的话不是"没有 Key"，
+     * 是"这把 Key 搬进池会换掉请求头"——两个码必须分开，界面上是两句话。
+     */
+    #[test]
+    fn claude_key_in_the_other_auth_shape_is_refused_with_its_own_reason() {
+        let api_key_row = row(json!({
+            "env": { "ANTHROPIC_BASE_URL": URL, "ANTHROPIC_API_KEY": KEY }
+        }));
+        assert_eq!(
+            read(&app("claude"), &api_key_row),
+            Read::Refused(Refusal::KeyShapeNotPortable)
+        );
+        // 跨家网关同理：OpenRouter / OpenAI 的 Key 装进 anthropic 协议条目也是换形状
+        let gateway = row(json!({
+            "env": { "ANTHROPIC_BASE_URL": URL, "OPENROUTER_API_KEY": KEY }
+        }));
+        assert_eq!(
+            read(&app("claude"), &gateway),
+            Read::Refused(Refusal::KeyShapeNotPortable)
+        );
+    }
+
+    #[test]
+    fn a_claude_row_with_nothing_to_carry_is_still_no_static_key() {
         // apiKeyHelper 那类"运行一个命令去拿 Key"的行不是静态 Key，今天搬不走
         let helper = row(json!({
             "env": { "ANTHROPIC_BASE_URL": URL },
@@ -437,6 +524,14 @@ mod tests {
         }));
         assert_eq!(
             read(&app("claude"), &helper),
+            Read::Refused(Refusal::NoStaticKey)
+        );
+        // 空串不算数（上游同一条规矩：trim 后为空即视为没设）
+        let blank = row(json!({
+            "env": { "ANTHROPIC_BASE_URL": URL, "ANTHROPIC_API_KEY": "   " }
+        }));
+        assert_eq!(
+            read(&app("claude"), &blank),
             Read::Refused(Refusal::NoStaticKey)
         );
     }
@@ -578,6 +673,8 @@ mod tests {
         let codes = [
             Refusal::NoReader,
             Refusal::NoStaticKey,
+            Refusal::KeyShapeNotPortable,
+            Refusal::NoAddress,
             Refusal::UnknownWire,
             Refusal::BrokenDialect,
         ];

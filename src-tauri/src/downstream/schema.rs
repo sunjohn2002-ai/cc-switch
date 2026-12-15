@@ -73,8 +73,10 @@ pub fn ensure(conn: &Connection) -> Result<(), AppError> {
     add_column_if_missing(conn, "provider_pool", SOURCE_KEY_COLUMN, "TEXT")?;
     // 补完列才建索引：v1 库里的 `provider_pool` 没有 source_key，索引若写在 DDL 里
     // 会让整个 ensure 在补列之前就失败。
-    conn.execute_batch("CREATE UNIQUE INDEX IF NOT EXISTS idx_pool_source ON provider_pool(source_key);")
-        .map_err(|e| AppError::Config(format!("provider pool index failed: {e}")))?;
+    conn.execute_batch(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_pool_source ON provider_pool(source_key);",
+    )
+    .map_err(|e| AppError::Config(format!("provider pool index failed: {e}")))?;
 
     // 明确依赖上游 settings 表：缺表时给出可行动的错误，而不是让调用方看到
     // "no such table: settings" 这种无从下手的消息。
@@ -289,7 +291,10 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(source_key, None, "老条目没有来源，读回来应是 NULL 而不是报错");
+        assert_eq!(
+            source_key, None,
+            "老条目没有来源，读回来应是 NULL 而不是报错"
+        );
 
         let idx: i64 = conn
             .query_row(

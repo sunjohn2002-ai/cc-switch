@@ -122,6 +122,10 @@ export interface PoolAppCounts {
   readable: number;
   noReader: number;
   noStaticKey: number;
+  /** Key 有，但它所在的鉴权形状池里带不了（claude 的 x-api-key 那种、跨家网关） */
+  keyShapeNotPortable: number;
+  /** 有凭据但没有可搬的地址（Bedrock / Vertex 那类） */
+  noAddress: number;
   unknownWire: number;
   brokenDialect: number;
 }

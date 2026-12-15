@@ -49,7 +49,9 @@
         "noReader": "We cannot read this agent's dialect yet (we don't guess)",
         "noStaticKey": "No static key to carry over (OAuth / key helper / cloud credentials)",
         "unknownWire": "The protocol written in this row isn't one we know",
-        "brokenDialect": "This row's own configuration cannot be parsed"
+        "brokenDialect": "This row's own configuration cannot be parsed",
+        "noAddress": "This row has no address we can carry over (Bedrock / Vertex style rows address by region plus credential, which the pool cannot hold yet)",
+        "keyShape": "This credential sits in an auth shape the pool cannot carry (x-api-key style, or a cross-vendor gateway key) — adopting it would change the request header, so it is left out"
       },
       "official": {
         "seedId": "built-in official provider",

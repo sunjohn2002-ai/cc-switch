@@ -146,6 +146,16 @@ jobs:
       - name: Format check
         run: cargo fmt --manifest-path src-tauri/Cargo.toml --all --check
 
+      # **这条不是冗余的**，它是今晚踩过的那个洞：下面那行 Clippy 带 `--all-targets`，
+      # 于是 `cfg(test)` 是开的；`cargo nextest --lib` 也一样。整套门禁里**没有任何一步
+      # 编译过"不带测试的 lib"**，而 `cargo build` 要的就是那个目标。
+      # 真踩出来的样子：`crate::database::is_official_account_card_id` 在
+      # `database/mod.rs` 的再导出写着 `#[cfg(test)]`，我们的 `inventory.rs` import 了它（2026-12-16 那批） → `cargo test --lib` 与 `clippy --all-targets` 全绿，
+      # `cargo clippy --lib`（不带 tests）直接 E0432。详见 DEV-PLAN §13.19。
+      # 只 `check` 不 `clippy -D warnings`：这条要抓的是"编不过"，不是上游代码的告警。
+      - name: Lib compiles without cfg(test)
+        run: cargo check --manifest-path src-tauri/Cargo.toml --lib
+
       - name: Clippy
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 

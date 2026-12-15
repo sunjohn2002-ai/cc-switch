@@ -123,7 +123,12 @@ pub(crate) fn parse_json_or_empty(raw: Option<String>) -> Value {
 ///
 /// 为什么费这个劲：以前这些默认值是 `project.rs` 手抄的第六份副本，上游改了不会有人
 /// 知道——而"投影行与原版同形"（I-10 / D-7）恰恰要求默认值也是原版那一份。
-pub fn model_for(entry: &PoolEntry, override_json: &Value, app_id: &str, tier: Option<&str>) -> String {
+pub fn model_for(
+    entry: &PoolEntry,
+    override_json: &Value,
+    app_id: &str,
+    tier: Option<&str>,
+) -> String {
     if let Some(value) = take_str(override_json, tier.unwrap_or("model")) {
         return value;
     }
@@ -438,14 +443,30 @@ mod tests {
         let mut with_meta = base.clone();
         with_meta.meta = serde_json::json!({ "model": "adopted-name" });
 
-        let override_json = serde_json::json!({ "model": "override-name", "haikuModel": "small-one" });
+        let override_json =
+            serde_json::json!({ "model": "override-name", "haikuModel": "small-one" });
 
-        assert_eq!(model_for(&base, &serde_json::json!({}), "claude", None), "claude-sonnet-4-20250514");
-        assert_eq!(model_for(&with_meta, &serde_json::json!({}), "claude", None), "adopted-name");
-        assert_eq!(model_for(&with_meta, &override_json, "claude", None), "override-name");
+        assert_eq!(
+            model_for(&base, &serde_json::json!({}), "claude", None),
+            "claude-sonnet-4-20250514"
+        );
+        assert_eq!(
+            model_for(&with_meta, &serde_json::json!({}), "claude", None),
+            "adopted-name"
+        );
+        assert_eq!(
+            model_for(&with_meta, &override_json, "claude", None),
+            "override-name"
+        );
         // 档位单独填了用档位，没填跟着本行模型名（与上游 to_claude_provider 一致）
-        assert_eq!(model_for(&with_meta, &override_json, "claude", Some("haikuModel")), "small-one");
-        assert_eq!(model_for(&with_meta, &override_json, "claude", Some("opusModel")), "override-name");
+        assert_eq!(
+            model_for(&with_meta, &override_json, "claude", Some("haikuModel")),
+            "small-one"
+        );
+        assert_eq!(
+            model_for(&with_meta, &override_json, "claude", Some("opusModel")),
+            "override-name"
+        );
         // 没有读取器的家：兜底是空串，调用方本来就不会走到它（decide 先挡住）
         assert_eq!(fallback_default_model("kimi"), "");
     }

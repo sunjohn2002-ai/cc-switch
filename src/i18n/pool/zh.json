@@ -40,7 +40,9 @@
         "noReader": "这家 agent 的方言我们还读不出来（不猜）",
         "noStaticKey": "这一行没有能搬走的静态 Key（OAuth / 取 Key 命令 / 云厂商凭据）",
         "unknownWire": "这一行写的协议我们认不出",
-        "brokenDialect": "这一行的配置本身解析不了"
+        "brokenDialect": "这一行的配置本身解析不了",
+        "noAddress": "这一行没有可搬走的地址（Bedrock / Vertex 那类靠地域 + 凭据的形状，今天的池装不下）",
+        "keyShape": "这把 Key 用的鉴权形状池里带不了（x-api-key 那种，或跨家网关的 Key）——收进池会换掉请求头，所以先不收"
       },
       "official": {
         "seedId": "官方内置供应商",

@@ -395,8 +395,9 @@ pub struct AdoptInput {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Adopted {
-    /// 新建了池条目
-    Created(PoolEntry),
+    /// 新建了池条目。装箱是为了让这个枚举保持小：`Already` 那一支只有一个 String，
+    /// 不装的话每个 `Adopted` 都按 `PoolEntry` 的体积算（clippy::large_enum_variant）。
+    Created(Box<PoolEntry>),
     /// 这条源行以前就收拢过了，返回当时那条的 id
     Already { pool_id: String },
 }
@@ -460,7 +461,7 @@ pub fn adopt_entry(conn: &Connection, input: AdoptInput) -> Result<Adopted, AppE
         ],
     )
     .map_err(|e| AppError::Database(e.to_string()))?;
-    Ok(Adopted::Created(entry))
+    Ok(Adopted::Created(Box::new(entry)))
 }
 
 /// 按来源查一条池条目（幂等判据；`source_key` 上有唯一索引）。

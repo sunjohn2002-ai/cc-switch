@@ -276,9 +276,7 @@ pub async fn pool_inventory(state: State<'_, AppState>) -> Result<Inventory, Str
 /// 第一次调用会写一把 Key 指纹用的盐（`settings.pool.key_salt`），这是它必须在
 /// 闸门后面的另一个理由。
 #[tauri::command]
-pub async fn pool_scan_providers(
-    state: State<'_, AppState>,
-) -> Result<ScanReport, String> {
+pub async fn pool_scan_providers(state: State<'_, AppState>) -> Result<ScanReport, String> {
     write_gate(enabled(&state))?;
     let conn = conn_of(&state);
     schema::ensure(&conn).map_err(err_text)?;
@@ -407,10 +405,7 @@ mod tests {
             let rest = &body[start..];
             let end = rest.find("\n}").expect("函数结束");
             let fn_body = &rest[..end];
-            assert!(
-                !fn_body.contains("write_gate"),
-                "{name} 自己不能被开关挡住"
-            );
+            assert!(!fn_body.contains("write_gate"), "{name} 自己不能被开关挡住");
         }
     }
 

@@ -30,7 +30,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::app_config::AppType;
-use crate::database::{is_official_account_card_id, is_official_seed_id};
+use crate::database::{is_official_seed_id, OFFICIAL_ACCOUNT_CARD_INFIX};
 use crate::error::AppError;
 use crate::provider::Provider;
 use crate::services::provider::official_account_cards::is_official_for_app;
@@ -116,6 +116,10 @@ pub struct AppCounts {
     pub readable: i64,
     pub no_reader: i64,
     pub no_static_key: i64,
+    /// Key 有，但它所在的鉴权形状池里带不了（claude 的 `x-api-key` 那种、跨家网关）
+    pub key_shape_not_portable: i64,
+    /// 有凭据但没有可搬的地址（Bedrock / Vertex 那类）
+    pub no_address: i64,
     pub unknown_wire: i64,
     pub broken_dialect: i64,
 }
@@ -242,6 +246,25 @@ fn classify(app_type: &AppType, provider: &Provider) -> Verdict {
 }
 
 /// 官方判据的**并**，逐条报出第一条命中的规则。全部 import 自上游，不在这里抄 id 字符串。
+/// 上游那份同名的判定我们**在生产代码里拿不到**：`dao::providers_seed` 模块是私有的，
+/// 而 `database/mod.rs` 给它的再导出写着 `#[cfg(test)]`（`is_official_account_card_id`
+/// 那一行）。只从 `cargo test --lib` 编译时它存在，只从 `cargo build` 编译时它不存在——
+/// 我们第一版就是这么漏过去的（`clippy --lib --tests` 带 cfg(test)，看不见这个洞）。
+///
+/// 所以这里用**两块导出的料**把它复原：中缀是上游导出的常量，app 前缀来自
+/// [`AppType::all()`] 登记表，一个字符串都没手敲。**范围比上游略宽**：上游只认它那
+/// 四家的卡片 id，我们认登记表里所有家——宽出来的方向是"多排除"，而排除是安全方向
+/// （宁可不收，不可误收官方订阅卡），再加上"后缀必须是 16 位十六进制"这一条硬约束，
+/// 误伤的代价需要一个用户自己把 id 填成 `xxx-official-acct-0123456789abcdef`。
+fn is_official_account_card_id(id: &str) -> bool {
+    AppType::all().any(|app| {
+        let prefix = format!("{}{}", app.as_str(), OFFICIAL_ACCOUNT_CARD_INFIX);
+        id.strip_prefix(&prefix).is_some_and(|rest| {
+            rest.len() == 16 && rest.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+    })
+}
+
 fn official_rule(app_type: &AppType, provider: &Provider) -> Option<OfficialRule> {
     if is_official_seed_id(&provider.id) {
         return Some(OfficialRule::SeedId);
@@ -281,6 +304,8 @@ pub fn inventory(conn: &Connection) -> Result<Inventory, AppError> {
                     readable: 0,
                     no_reader: 0,
                     no_static_key: 0,
+                    key_shape_not_portable: 0,
+                    no_address: 0,
                     unknown_wire: 0,
                     broken_dialect: 0,
                 });
@@ -311,6 +336,8 @@ pub fn inventory(conn: &Connection) -> Result<Inventory, AppError> {
                 let slot = match refusal {
                     Refusal::NoReader => &mut counts.no_reader,
                     Refusal::NoStaticKey => &mut counts.no_static_key,
+                    Refusal::KeyShapeNotPortable => &mut counts.key_shape_not_portable,
+                    Refusal::NoAddress => &mut counts.no_address,
                     Refusal::UnknownWire => &mut counts.unknown_wire,
                     Refusal::BrokenDialect => &mut counts.broken_dialect,
                 };
@@ -410,9 +437,10 @@ pub fn scan(conn: &Connection) -> Result<ScanReport, AppError> {
                     key_hash: key_hash(&salt, &draft.api_key),
                     lost: draft.lost.clone(),
                 };
-                match groups.iter_mut().find(|g| {
-                    g.address == address_key(&draft.base_url) && g.wire == draft.wire
-                }) {
+                match groups
+                    .iter_mut()
+                    .find(|g| g.address == address_key(&draft.base_url) && g.wire == draft.wire)
+                {
                     Some(group) => group.candidates.push(candidate),
                     None => groups.push(CandidateGroup {
                         address: address_key(&draft.base_url),
@@ -450,13 +478,19 @@ pub fn scan(conn: &Connection) -> Result<ScanReport, AppError> {
             .collect();
         group.key_conflict = distinct.len() > 1;
     }
-    groups.sort_by(|a, b| a.address.cmp(&b.address).then(a.wire.as_str().cmp(b.wire.as_str())));
+    groups.sort_by(|a, b| {
+        a.address
+            .cmp(&b.address)
+            .then(a.wire.as_str().cmp(b.wire.as_str()))
+    });
 
     Ok(ScanReport { groups, skipped })
 }
 
 /// 已经收拢过的源行（用于幂等：再点一次"重新扫描"不会长出第二批同样的条目）。
-pub fn adopted_source_keys(conn: &Connection) -> Result<std::collections::HashSet<String>, AppError> {
+pub fn adopted_source_keys(
+    conn: &Connection,
+) -> Result<std::collections::HashSet<String>, AppError> {
     let mut stmt = conn
         .prepare("SELECT source_key FROM provider_pool WHERE source_key IS NOT NULL")
         .map_err(|e| AppError::Database(format!("source_key read failed: {e}")))?;
@@ -569,7 +603,6 @@ fn write_setting(conn: &Connection, key: &str, value: &str) -> Result<(), AppErr
     Ok(())
 }
 
-
 /// 一次收拢的逐条结果（报告形状与扇出报告同一风格：**逐条，不返回 bool**）。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -600,11 +633,7 @@ pub struct AdoptReport {
 /// **Key 在这里重新从源行读一次**，前端从头到尾只见过掩码与指纹（A-5）。
 /// 收拢只做一件事：建 `provider_pool` 行。不指派（FR-1）、不动 `providers`
 /// 一个字节（§4.11 规矩 1）、不碰生效文件（I-3 因此完全不参与这一步）。
-pub fn adopt(
-    conn: &Connection,
-    source_keys: &[String],
-    at: i64,
-) -> Result<AdoptReport, AppError> {
+pub fn adopt(conn: &Connection, source_keys: &[String], at: i64) -> Result<AdoptReport, AppError> {
     let rows = scan_rows(conn)?;
     let mut report = AdoptReport {
         created: Vec::new(),
@@ -615,7 +644,8 @@ pub fn adopt(
     for source_key in source_keys {
         let wanted = source_key.trim();
         let found = rows.iter().find(|row| {
-            row.verdict == Verdict::Adoptable && format!("{}:{}", row.app_id, row.provider.id) == wanted
+            row.verdict == Verdict::Adoptable
+                && format!("{}:{}", row.app_id, row.provider.id) == wanted
         });
         let Some(row) = found else {
             // 源行没了、或者不再可收拢（用户在原版里删了它 / 改成了官方卡）。
@@ -697,7 +727,14 @@ mod tests {
         conn
     }
 
-    fn insert(conn: &Connection, app: &str, id: &str, name: &str, settings: serde_json::Value, category: Option<&str>) {
+    fn insert(
+        conn: &Connection,
+        app: &str,
+        id: &str,
+        name: &str,
+        settings: serde_json::Value,
+        category: Option<&str>,
+    ) {
         conn.execute(
             "INSERT INTO providers (app_type, id, name, settings_config, category) VALUES (?1,?2,?3,?4,?5)",
             params![app, id, name, settings.to_string(), category],
@@ -713,10 +750,24 @@ mod tests {
     fn inventory_counts_are_split_by_verdict() {
         let conn = conn_with_upstream();
         // 两条同地址同协议 → 1 组疑似重复
-        insert(&conn, "claude", "one", "一号", claude_row(URL, KEY), Some("custom"));
+        insert(
+            &conn,
+            "claude",
+            "one",
+            "一号",
+            claude_row(URL, KEY),
+            Some("custom"),
+        );
         insert(&conn, "claude", "two", "二号", claude_row(URL, KEY), None);
         // 我们的投影行
-        insert(&conn, "claude", "pool-abc", "投影", claude_row(URL, KEY), None);
+        insert(
+            &conn,
+            "claude",
+            "pool-abc",
+            "投影",
+            claude_row(URL, KEY),
+            None,
+        );
         // 官方种子
         insert(
             &conn,
@@ -741,6 +792,43 @@ mod tests {
         let kimi = view.per_app.iter().find(|c| c.app_id == "kimi").unwrap();
         assert_eq!(kimi.no_reader, 1);
         assert_eq!(kimi.readable, 0);
+    }
+
+    /**
+     * 两个新理由码要各自有格子。真库实测这台机器 32 行里就有 2 行的凭据躺在
+     * `ANTHROPIC_API_KEY` 里（DEV-PLAN §13.19），把它们混进"没有静态 Key"会让
+     * 界面说一句假话——那两行明明填着 Key。这条测试也顺手证明两个码在**数据路径**
+     * 上可达，不只是 codec 的单测里能构造出来。
+     */
+    #[test]
+    fn the_two_new_refusals_get_their_own_buckets() {
+        let conn = conn_with_upstream();
+        insert(
+            &conn,
+            "claude",
+            "shape",
+            "形状不带走",
+            json!({ "env": { "ANTHROPIC_BASE_URL": URL, "ANTHROPIC_API_KEY": KEY } }),
+            None,
+        );
+        insert(
+            &conn,
+            "claude",
+            "noaddr",
+            "没有地址",
+            json!({ "env": { "ANTHROPIC_AUTH_TOKEN": KEY } }),
+            None,
+        );
+
+        let view = inventory(&conn).unwrap();
+        let claude = view.per_app.iter().find(|c| c.app_id == "claude").unwrap();
+        assert_eq!(claude.key_shape_not_portable, 1);
+        assert_eq!(claude.no_address, 1);
+        assert_eq!(claude.readable, 0);
+        assert_eq!(view.readable_rows, 0);
+        assert_eq!(view.unreadable_rows, 2);
+        // 两条都不许进候选组：没有可搬的事实就没有"同一家"可言
+        assert_eq!(view.same_address_groups, 0);
     }
 
     /// 计数命令必须是纯读：`inventory` 跑完 settings 还是空的；只有 `scan`
@@ -781,7 +869,14 @@ mod tests {
         let conn = conn_with_upstream();
         // 同地址同协议两条 → 一组
         insert(&conn, "claude", "a", "A", claude_row(URL, KEY), None);
-        insert(&conn, "claude", "b", "B", claude_row("https://192.0.2.10/v1/", KEY), None);
+        insert(
+            &conn,
+            "claude",
+            "b",
+            "B",
+            claude_row("https://192.0.2.10/v1/", KEY),
+            None,
+        );
         // 同地址不同协议 → 另一组（不合并）
         insert(
             &conn,
@@ -804,8 +899,7 @@ mod tests {
             .unwrap();
         assert_eq!(anthropic.candidates.len(), 2);
         assert_eq!(
-            anthropic.candidates[0].key_hash,
-            anthropic.candidates[1].key_hash,
+            anthropic.candidates[0].key_hash, anthropic.candidates[1].key_hash,
             "同一把 Key 的指纹要相等，界面才敢说'一致'"
         );
         assert!(!anthropic.key_conflict);
@@ -891,7 +985,14 @@ mod tests {
             Some("official"),
         );
         // 只有 category 可依据的家：必须精确报 OFFICIAL_CATEGORY
-        insert(&conn, "kimi", "card-2", "Kimi 官方", json!({}), Some("official"));
+        insert(
+            &conn,
+            "kimi",
+            "card-2",
+            "Kimi 官方",
+            json!({}),
+            Some("official"),
+        );
         // 种子 id：精确报 OFFICIAL_SEED_ID
         insert(
             &conn,
@@ -915,7 +1016,10 @@ mod tests {
             by_id["card-1"]
         );
         assert_eq!(by_id["card-2"], "OFFICIAL_CATEGORY");
-        assert_eq!(by_id[crate::database::CODEX_OFFICIAL_PROVIDER_ID], "OFFICIAL_SEED_ID");
+        assert_eq!(
+            by_id[crate::database::CODEX_OFFICIAL_PROVIDER_ID],
+            "OFFICIAL_SEED_ID"
+        );
         // 候选里一条官方卡都不许有
         assert!(report.groups.iter().all(|g| g.candidates.is_empty()));
     }
@@ -945,7 +1049,11 @@ mod tests {
         // 再写一次是覆盖，不是新增一行（settings 是 UPSERT）
         mark_onboarded(&conn, 1700000001).unwrap();
         let rows: i64 = conn
-            .query_row("SELECT COUNT(*) FROM settings WHERE key = ?1", params![ONBOARDED_KEY], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM settings WHERE key = ?1",
+                params![ONBOARDED_KEY],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(rows, 1);
     }
@@ -978,7 +1086,14 @@ mod tests {
     fn adopt_creates_pool_rows_and_leaves_the_source_rows_untouched() {
         let conn = conn_with_upstream();
         insert(&conn, "claude", "a", "A", claude_row(URL, KEY), None);
-        insert(&conn, "claude", "b", "B", claude_row("https://198.51.100.9/v1", KEY), None);
+        insert(
+            &conn,
+            "claude",
+            "b",
+            "B",
+            claude_row("https://198.51.100.9/v1", KEY),
+            None,
+        );
         insert(&conn, "kimi", "k", "没读取器", json!({}), None);
         let before = snapshot(&conn);
 

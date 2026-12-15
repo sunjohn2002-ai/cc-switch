@@ -83,6 +83,8 @@
 | FR-15 | **跨安装读取**（外来 `cc-switch.db`）：只读、版本门、列交集 | 同上 · 受 D-5 门 | 只读 flag + 先拷副本；`user_version` 更高就拒绝；外来 `settings` 里的路径类键一律不采用 |
 | FR-16 | **各方言抽成一份统一语言（IR），指派时自动翻回该 agent 的方言** | 用户追加需求 · [§4.12](#412-provider-方言的统一表示与双向翻译ir--codec--a-canonical-form-for-provider-dialects-and-translating-both-ways) | 每 agent 一个 codec（`parse` / `render` / `grade`）；`parse(render(ir)) == ir`；render 交上游 `*Projection` + patch 引擎，不渲染整文件；`owns ⊆ 上游 floor` 守卫绿 |
 | FR-17 | **方言无损**：IR 不建模的键原样保留；损失按字段声明、可计算 | 同上 | `render(parse(row))` 在我方键上逐字节相等、非我方键一字节不变；门禁是字段级（`FIELD_NOT_RENDERABLE`）而非整模板；"会丢什么"由 grade 生成 |
+| FR-18 | **首次运行把原版所有方言收拢成去重并集**（逐字段合并、冲突显式、要人点） | 用户追加需求 · [§4.13](#413-首次运行的收拢迁移与和原版同形这条兼容不变量--first-run-consolidation-and-the-byte-shaped-like-upstream-invariant) | 关闭态就能看见计数（无凭据）；官方种子/订阅卡被扣掉；默认全不勾；有未决冲突的组不给提交；只建池行，不动 `providers` |
+| FR-19 | **与原版同形**：投影行与生效文件的字节形态 = 原版自己写出来的形态；两族语义分别呈现 | 同上 | 同一 IR 经我们 vs 经上游构造器逐字节相等（golden）；投影行只经 `sync_current_to_live` 落盘；累加式永不报 `◌` |
 
 ### 关键验收场景（Given / When / Then）
 
@@ -151,6 +153,32 @@ AC-14.2 Given 预览里勾了 2 行、其中 1 行与池里已有条目同 URL+�
 AC-15.1 Given 外来 cc-switch.db 的 user_version 高于本程序的 SCHEMA_VERSION
         When   读它
         Then   拒绝并说明版本差，不猜形状；文件本身一个字节未写（打开前先拷副本）
+
+AC-18.1 Given 一台装着原版的机器：claude 2 行 + codex 1 行 + gemini 1 行同 URL 同 Key，
+        │     另有 1 行同域不同协议，另有 3 张官方种子/订阅卡
+        When   首次启动 fork（池未启用、我们的表还不存在）
+        Then   关闭态的右栏说明板就报"4 家供应商 · 1 组疑似重复"，官方那 3 张被扣掉且不计数
+        And    这一次读取不写任何字节（无建表、无 settings 写入、无备份）
+        When   用户点［启用并收拢］
+        Then   先 create_db_backup，再进预览；确认后才建 provider_pool 行
+        And    那 3 行合并成 1 条池条目（headers 来自 claude 行、reasoningEffort 来自 codex 行、备用地址来自 provider_endpoints）
+        And    providers 全部行前后逐字节不变；再点一次"重新扫描"不产生第二批（幂等）
+
+AC-18.2 Given 同一组里有两行 Key 不同（同 URL、不同 Key）
+        When   打开预览
+        Then   该字段列为冲突并给出两个候选与各自来源（"来自 claude 的 X 行 / 来自 codex 的 Y 行"），Key 只显示掩码
+        And    未做选择的冲突组其复选框禁用——不存在"我们替你选了一个"
+
+AC-19.1 Given 同一条 IR 条目
+        When   分别经我们的 render 与经上游构造器（ClaudeProjection + store_into_row / to_codex_provider）产出方言行
+        Then   两份 JSON 逐字节相等（golden 夹具，三家各一条）
+        And    project.rs 里搜不到任何字面模型默认值（守卫测试）
+
+AC-19.2 Given 一个累加式 agent（AppSpec.additive = true）
+        When   把一条池条目指派给它
+        Then   该 agent 的文件里立刻出现这一条，扇出报告不出现 ◌"切换时生效"（这一族没有这个态）
+        When   收回
+        Then   走该家自己的 remove_*_provider_from_live，文件里那一根被拔掉，池条目保留（FR-6）
 ```
 
 **AC-13.2 的一个待核实项（登记为 T-24b）**：删掉的若是某 agent 的**当前项**，上游今天对它的 live 配置文件做什么？上游 `delete_provider` → `ProviderService::delete`（[provider.rs:181](../src-tauri/src/commands/provider.rs#L181) → [mod.rs:7478](../src-tauri/src/services/provider/mod.rs#L7478)）先取 `lock_native_provider_operations` 再走 `delete_inner`，其分支按 agent 分叉（Pi / Dsh / Copilot…），我没有逐支读完。确认删除的既有级联形态是 `delete_universal`（[mod.rs:9393-9405](../src-tauri/src/services/provider/mod.rs#L9393-L9405)）：删统一供应商时顺带删掉为各 agent 生成的子供应商行，但**错误被 `let _ =` 吞掉**——那是级联的形态参考，不是可照抄的实现（我们的扇出失败必须可见，NFR-3）。确认文案的具体措辞等 T-24b 的结论再定稿。
@@ -630,6 +658,65 @@ pool_scan_external(path)   -> Vec<ReadRow>    // S3，依赖 D-5
 
 **English:** the dialects live in three places (the free-form `settings_config` per `(id, app_type)`; the agent's own config file, which for the 13 accumulative agents is the *only* place other providers exist; plus `meta` / `provider_endpoints` / `provider_health` / the `universal_providers` blob), but knowledge about them is copied across **six** places — upstream's floor list, its five `*Projection` modules (which already do read, write-file and write-row), the per-agent editor and proxy-direct modules, ~15 frontend form sets, and two of our own (`native_wires`, `project.rs`'s match). Inconsistent copies do not fail: `decide` can say "assignable" while `project` says "no template" while the router says "no key". The design is a two-level translation with the semantic IR **above** upstream's projection layer, not beside it: `parse` (which is exactly §4.11's reader — one module per agent, not two implementations) and `render` producing the agent's existing `*Projection`, so the byte-touching half stays entirely upstream's order-preserving patch engine that "errors instead of starting from an empty document". The IR's first field set covers identity, endpoint + candidate URLs, auth **scheme** (bearer / x-api-key / x-goog-api-key / OAuth token / apiKeyHelper / Bedrock / Vertex ADC, plus region, project, credentials path — the two cloud dialects need them), model **roles**, headers, known compat switches, the four orphan columns found in the real database, display, routing intent and provenance — with an entry bar (a field enters only if ≥2 dialects express it and each mapping has an evidence line in the repo) so the IR never becomes a second `settings_config`. What the IR does not model is not lost: unmodelled native keys stay in an **envelope** (`provider_dialect.patch_json`, keyed by `KeyPath`; codex's TOML-in-a-string is patched with `live::patch::toml`, never re-emitted with `format!`), laid back down before the IR is stamped on top. Each codec grades every IR field `Owns / Preserves / Loses`, and that grade replaces the blanket "no template → refuse" with a **field-level** gate (`FIELD_NOT_RENDERABLE`): an agent is blocked only when a *populated* field is genuinely unrepresentable — which is why codex can be assigned today, since `web_search` and `model_context_window` are `Preserves`, not `Loses`. The same grade generates the reader's "what you will lose" list instead of hand-written copy, and the six copies collapse into one registry that `decide`, `project`, the reader and the loss list all read: **when upstream renames a field, one guard goes red instead of three copies silently drifting.** The drift fingerprint moves onto the projection itself (`sha256` of the canonical `Projection::of(row)`), so "what we would overwrite" and "what we own" share one definition. Two acceptance bars, not one: `parse(render(ir)) == ir`, and `render(parse(row))` byte-identical **on owned keys** with every foreign key untouched — the second is what the user actually experiences. Ownership is checked by importing upstream's own predicates (`owns ⊆ floor`) rather than mirroring the list, and the failure direction is the safe one, in upstream's own words: a key we miss is treated as a user key and preserved.
 
+### 4.13 首次运行的收拢迁移，与「和原版同形」这条兼容不变量 / First-run consolidation, and the "byte-shaped like upstream" invariant
+
+**中文**
+
+需求三件：**首次安装把原版所有方言提出来 → 并成一个去重的统一语言并集 → 并集里的条目指派给某 agent 时翻成该族方言、写进原版写的那个文件**。第三件最硬，它其实是在要求一条兼容不变量，我把它单独写死（E 段）。
+
+**A. 「所有方言」的范围**（今天没有任何一份清单把这几样盘在一起）
+
+| 来源 | 提取时要注意 |
+| --- | --- |
+| `providers` 全部 19 家的行 | **先扣掉官方种子与订阅卡**：[`providers_seed.rs`](../src-tauri/src/database/dao/providers_seed.rs) 的 `claude-desktop-official` / `codex-official` / `grokbuild-official`、`-official-acct-` 中缀与 `OFFICIAL_ACCOUNT_CARD_APPS`（`pub(crate)`，同 crate 可直接 import）。§4.6 早就定了"官方订阅卡不入池"，而本机那 32 行里**就混着它们**——不扣，首次迁移第一批就惹恼用户 |
+| `settings.universal_providers` 那坨 JSON | 无损，直接用（§13.17） |
+| `provider_endpoints` | 候选地址（本机 14 行），并进 `endpoint[]` |
+| **累加式 13 家 agent 文件里、库里没有的条目** | 这些"原版知道、库里没有"。反向导入的现成方向是 `import_opencode_providers_from_live` / `import_openclaw_providers_from_live` / `import_hermes_providers_from_live` / `import_claude_desktop_providers_from_claude` —— **复用它们的方向与去重语义**，别新写一套 |
+
+两族的判据不用手抄清单：[`AppSpec.additive`](../src-tauri/src/app_config.rs#L358) 就是注册表里的那一位（实测逐条读过：6 家 `false` = claude / claude-desktop / codex / gemini / grokbuild / agy，13 家 `true` = opencode / openclaw / hermes / pi / mcode / kimi / dsh / omp / copilot / codebuddy / workbuddy / zcode / qoder）。`decide` 与 codec 都读它，别再抄第四份家族表。
+
+**B. 「并集」两个字的真语义 = 逐字段合并 + 冲突显式化，不是"挑一行当代表"**
+
+- **确定性重复**：`normalize(base_url) + wire + keyHash 相等` → 自动成组（**仍要人确认**，FR-8 默认不勾）。
+- **强提示**：同注册域、不同 path 或不同协议 → 标"可能同一家"，**永不自动合并**，逐组确认。
+- **展示归组**：前端 `PRESET_FAMILIES` 只当**标签**用。上游注释明写"只是显示用的分组，不影响请求和 `category`"，而且稀疏（只给一家多版本的打）—— **不许当合并信号**。
+- **并集是逐字段的**：claude 行贡献 headers、codex 行贡献 `reasoningEffort`、gemini 行贡献 Key、`provider_endpoints` 贡献备用地址。**同一字段出现两个不同值 = 冲突**，预览里逐字段摆出候选让人选，**不 last-write-wins**（与 §4.3"两个出口都摆在人面前，不猜意图"同一条纪律）。
+- **keyHash 怎么算**：`sha256(salt + key)`，盐每安装随机生成、存我们自己的 `settings` 命名空间；比较只在 Rust 侧做，预览只显示截断位（A-5：明文 Key 不进前端、不进日志）。
+- 诚实的前提：**没有任何跨 agent 的厂商身份**——DB 没有、preset family 是显示用且稀疏、`UniversalProvider` 是一张卡而不是身份。所以"同一家"是**推导**出来的，推导就必须保守、可确认、可撤销。
+
+**C. 首次运行怎么触发（不碰启动路径）**
+
+§13.5 那条"建表不在启动路径上"要保住，所以不新增 `setup` 钩子、`lib.rs` 一行不加：
+
+1. 新增一条**不受 kill switch 挡的只读计数**命令 `pool_inventory`：只回"每家多少行、几组疑似重复、扣掉几个官方卡"，**不含任何 Key / URL 明文**。理由与 `pool_status` 不受挡同一条：**开关要画得出来，就得先有东西可问**。
+2. 右栏**关闭态那块说明板**就是首次运行的落地页：`检测到 N 家原版供应商 · M 组疑似重复 →［启用并收拢］`。一次点击 = `pool_set_enabled(true)` + `pool_scan_providers()` → 预览。
+3. 幂等标记写 `settings.downstream_onboarded_at`（自有命名空间，不占上游梯子）。做完不再自动重跑，要重跑走显式的"重新扫描"。
+4. 写之前 `create_db_backup`（FR-8）；**只建 `provider_pool` 行，`providers` 一行都不动**（§4.11 规矩 1）。
+
+**D. 指派时写进"原版的文件"——两族的两条路已经存在，我们不重写**
+
+`sync_current_to_live` 按 `AppSpec.additive` 分发（[mod.rs:8305-8318](../src-tauri/src/services/provider/mod.rs#L8305)）：切换式经 `live::engine` + 保序补丁，累加式经 [`sync_additive_app_to_live`](../src-tauri/src/services/provider/live.rs#L911) → 每家自己的 writer（opencode.json、`models.yml`、CodeBuddy 的 `models.json`…）。
+
+> **这次收紧出来的新发现**：[`sync_all_providers_to_live`](../src-tauri/src/services/provider/live.rs#L861) 对累加式 app 是**把该 app 每一行都写进那个文件**（只有 `meta.live_config_managed == false` 能豁免）。也就是说对那 13 家，**行存在 = 已经在 agent 的文件里**，根本没有"等切换时再生效"这一态。我们今天那套 `⌁/◌/⚠/✗` 是照切换式画的 —— `ApplyState` 与 T-36 那串求和判据都必须按家族分岔（T-66）。累加式的"收回"要靠该家自己的 `remove_*_provider_from_live`，也不是 `is_current` 那套。
+
+**E. 兼容不变量（建议登记为 I-10；未登记前先在本文与 AC 里生效）**
+
+> **投影产物必须与原版写出的东西同形**：`providers` 行的方言形状、生效文件里被改的键、所有权边界，都要和原版自己写的一致。原版 UI 看见我们的投影行时，应该只当它是普通供应商。
+
+三条落地：
+
+1. 投影行的方言 JSON 由**上游自己的构造器**产出：claude 用 `ClaudeProjection` + [`store_into_row`](../src-tauri/src/live/project/claude.rs#L267)，统一卡形状用 `to_claude_provider` / `to_codex_provider` / `to_gemini_provider`，新建条目以该家 preset 模板为底。**我们 `project.rs` 今天手抄了 `claude-sonnet-4-20250514` 这类默认值——那是又一份会漂的副本**，改成调用。
+2. 落盘只有 `sync_current_to_live` 一个出口（I-3，已成立）：文件的字节由上游引擎决定，不由我们决定。
+3. 投影行 id 以 `pool-` 开头就是**给原版看的来源标记**（`providers.meta` 会被上游静默丢掉，§4.2）。
+
+**兼容是双向的门，代价要说白**：原版也看得见我们。用户在原版里改投影行 = 在我们背后手改 → 漂移检测（§4.3）接得住；在原版里删投影行 = 行不存在 → 按现有第四态直接重写。§13.17 那条（原版做的整库镜像会换掉我们两张表）是这条不变量**管不到**的部分：同形只保证"它能读懂我们"，不保证"它会替我们留着"。新增不变量要走 §10 的书面理由 + 冲突估算 → 登记为 **D-7** 请人点头。
+
+**F. 任务**：T-60..T-67 连同各自的 DoD 登记在 [§5 WBS 的 **M5b** 块](#5-工作分解-wbs--work-breakdown)（合计约 11 人日，全部落在自有文件，**不花受控触点**）。其中 T-65 与 T-67 是一对：先把默认值改为调用上游构造器，再用 golden 测试把"与原版同形"钉住——只做一个就等于没做。
+
+**G. 不做**：不在首次运行时自动启用池（要人点）；不在首次运行时删任何源行；**不把投影行的 id 改成与源行相同来"去重"**（会撞掉"投影关系可推导"这条 I-2 的根）；不给累加式做"行存在但先不写文件"的私货开关（`live_config_managed` 那格留给上游自己的语义）。
+
+**English:** the first run has to read *everything* the original knows, and "everything" is a list nobody has ever written down in one place: the `providers` rows across all 19 agents — **minus the seeded official cards and subscription cards** (`claude-desktop-official`, `codex-official`, `grokbuild-official`, the `-official-acct-` infix and `OFFICIAL_ACCOUNT_CARD_APPS`, all `pub(crate)` so we import them instead of re-typing; the 32 rows measured on this machine include them, and pooling an official subscription card on the very first screen would be the fastest way to annoy someone) — the `universal_providers` blob, the `provider_endpoints` candidates, and for the 13 additive agents the entries that exist **only in the agent's own file**, which upstream already knows how to pull in via its `import_*_providers_from_live` commands. The two families are not a hand-typed list either: `AppSpec.additive` is the registry bit (6 false, 13 true, read spec by spec), and a fourth family table would be exactly the kind of copy this section exists to delete. "Deduplicated union" means **field-level merge with explicit conflicts**, not "pick a representative row": a claude row contributes headers, a codex row contributes `reasoningEffort`, a gemini row contributes the key, `provider_endpoints` contributes spares — and where one field carries two different values the preview shows both candidates and the human picks, never last-write-wins. Certainty tier: normalized URL + wire + salted `keyHash` equality (compared in Rust; the browser only ever sees a truncated digest, per A-5). Hint tier: same registrable domain, never auto-merged. Cosmetic tier: `PRESET_FAMILIES`, which upstream's own comment calls display-only and which we forbid as a merge signal. There is **no cross-agent vendor identity anywhere** in the data model, so sameness is derived — and a derivation has to be conservative, confirmable and reversible. Triggering stays off the startup path: no `setup` hook, no new `lib.rs` line. One ungated read-only count command (`pool_inventory`, no keys, no URLs — ungated for the same reason `pool_status` is: the switch has to be drawable before anything is enabled) feeds the pool-off explanation card, which becomes the first-run page — *"N providers found from CC Switch · M likely-duplicate groups → [Enable and consolidate]"* — one click = enable + scan + preview, with `settings.downstream_onboarded_at` as the idempotency marker and `create_db_backup` before any write. Writing into the original's own files is already two existing paths dispatched on `AppSpec.additive`: the engine's order-preserving patch for switch-style agents, `sync_additive_app_to_live` into each vendor's own writer for additive ones. The finding that changes our UI is that `sync_all_providers_to_live` writes **every** row of an additive app (only `meta.live_config_managed == false` exempts one), so for those 13 agents a row existing **means** it is already in the agent's file — the `◌ waits-until-switch` state does not exist there, and `ApplyState` plus T-36's summing rule must fork by family (T-66). The request's third clause is really an invariant, written down as a candidate **I-10: projections must be byte-shaped like what upstream itself would write** — the row's dialect shape, the keys touched in the live file, the ownership boundary — enforced by three moves: build projected rows with **upstream's own constructors** (`ClaudeProjection` + `store_into_row`, `to_*_provider`, preset templates) instead of the defaults `project.rs` currently hand-copies (another copy that will drift), land them only through `sync_current_to_live` (I-3), and keep the `pool-` id prefix as the marker the original can read. The cost is stated plainly: compatibility is a two-way door — the original sees us too, so a user editing a projected row there is a hand-edit behind our back (the drift guard catches it) and deleting one is "row absent" (the existing fourth state rewrites it), while §13.17's whole-image-import hazard is exactly what this invariant **cannot** cover: being readable by upstream does not mean upstream will preserve our tables.
+
 ---
 
 ## 5. 工作分解 WBS / Work breakdown
@@ -686,6 +773,15 @@ pool_scan_external(path)   -> Vec<ReadRow>    // S3，依赖 D-5
 | T-55 | 漂移指纹改挂 `Projection::of(row)` | T-51 | 新增 | S | 0.5d | 用户键的手改**不**触发漂移；我方键的手改必触发（两条各一条测试） |
 | T-56 | 字段级门禁：`decide` 读 grade，新理由码 `FIELD_NOT_RENDERABLE` | T-50,T-51 | 新增 | M | 1d | codex 在 `web_search` 存在时仍可指派；`Loses` + 非空才拒；FR-4 的置灰文案覆盖新码 |
 | T-57 | 逐家扩面（累加式 13 家优先按用户实有数据排序） | T-51..T-54 | 新增 | 每家 M | 每家 1–2d | 一家一个 PR + 一份 golden 夹具；未登记的家继续显式 `Unsupported`（不猜） |
+| **M5b** | **首次运行收拢迁移 +「与原版同形」**（§4.13 / FR-18 / FR-19；全自有文件，不花受控触点） | | | | | |
+| T-60 | `pool_inventory`：不受挡的只读计数（无 Key / 无 URL 明文） | T-20 | 新增 | S | 0.5d | 关闭态也能问；返回值里没有任何凭据形状的东西 |
+| T-61 | 官方种子与订阅卡过滤（import `providers_seed` 常量，不复制字符串） | T-60 | 新增 | S | 0.5d | 那几个常量 + 中缀各一条测试；假库里官方卡不出现在候选中 |
+| **T-62** | **去重并集分组器**：`normalize+wire+keyHash` 成组、同域强提示、逐字段并集与冲突集 | T-44,T-51 | 新增 | L | 3d | AC-18.1 / AC-18.2；"family 只做标签"这一条有测试钉住 |
+| T-63 | 并集预览 UI：逐组默认不勾 + 逐字段冲突候选选择器 | T-62,T-30 | 新增 | L | 2.5d | 复用 AC-8.1"默认不勾、逐组确认"；有未决冲突的组不给提交 |
+| T-64 | 关闭态说明板 = 首次运行入口 + `downstream_onboarded_at` | T-60,T-30 | 新增 | M | 1d | 一次点击 = 启用 + 扫描；`lib.rs` 与启动序列零新增 |
+| **T-65** | 投影行改由上游构造器产出（`store_into_row` / `to_*_provider` / preset 模板），删掉手抄默认值 | T-51 | 新增（import 上游 `pub` 项） | M | 1.5d | AC-19.1 golden 绿；`project.rs` 里不再出现任何字面默认值 |
+| T-66 | 扇出报告分族：`ApplyState` 按 `AppSpec.additive` 出态；收回走 `remove_*_from_live` | T-24,T-51 | 新增 | M | 1d | 累加式永不报 `◌`（AC-19.2）；T-36 求和判据分族成立 |
+| T-67 | 「同形」守卫测试：同一 IR 经我们 vs 经上游构造器，逐字节相等 | T-65 | 新增 | M | 1d | 三家各一条 golden；上游构造器改了输出 → 我们红（这正是要的效果） |
 
 **English**
 
@@ -711,6 +807,7 @@ Only five tasks touch upstream files at all: T-20 (`lib.rs`), T-31 (`App.tsx`), 
 | **M3 右栏 UI** | P2 | AC-6.1 通过；rail 五态齐备；`⊕/⊖` 动作槽纯键盘可用（FR-12）；**中栏对池条目无任何删除入口（AC-13.1）**；扇出呈现与 T-24 返回一致；NFR-5 实测 P95 < 300 ms（含最坏 19 个 agent 的扇出） | **D-1 未定则 M3 不启动** |
 | **M4 收拢与安全** | P3 | AC-8.1 通过；导出默认脱敏有测试；`UniversalProvider` 入口退役但数据保留 | AC 未全绿不得退役 |
 | **M5 统一方言层** | P3+ | 三家（claude / codex / gemini）codec 双判据绿；`owns ⊆ floor` 守卫绿；`decide` / `project` / 读取器 / 损失清单四者读同一张 codec 表（各自旧守卫仍在）；`provider_dialect` 自有版本 = 2 且 `PRAGMA user_version` 未动 | 任一家的 `Loses` 字段清单未经真库核实前，该家不登记（沿用"未核实就显式 `Unsupported`"） |
+| **M5b 首次收拢与同形** | P3+ | AC-18.1 / AC-18.2 / AC-19.1 / AC-19.2 全绿；首次运行入口不新增任何启动路径代码；`project.rs` 内无字面默认值；官方卡过滤用的是 import 进来的常量 | 有未决冲突（同字段两个值）的组若能被提交，即视为未完成 |
 
 **每个里程碑通用出口**：`cargo check` + `cargo test` + `pnpm typecheck` + `pnpm test:unit` 全绿；完成一次上游同步（[§4 of PLAN](./PLAN.md)）并记录 `downstream.merged-upstream`；不变量 I-1…I-9 逐条自查签核。
 
@@ -837,6 +934,7 @@ Changes to this document go through a PR whose body names the affected FR and in
 | **D-4 / T-1** | 导出 / WebDAV / S3 / 备份路径今天是否脱敏 API Key | 决定 FR-9 的实现范围与 T-42 规模 | **已核实（T-03 关闭）**：四条路径全部携带明文 key；导出是唯一可合理脱敏处，同步/备份必须保真。详见 §4.7 |
 | **D-5** | 存量 provider 从哪儿读 —— **本 fork 要不要连数据目录一起换**（今天 `~/.cc-switch` 与上游共用，换 identifier 并不换库） | 决定 §4.11 的 S3（T-47）是主路径还是边角功能，也决定"两个 app 同时开着同时写一份 WAL 库"要不要防（§13.17 第 4 条）。**这是 D-3 的连带问题，但要分开答**：换 identifier 是安装与实例锁的事，换数据目录是"要不要跟原版共享凭据"的事 | 未决。**若维持共用**：T-47 不排期，S2（T-44..T-46）就够，且"原版填的 provider 能读出来"今天已经成立；**若换独立目录**：T-47 升级为首次运行的迁移向导（读一份外来库、挑几条、只读打开），并且必须同时决定共存策略 |
 | **D-6** | 统一方言层（§4.12 的 IR + codec）要不要**反向输出给上游**——提 PR，或至少把 codec 做成上游能直接采纳的形状 | 决定 codec 的写法约束（要不要守上游的命名与结构约定）、要不要为上游再写一份文档，也决定我们能否少维护一层私有方言表 | 未决。现假设**否**（N-1 / NFR-1 不改上游），但 codec 一律写成"一家一文件 + 一张登记表"的形状，将来要提 PR 不必重写 |
+| **D-7** | **要不要把「与原版同形」登记为不变量 I-10**（投影行与生效文件的字节形态 = 原版自己写出来的形态；见 §4.13-E） | 它一旦被接受就约束此后每一条投影：**不许手抄默认值、不许自造文件写法、不许绕过 `sync_current_to_live`**。冲突暴露估算 ≈ 零新增（我们本来就只经那一个出口落盘）；代价是"原版侧的用户手改/删除"从此是我们的常态输入而不是异常。新增不变量按 §10 需书面理由 | 未登记，但已在 §4.13 与 AC-19.1 / AC-19.2 里先行生效。**我的建议是接受**——它就是"这个 fork 能与原版共存"的全部前提 |
 
 **当前假设（若与后续事实冲突，按本文变更控制更新）**
 

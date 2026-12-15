@@ -55,9 +55,15 @@ export interface PoolRailProps {
   appType: string;
   /** 显示名；缺省时用 appType 原样，避免为了一个名字再加一次查询 */
   appName?: string;
+  /**
+   * 池头那颗「添加供应商」要做的事：由 `App.tsx` 交过来，就是上游那颗按钮原本做的事
+   * （打开 `AddProviderDialog`，带预设与各家 agent 自己的表单）。表单留在 App 那边，
+   * 右栏不接管它的状态——我们只把入口搬过来，不复制一份对话框。
+   */
+  onAddProvider?: () => void;
 }
 
-export function PoolRail({ appType, appName }: PoolRailProps) {
+export function PoolRail({ appType, appName, onAddProvider }: PoolRailProps) {
   const { t } = useTranslation();
   const { data: status } = usePoolStatus();
   const enabled = status?.enabled ?? false;
@@ -160,6 +166,47 @@ export function PoolRail({ appType, appName }: PoolRailProps) {
         </HoverTip>
       </header>
 
+      {/* 「添加」只在池头发生（FR-7 / §4.6），而且**就是上游那颗按钮**：同一个
+          `variant="solid"`、同一句 `t("provider.addProvider")`、点开同一个上游新增
+          对话框——开池前后用户看到的是同一个动作，只是从页头搬进了池头（页头那颗
+          因此让位，见 `App.tsx`）。我们不自造一颗"看起来像但功能小一号"的按钮。
+
+          下面那条次级链接是唯一真正写 `pool_create_entry` 的入口：先攒进池、暂不
+          指派。它必须留着一个界面调用点——上游守卫
+          `tests/lib/registeredCommands.test.ts` 把"注册了却没人调的命令"当缺陷（§5.4）。 */}
+      {enabled && (
+        <div className="flex shrink-0 flex-col gap-1.5">
+          {onAddProvider && (
+            <Button
+              variant="solid"
+              size="regular"
+              className="w-full justify-center gap-1"
+              onClick={onAddProvider}
+            >
+              <Plus aria-hidden className="h-4 w-4" />
+              {t("provider.addProvider")}
+            </Button>
+          )}
+          {adding ? (
+            <PoolAddForm
+              onCancel={() => setAdding(false)}
+              onCreated={() => {
+                setAdding(false);
+                void entries.refetch();
+              }}
+            />
+          ) : (
+            <button
+              type="button"
+              className="self-start text-xs text-fg-3 underline decoration-fg-3 decoration-dotted underline-offset-2"
+              onClick={() => setAdding(true)}
+            >
+              {t("pool.add")}
+            </button>
+          )}
+        </div>
+      )}
+
       {!enabled && (
         <div className="rounded-lg border border-border px-3 py-3 text-xs text-fg-3">
           <p className="text-sm font-medium text-fg-1">{t("pool.off.title")}</p>
@@ -219,30 +266,6 @@ export function PoolRail({ appType, appName }: PoolRailProps) {
             </ul>
           </>
         )}
-
-      {enabled && (
-        <div className="mt-auto">
-          {adding ? (
-            <PoolAddForm
-              onCancel={() => setAdding(false)}
-              onCreated={() => {
-                setAdding(false);
-                void entries.refetch();
-              }}
-            />
-          ) : (
-            <Button
-              size="sm"
-              variant="outline"
-              className="w-full justify-center gap-1"
-              onClick={() => setAdding(true)}
-            >
-              <Plus aria-hidden className="size-4" />
-              {t("pool.add")}
-            </Button>
-          )}
-        </div>
-      )}
     </aside>
   );
 }

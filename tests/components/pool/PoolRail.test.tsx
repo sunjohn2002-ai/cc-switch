@@ -24,6 +24,9 @@ vi.mock("@/lib/api/pool", () => ({ poolApi: apiMocks }));
 import { PoolAssignedView } from "@/components/pool/PoolAssignedView";
 import { PoolRail } from "@/components/pool/PoolRail";
 import { poolResources } from "@/i18n/pool";
+// 池头那颗「添加供应商」用的是**上游**的文案键（不另造一句），所以测试得把上游那份
+// 真的 en 读进来——断言里也因此写的是上游自己的字符串，上游改了测试跟着动。
+import upstreamEn from "@/i18n/locales/en.json";
 import type {
   ApplyOutcome,
   DecisionView,
@@ -48,11 +51,19 @@ import type {
  * `poolBundle.test.ts` 里单独证。
  */
 
+const ADD_PROVIDER_LABEL = (
+  upstreamEn.provider as unknown as Record<string, string>
+).addProvider;
+
 const i18n = createInstance();
 beforeAll(async () => {
   await i18n.use(initReactI18next).init({
     lng: "en",
-    resources: { en: { translation: poolResources.en } },
+    resources: {
+      en: {
+        translation: { ...poolResources.en, provider: upstreamEn.provider },
+      },
+    },
     interpolation: { escapeValue: false },
   });
 });
@@ -118,10 +129,11 @@ function setup() {
 
 /** 界面不许把裸文案键画在屏幕上（i18next 找不到键时的默认行为）。 */
 function expectNoRawKeys(container: HTMLElement) {
+  // 右栏现在也读一个上游键（`provider.addProvider`），所以两种前缀都得盯着
   const raw = [...container.querySelectorAll("*")].filter(
     (node) =>
       node.children.length === 0 &&
-      /^pool\.[a-zA-Z.]+$/.test(node.textContent ?? ""),
+      /^(pool|provider)\.[a-zA-Z.]+$/.test(node.textContent ?? ""),
   );
   expect(raw.map((node) => node.textContent)).toEqual([]);
 }
@@ -338,5 +350,87 @@ describe("PoolAssignedView 的中栏包层", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /delete/i })).toBeNull();
     expectNoRawKeys(container);
+  });
+});
+
+/**
+ * 「添加」只在池头（FR-7 / §4.6），而且**用的是上游那颗**。
+ *
+ * 这条存在理由是用户看着真窗口说的：右栏不该自造一颗"看起来像但功能小一号"的按钮。
+ * 于是池头那颗与页头那颗是同一个 `variant="solid"`、同一个文案键
+ * （`provider.addProvider`，上游的键，不另造一句）、点开同一个 `AddProviderDialog`；
+ * 页头那颗在池开着时让位（`App.tsx`）。真正写 `pool_create_entry` 的那条降级成池头
+ * 下面的一句次级链接——它必须留在界面上，上游守卫
+ * `tests/lib/registeredCommands.test.ts` 把"注册了却没人调的命令"当缺陷（§5.4）。
+ */
+describe("「添加」只在池头", () => {
+  const rail = (onAddProvider = vi.fn()) =>
+    render(
+      <PoolRail
+        appType="claude"
+        appName="Claude Code"
+        onAddProvider={onAddProvider}
+      />,
+      { wrapper: setup().wrapper },
+    );
+
+  it("池头那颗读的是上游的文案键，点了把上游的对话框叫回来", async () => {
+    apiMocks.listEntries.mockResolvedValue([relay]);
+    apiMocks.providersForApp.mockResolvedValue([assignment("pool-relay")]);
+    const onAddProvider = vi.fn();
+    const { container } = rail(onAddProvider);
+
+    const buttons = await screen.findAllByRole("button", {
+      name: ADD_PROVIDER_LABEL,
+    });
+    expect(buttons).toHaveLength(1);
+    fireEvent.click(buttons[0]);
+    expect(onAddProvider).toHaveBeenCalledTimes(1);
+    expectNoRawKeys(container);
+  });
+
+  it("那颗排在条目行之前——池底不留第二颗", async () => {
+    apiMocks.listEntries.mockResolvedValue([relay]);
+    apiMocks.providersForApp.mockResolvedValue([assignment("pool-relay")]);
+    const { container } = rail();
+    const firstRow = await waitFor(() => {
+      const node = container.querySelector("[data-pool-entry-id]");
+      if (!node) throw new Error("条目行没出来");
+      return node;
+    });
+
+    const button = screen.getByRole("button", { name: ADD_PROVIDER_LABEL });
+    // DOM 顺序就是视觉顺序：池头在上面，所以它必须排在第一条条目之前
+    expect(
+      button.compareDocumentPosition(firstRow) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("次级那条才写 pool_create_entry：点开才出表单，Key 是密码框", async () => {
+    apiMocks.listEntries.mockResolvedValue([relay]);
+    apiMocks.providersForApp.mockResolvedValue([]);
+    const { container } = rail();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Add to pool" }));
+    expect(screen.getByLabelText("Base URL")).toBeInTheDocument();
+    // Key 那一栏在真窗口里是看得见旁人肩膀的
+    expect((screen.getByLabelText("API key") as HTMLInputElement).type).toBe(
+      "password",
+    );
+    expectNoRawKeys(container);
+  });
+
+  it("没把上游那颗接过来时（右栏被单独挂载）不画一颗点了没反应的按钮", async () => {
+    apiMocks.listEntries.mockResolvedValue([relay]);
+    apiMocks.providersForApp.mockResolvedValue([]);
+    render(<PoolRail appType="claude" appName="Claude Code" />, {
+      wrapper: setup().wrapper,
+    });
+
+    await screen.findByText("Relay");
+    expect(
+      screen.queryByRole("button", { name: ADD_PROVIDER_LABEL }),
+    ).toBeNull();
   });
 });

@@ -101,6 +101,7 @@ import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
 // 两者在 kill switch 关闭时都不渲染任何内容 / 不插入任何 DOM（NFR-4）。
 import { PoolRail } from "@/components/pool/PoolRail";
 import { PoolAssignedView } from "@/components/pool/PoolAssignedView";
+import { usePoolStatus } from "@/lib/query/pool";
 import { ProfileSwitcher } from "@/components/profiles/ProfileSwitcher";
 import { ProviderList } from "@/components/providers/ProviderList";
 import {
@@ -310,6 +311,12 @@ function App() {
 
   const { data: settingsData } = useSettingsQuery();
   useCopilotVscodeSyncNotifications(settingsData?.copilotVscode);
+  // 下游分支自有：池开着的时候，页头那颗「添加供应商」搬进右栏池头（DEV-PLAN §4.6
+  // 「添加只在池头发生」），点开的还是同一个 `AddProviderDialog`——不是另造一颗小按钮，
+  // 对话框也留在 App 这边。读的是右栏同一个查询缓存。池关闭时（默认，也是任何真实
+  // 安装的状态）页头与上游一模一样（NFR-4 / AC-10.1）。
+  const { data: poolStatus } = usePoolStatus();
+  const poolEnabled = poolStatus?.enabled ?? false;
   // Windows 一律去掉系统标题栏，用页头里的应用内窗口按钮；Linux 由设置决定
   const useAppWindowControls =
     isWindows() || (isLinux() && (settingsData?.useAppWindowControls ?? false));
@@ -1611,7 +1618,8 @@ function App() {
                 </Button>
               </HoverTip>
             )}
-          {currentView === "providers" && (
+          {/* 池开着时这颗让位给右栏池头的「添加到池」（受控触点 2 之内的一处条件） */}
+          {currentView === "providers" && !poolEnabled && (
             <Button
               variant="solid"
               size="regular"
@@ -1841,7 +1849,17 @@ function App() {
         {isOpenClawView && openclawHealthWarnings.length > 0 && (
           <OpenClawHealthBanner warnings={openclawHealthWarnings} />
         )}
-        {body}
+        {/* 下游分支自有：右栏贴在**正文这一行**、页头下面（T-31 受控触点 2）。
+            挂在 `</main>` 之后会让它从窗口第 0 像素起画，压住页头那行的搜索 /
+            ⋯ / 窗口按钮，页头也就铺不到最右边——挂在正文这层，页头自然铺满整窗。 */}
+        <div className="flex min-h-0 flex-1">
+          <div className="flex min-w-0 flex-1 flex-col">{body}</div>
+          <PoolRail
+            appType={activeApp}
+            appName={APP_DISPLAY_NAME[activeApp] ?? activeApp}
+            onAddProvider={() => openAddProvider(currentModeView)}
+          />
+        </div>
       </>
     );
   };
@@ -2028,14 +2046,6 @@ function App() {
           </div>
           <AutoUpdatePrompt />
         </main>
-        {/* 下游分支自有：右栏 Provider Pool（T-31）。只在 agent 页出现；池关闭时它自己
-            只画一块"未启用"的说明板，后端也有同一道闸（NFR-4 / AC-10.1）。 */}
-        {isAppPage(currentView) && (
-          <PoolRail
-            appType={activeApp}
-            appName={APP_DISPLAY_NAME[activeApp] ?? activeApp}
-          />
-        )}
       </div>
 
       <Suspense fallback={null}>

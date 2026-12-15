@@ -150,3 +150,41 @@ describe("五态的句子在每种语言里互不相同", () => {
     });
   }
 });
+
+/**
+ * 同一屏上并排的按钮，在**每种语言里**都得叫不同名字。
+ *
+ * 这是上一条（五态塌态）的同类问题，只是换了个位置：把右栏那颗「添加」改成
+ * 「添加到池」之后，英文里它和表单提交键（当时也叫 `Add to pool`）撞成同一个
+ * accessible name；中文那版叫「加入池」，不撞，所以中文界面上看不出问题，
+ * 而 `queryAllByRole` 只能撞出一个"两颗按钮"的失败——两条都红才说明是真问题。
+ */
+describe("同屏按钮的标签在每种语言里互不相同", () => {
+  // 同屏 = 会一起出现在右栏那一片区域里的标签（池头那颗「添加供应商」来自上游
+  // locale，不在这一份 bundle 里，所以它撞不撞由 `PoolRail.test.tsx` 盯着）
+  const SIDE_BY_SIDE = ["pool.add", "pool.form.submit", "pool.form.cancel"];
+
+  function label(bundle: unknown, path: string): string {
+    const value = path
+      .split(".")
+      .reduce<unknown>(
+        (acc, part) =>
+          acc && typeof acc === "object"
+            ? (acc as Record<string, unknown>)[part]
+            : undefined,
+        bundle,
+      );
+    expect(typeof value === "string" && value.length > 0, path).toBe(true);
+    return value as string;
+  }
+
+  const perLanguage = poolResources as Record<string, unknown>;
+  for (const language of Object.keys(perLanguage)) {
+    it(language, () => {
+      const labels = SIDE_BY_SIDE.map((key) =>
+        label(perLanguage[language], key),
+      );
+      expect(labels.filter((l, i) => labels.indexOf(l) !== i)).toEqual([]);
+    });
+  }
+});

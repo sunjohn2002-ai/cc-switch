@@ -4,7 +4,7 @@
 jsdom 里的 21 条组件测试证不了像素，也证不出一句中文文案会不会和另一句撞成同一句话
 （真撞过一次，见 [DEV-PLAN §13.14](../DEV-PLAN.md)）。
 
-截图本身在 [`../screenshots/`](../screenshots/)。
+截图本身在 [`../screenshots/`](../screenshots/)。**注意版本**：`main-claude-with-rail.png` 按当前布局重拍过（右栏在页头下面）；`state-1..5` 那五张拍于挂载点修正之前，图里右栏还压着页头那一行（[DEV-PLAN §13.15](../DEV-PLAN.md)）。
 
 Windows 专用（PowerShell + UI Automation），不参与 CI，也不进构建产物。
 
@@ -32,6 +32,21 @@ pnpm tauri dev --config "$TEMP/ccswitch-devhome/dev.conf.json"
 锁名取自 bundle identifier。桌面上装着并在跑的 CC Switch 持着 `com.ccswitch.desktop`
 那把锁，第二个实例递完参数就自我退出（**退出码还是 0**，看起来像"跑起来了又安静死了"）。
 换个 identifier 就有自己的锁，**不用去动别人正在用的那个应用**。
+
+**但窗口标题不会跟着变**：标题取自 `tauri.conf.json` 的 `window.title`（"CC Switch"），
+fragment 里的 `productName` 只管打包产物名。所以别拿标题区分两个实例——拿数据目录
+区分（`Get-Process cc-switch | Select Id,MainWindowTitle`，再对照
+`CC_SWITCH_TEST_HOME`）。
+
+窗口被关掉不等于应用退出：上游会缩进托盘，`MainWindowTitle` 变成
+`com.ccswitch.desktop<…>-siw`（那是单实例插件的隐藏窗口）。这时候
+`shot.ps1` 会报"找不到窗口"。要把它唤回来，用**同一个 identifier** 再跑一次那个
+exe——第二个进程递完参数就退出，正在跑的那个实例会重建主窗口：
+
+```bash
+CC_SWITCH_TEST_HOME="$TEMP/ccswitch-devhome" \
+  ./src-tauri/target/debug/cc-switch.exe   # 只为唤窗，立刻退出
+```
 
 副作用也写在这：递参数那一下会让**正在运行的那个实例**重建/前置它的主窗口——那是
 上游 `handle_second_instance` 的行为。第一次跑之前先知道这件事，免得以为见了鬼。

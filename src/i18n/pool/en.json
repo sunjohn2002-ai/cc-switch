@@ -60,13 +60,13 @@
     },
     "assignGeneric": "Assign to this agent",
     "unassignGeneric": "Unassign — credential kept in pool",
-    "add": "Add",
+    "add": "Add to pool",
     "form": {
       "name": "Name",
       "baseUrl": "Base URL",
       "apiKey": "API key",
       "protocol": "Protocol",
-      "submit": "Add to pool",
+      "submit": "Create entry",
       "cancel": "Cancel"
     }
   }

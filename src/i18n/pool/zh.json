@@ -57,13 +57,13 @@
     },
     "assignGeneric": "指派给这个 agent",
     "unassignGeneric": "收回——凭据仍留在池里",
-    "add": "添加",
+    "add": "添加到池",
     "form": {
       "name": "名称",
       "baseUrl": "Base URL",
       "apiKey": "API Key",
       "protocol": "协议",
-      "submit": "加入池",
+      "submit": "创建条目",
       "cancel": "取消"
     }
   }

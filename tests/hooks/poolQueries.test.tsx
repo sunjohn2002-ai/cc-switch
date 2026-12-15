@@ -15,6 +15,9 @@ const apiMocks = vi.hoisted(() => ({
   assign: vi.fn(),
   unassign: vi.fn(),
   decide: vi.fn(),
+  inventory: vi.fn(),
+  scanProviders: vi.fn(),
+  adoptProviders: vi.fn(),
 }));
 
 vi.mock("@/lib/api/pool", () => ({ poolApi: apiMocks }));
@@ -25,9 +28,12 @@ import {
   useCreatePoolEntry,
   useDeletePoolEntry,
   usePoolDecide,
+  useAdoptPoolProviders,
   usePoolEntries,
   usePoolHolders,
+  usePoolInventory,
   usePoolProvidersForApp,
+  usePoolScan,
   usePoolStatus,
   useSetPoolEnabled,
   useUnassignPoolEntry,
@@ -286,5 +292,57 @@ describe("其余四个 hook", () => {
       expect(apiMocks.providersForApp).toHaveBeenCalledTimes(2),
     );
     await waitFor(() => expect(apiMocks.entryHolders).toHaveBeenCalledTimes(2));
+  });
+
+  /**
+   * 首次运行那张卡的数据来源（AC-18.1）。它**故意不跟 kill switch 联动**：
+   * 池还关着的时候就要能问"这台机器上有几家原版填过的供应商"，否则那个
+   * "启用并收拢"的按钮没有话可说。这条测试钉的就是别哪天顺手把它改成 `enabled` 挡掉。
+   */
+  it("池关着也能读到存量计数，而候选清单要等池打开", async () => {
+    apiMocks.inventory.mockResolvedValue({
+      onboardedAt: null,
+      totalRows: 9,
+      projectedRows: 0,
+      officialRows: 3,
+      readableRows: 4,
+      unreadableRows: 2,
+      sameAddressGroups: 1,
+      perApp: [],
+    });
+
+    const off = renderHook(() => usePoolInventory(), { wrapper: setup().wrapper });
+    await waitFor(() => expect(off.result.current.isSuccess).toBe(true));
+    expect(off.result.current.data?.readableRows).toBe(4);
+    expect(apiMocks.inventory).toHaveBeenCalledTimes(1);
+
+    // 候选清单受写闸门挡：没启用之前组件压根不会调它（enabled=false）
+    const scan = renderHook(() => usePoolScan(false), { wrapper: setup().wrapper });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(apiMocks.scanProviders).not.toHaveBeenCalled();
+    expect(scan.result.current.fetchStatus).toBe("idle");
+  });
+
+  it("收拢写完刷条目与计数，不去刷 forApp（那一步没指派任何东西）", async () => {
+    apiMocks.adoptProviders.mockResolvedValue({
+      created: [{ poolId: "pool-new", sourceKey: "claude:a", name: "A" }],
+      already: [],
+      failed: [],
+    });
+    // 自己搭 client：这条测试断言的正是"失效了哪些 key"，必须盯着同一个 client
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const spy = vi.spyOn(client, "invalidateQueries");
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const adopted = renderHook(() => useAdoptPoolProviders(), { wrapper });
+    adopted.result.current.mutate(["claude:a"]);
+    await waitFor(() => expect(adopted.result.current.isSuccess).toBe(true));
+    const keys = spy.mock.calls.map((call) => call[0]?.queryKey?.join("/"));
+    expect(keys).toContain("pool/entries");
+    expect(keys).toContain("pool/inventory");
+    expect(keys.some((key) => key?.startsWith("pool/forApp"))).toBe(false);
   });
 });

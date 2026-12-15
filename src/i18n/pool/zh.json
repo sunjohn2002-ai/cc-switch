@@ -6,13 +6,48 @@
     "disable": "禁用 Provider 池",
     "off": {
       "title": "Provider 池已关闭",
-      "body": "现在没有任何东西入池，也不会写任何配置文件。启用只会新建我们自己的两张表，你已有的 Provider 一个字节都不动。"
+      "body": "现在没有任何东西入池，也不会写任何配置文件。启用只会新建我们自己的两张表，你已有的 Provider 一个字节都不动。",
+      "detected_other": "检测到 {{count}} 家 CC Switch 填过的供应商",
+      "detectedGroups_other": "{{groups}} 组同地址（是不是同一家由你确认）",
+      "officialSkipped_other": "已排除 {{count}} 张官方订阅卡（它们不进池）",
+      "unreadable_other": "另有 {{count}} 行我们的读取器还不认——不会猜它们的方言",
+      "enableAndImport": "启用并收拢…"
     },
     "empty": {
       "title": "池里还没有条目",
       "body": "凭据存一次，然后指派给每一个能说它那种协议的 agent。",
       "consolidate": "归并已有配置…",
-      "consolidatePending": "重复检测与归并向导在 M4 落地——在那之前，这里不会自己改任何东西。"
+      "consolidatePending": "重复检测与归并向导在 M4 落地——在那之前，这里不会自己改任何东西。",
+      "importFromUpstream_other": "从 CC Switch 已有的 {{count}} 家里收拢…"
+    },
+    "import": {
+      "title": "收拢原版填过的供应商",
+      "intro": "下面这些是 CC Switch 已经填好的供应商。勾选要收拢的，它们会被复制一份成为 Provider 池的条目；原来那些一行都不会被改动。",
+      "scanning": "正在清点…",
+      "error": "清点失败了。",
+      "nothingToAdopt": "没有可收拢的供应商——要么池里已经有了，要么这里的行我们还读不出来。",
+      "keyConflict": "Key 不一致，请选一把",
+      "conflictBlocked_other": "有 {{count}} 组同地址但 Key 不同，请先在每组里选一把要留下的。",
+      "skippedSummary_other": "{{count}} 行没有进候选（点开看原因）",
+      "alreadyInPool": "已在池里",
+      "willLose": "带不进池：{{keys}}",
+      "submit_other": "收拢 {{count}} 条",
+      "cancel": "取消",
+      "close": "关闭",
+      "done_other": "收拢完成：新增 {{created}} 条，{{already}} 条已在池里。",
+      "backupHint": "收拢前已做一次整库备份；原来那些供应商行没有被改动。",
+      "refusal": {
+        "noReader": "这家 agent 的方言我们还读不出来（不猜）",
+        "noStaticKey": "这一行没有能搬走的静态 Key（OAuth / 取 Key 命令 / 云厂商凭据）",
+        "unknownWire": "这一行写的协议我们认不出",
+        "brokenDialect": "这一行的配置本身解析不了"
+      },
+      "official": {
+        "seedId": "官方内置供应商",
+        "accountCard": "官方登录卡",
+        "forApp": "按这家的官方判据认出的官方卡",
+        "category": "标着“官方”的订阅卡"
+      }
     },
     "loading": "正在读取池…",
     "error": "读不到 Provider 池。",

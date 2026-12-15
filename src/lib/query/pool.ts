@@ -25,6 +25,8 @@ export const poolKeys = {
   forApp: (appType: string) => [...poolKeys.all, "forApp", appType] as const,
   decide: (appType: string, wire: string) =>
     [...poolKeys.all, "decide", appType, wire] as const,
+  inventory: () => [...poolKeys.all, "inventory"] as const,
+  scan: () => [...poolKeys.all, "scan"] as const,
 };
 
 /** 顶部开关与"两张表装好了没"。不受 kill switch 影响，否则开关自己画不出来。 */
@@ -155,6 +157,47 @@ export function useUnassignPoolEntry() {
     onSuccess: (_outcome, { poolId }) => {
       queryClient.invalidateQueries({ queryKey: ["pool", "forApp"] });
       queryClient.invalidateQueries({ queryKey: poolKeys.holders(poolId) });
+    },
+  });
+}
+
+// ─── 存量收拢（DEV-PLAN §4.11 / §4.13）─────────────────────────────────────
+
+/**
+ * 存量供应商计数。**故意不吃 kill switch**：那块关闭态的说明板要靠它说出
+ * "检测到 N 家原版供应商"，用户才谈得上点"启用并收拢"（AC-18.1）。
+ *
+ * 参数 `active` 是"这个界面还活着"的意思（测试里可关），与池的开无关——
+ * 传 `enabled` 进来是一个很容易犯的、会把首次运行入口自己关掉的错。
+ */
+export function usePoolInventory(active = true) {
+  return useQuery({
+    queryKey: poolKeys.inventory(),
+    queryFn: () => poolApi.inventory(),
+    enabled: active,
+  });
+}
+
+/** 收拢候选。只在用户点开那张卡之后查（`enabled` 由组件控制）。 */
+export function usePoolScan(enabled: boolean) {
+  return useQuery({
+    queryKey: poolKeys.scan(),
+    queryFn: () => poolApi.scanProviders(),
+    enabled,
+    // 候选是一次一次的快照：每次打开对话框都要重新问一遍（源行可能已被原版改动）
+    staleTime: 0,
+  });
+}
+
+/** 收拢：只建池条目，所以刷"条目列表 + 计数"两处就够，不碰 forApp（没指派）。 */
+export function useAdoptPoolProviders() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (sourceKeys: string[]) => poolApi.adoptProviders(sourceKeys),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: poolKeys.entries() });
+      queryClient.invalidateQueries({ queryKey: poolKeys.inventory() });
+      queryClient.invalidateQueries({ queryKey: poolKeys.scan() });
     },
   });
 }

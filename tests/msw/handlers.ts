@@ -683,7 +683,7 @@ export const handlers = [
       domain: null,
     }),
   ),
-  // ---- downstream fork: Provider Pool (T-31). Eleven commands, answered inert. ----
+  // ---- downstream fork: Provider Pool (T-31). Fourteen commands, answered inert. ----
   // Default answers say "feature off, pool empty", which is what a real install looks
   // like before anyone enables it — so mounting the rail does not change what the
   // existing App tests see (NFR-4 / AC-10.1). Pool-specific tests override these with
@@ -739,5 +739,27 @@ export const handlers = [
   ),
   http.post(`${TAURI_ENDPOINT}/pool_unassign`, () =>
     success({ appId: "claude", state: "waitsUntilSwitch" }),
+  ),
+  // The inventory count is the ONE read the rail issues while the pool is off (§4.13-C),
+  // so it needs a default answer even though nothing else here is reachable: "this
+  // machine has no upstream rows to consolidate" keeps the first-run card silent and
+  // leaves every pre-existing App assertion untouched (NFR-4 / AC-10.1).
+  http.post(`${TAURI_ENDPOINT}/pool_inventory`, () =>
+    success({
+      onboardedAt: null,
+      totalRows: 0,
+      projectedRows: 0,
+      officialRows: 0,
+      readableRows: 0,
+      unreadableRows: 0,
+      sameAddressGroups: 0,
+      perApp: [],
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/pool_scan_providers`, () =>
+    success({ groups: [], skipped: [] }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/pool_adopt_providers`, () =>
+    success({ created: [], already: [], failed: [] }),
   ),
 ];

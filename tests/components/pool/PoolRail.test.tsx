@@ -17,6 +17,9 @@ const apiMocks = vi.hoisted(() => ({
   assign: vi.fn(),
   unassign: vi.fn(),
   decide: vi.fn(),
+  inventory: vi.fn(),
+  scanProviders: vi.fn(),
+  adoptProviders: vi.fn(),
 }));
 
 vi.mock("@/lib/api/pool", () => ({ poolApi: apiMocks }));
@@ -32,6 +35,7 @@ import type {
   DecisionView,
   PoolAssignment,
   PoolEntry,
+  PoolInventory,
   PoolStatus,
 } from "@/types/pool";
 
@@ -77,6 +81,26 @@ const STATUS_OFF: PoolStatus = {
   enabled: false,
   schemaInstalled: null,
   upstreamSchemaVersion: 31,
+};
+
+const INVENTORY_NONE: PoolInventory = {
+  onboardedAt: null,
+  totalRows: 0,
+  projectedRows: 0,
+  officialRows: 0,
+  readableRows: 0,
+  unreadableRows: 0,
+  sameAddressGroups: 0,
+  perApp: [],
+};
+
+const INVENTORY_WITH_ROWS: PoolInventory = {
+  ...INVENTORY_NONE,
+  totalRows: 9,
+  officialRows: 3,
+  readableRows: 4,
+  unreadableRows: 2,
+  sameAddressGroups: 1,
 };
 
 const relay: PoolEntry = {
@@ -144,6 +168,8 @@ beforeEach(() => {
   apiMocks.decide.mockResolvedValue(DIRECT);
   apiMocks.assign.mockResolvedValue(outcome("waitsUntilSwitch"));
   apiMocks.unassign.mockResolvedValue(outcome("waitsUntilSwitch"));
+  // 默认"这台机器没有存量可收拢"：首次运行那张卡因此不出现，五态的既有断言不受影响
+  apiMocks.inventory.mockResolvedValue(INVENTORY_NONE);
 });
 
 describe("PoolRail 的五态", () => {
@@ -162,6 +188,38 @@ describe("PoolRail 的五态", () => {
     // 开关本身必须够得着——这是唯一的启用入口
     fireEvent.click(screen.getByRole("switch"));
     await waitFor(() => expect(apiMocks.setEnabled).toHaveBeenCalledWith(true));
+    expectNoRawKeys(container);
+  });
+
+  /**
+   * 首次运行的那张卡（AC-18.1）。这块单独值得一条测试：它是**唯一一处**在池关闭时
+   * 还要去读后端的地方，而且那次读不许写任何字节——所以它骑在一条不受开关挡的
+   * 只读命令上。开关一按下去就该直接进预览，不该再让用户找第二下。
+   */
+  it("关闭态也能报出「检测到家数」，一键启用并进预览", async () => {
+    apiMocks.status.mockResolvedValue(STATUS_OFF);
+    apiMocks.inventory.mockResolvedValue(INVENTORY_WITH_ROWS);
+    apiMocks.setEnabled.mockResolvedValue(STATUS_ON);
+    apiMocks.listEntries.mockResolvedValue([]);
+    apiMocks.providersForApp.mockResolvedValue([]);
+    apiMocks.scanProviders.mockResolvedValue({ groups: [], skipped: [] });
+
+    const { container } = render(
+      <PoolRail appType="claude" appName="Claude Code" />,
+      { wrapper: setup().wrapper },
+    );
+
+    expect(await screen.findByText(/Found 4 providers/)).toBeInTheDocument();
+    expect(screen.getByText(/1 group shares an address/)).toBeInTheDocument();
+    expect(screen.getByText(/3 official subscription cards excluded/)).toBeInTheDocument();
+    expect(screen.getByText(/cannot read yet/)).toBeInTheDocument();
+    // 计数这一次读不许惊动任何写侧或池内读路径
+    expect(apiMocks.listEntries).not.toHaveBeenCalled();
+    expect(apiMocks.scanProviders).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /Enable and consolidate/ }));
+    await waitFor(() => expect(apiMocks.setEnabled).toHaveBeenCalledWith(true));
+    await waitFor(() => expect(apiMocks.scanProviders).toHaveBeenCalled());
     expectNoRawKeys(container);
   });
 

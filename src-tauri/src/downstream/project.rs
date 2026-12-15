@@ -19,7 +19,7 @@ use crate::app_config::AppType;
 use crate::provider::Provider;
 
 use super::decide::{decide_entry, EntryKind, Outcome};
-use super::model::{Assignment, PoolEntry};
+use super::model::{model_for, Assignment, PoolEntry};
 
 /// 投影失败。每个变体都必须变成用户看得见的拒绝，不能退化成"用了默认值"。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,8 +170,8 @@ pub fn project(
 /// claude 的形状与默认值取自上游的 `to_claude_provider`
 /// （[provider.rs:974-1018](../provider.rs)）。
 fn claude_config(entry: &PoolEntry, o: &Value) -> Value {
-    let model = take_str(o, "model").unwrap_or_else(|| "claude-sonnet-4-20250514".to_string());
-    let tier = |key: &str| take_str(o, key).unwrap_or_else(|| model.clone());
+    let model = model_for(entry, o, "claude", None);
+    let tier = |key: &str| model_for(entry, o, "claude", Some(key));
     json!({
         "env": {
             "ANTHROPIC_BASE_URL": entry.base_url,
@@ -191,7 +191,7 @@ fn gemini_config(entry: &PoolEntry, o: &Value) -> Value {
         "env": {
             "GOOGLE_GEMINI_BASE_URL": entry.base_url,
             "GEMINI_API_KEY": entry.api_key,
-            "GEMINI_MODEL": take_str(o, "model").unwrap_or_else(|| "gemini-2.5-pro".to_string()),
+            "GEMINI_MODEL": model_for(entry, o, "gemini", None),
         }
     })
 }
@@ -201,7 +201,10 @@ fn gemini_config(entry: &PoolEntry, o: &Value) -> Value {
 /// `name` / `base_url` 原样插进模板，名字里带 `"` 或换行就会写坏 `config.toml`。
 /// 池的条目名来自用户，必须转义。
 fn codex_config(entry: &PoolEntry, o: &Value) -> Result<Value, ProjectError> {
-    let model = take_str(o, "model").unwrap_or_else(|| "gpt-4o".to_string());
+    // 模型名走 model_for（默认值来自上游构造器，见 model.rs）；推理档位仍是本地默认：
+    // 上游把 `model_reasoning_effort` 的默认留给 codex 自己，没有可读的出处，
+    // 抄一个字符串装成"上游的值"反而更危险。
+    let model = model_for(entry, o, "codex", None);
     let effort = take_str(o, "reasoningEffort").unwrap_or_else(|| "high".to_string());
     let base_url = normalize_codex_base_url(&entry.base_url);
 

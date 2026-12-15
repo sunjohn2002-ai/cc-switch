@@ -375,6 +375,111 @@ fn run_delete(
     Ok(ids)
 }
 
+/// 收拢迁移的入参（§4.11 规矩 1、§4.13）。
+///
+/// **Key 由 Rust 侧自己从源行读**（见 [`super::inventory::Candidate`] 只带掩码与指纹），
+/// 所以这个结构体是后端内部构造的，不由前端提交——明文 Key 全程不过界（A-5）。
+#[derive(Debug, Clone)]
+pub struct AdoptInput {
+    /// `"{源 app}:{源行 id}"`，写进 `provider_pool.source_key`（幂等判据）
+    pub source_key: String,
+    pub name: String,
+    pub base_url: String,
+    pub api_key: String,
+    pub wire: Wire,
+    /// 来源与"会丢什么"的记录（§4.12 的 `Loses` 落库处）
+    pub meta: serde_json::Value,
+}
+
+/// 一次收拢的两种结局。**没有"第三种：悄悄建了第二条"**——这是幂等的全部意思。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Adopted {
+    /// 新建了池条目
+    Created(PoolEntry),
+    /// 这条源行以前就收拢过了，返回当时那条的 id
+    Already { pool_id: String },
+}
+
+/// 一条源行 → 一条池条目。**只入池，不指派**（FR-1），因此不碰生效文件（I-3 不参与）。
+pub fn adopt_entry(conn: &Connection, input: AdoptInput) -> Result<Adopted, AppError> {
+    if input.source_key.trim().is_empty() {
+        return Err(bad("adopt needs a source_key"));
+    }
+    // 校验规则与手工新建条目共用同一份，不分叉（validate 的注释里逐条写了为什么）
+    validate(&PoolEntryInput {
+        id: None,
+        name: input.name.clone(),
+        base_url: input.base_url.clone(),
+        api_key: input.api_key.clone(),
+        wire: input.wire,
+        category: None,
+        icon: None,
+        icon_color: None,
+        notes: None,
+        website_url: None,
+        sort_index: None,
+    })?;
+
+    if let Some(existing) = entry_by_source_key(conn, &input.source_key)? {
+        return Ok(Adopted::Already {
+            pool_id: existing.id,
+        });
+    }
+
+    let entry = PoolEntry {
+        id: new_pool_id(),
+        name: input.name.trim().to_string(),
+        base_url: input.base_url.trim().to_string(),
+        api_key: input.api_key,
+        wire: input.wire,
+        category: None,
+        icon: None,
+        icon_color: None,
+        notes: None,
+        website_url: None,
+        meta: input.meta,
+        sort_index: None,
+        created_at: Some(chrono::Utc::now().timestamp_millis()),
+    };
+    // 并发/重放兜底：`idx_pool_source` 是唯一索引，同一 source_key 的第二条插不进来。
+    conn.execute(
+        "INSERT INTO provider_pool (id, name, base_url, api_key, wire_protocol, category, icon,
+                                    icon_color, notes, website_url, meta, sort_index, created_at,
+                                    source_key)
+         VALUES (?1,?2,?3,?4,?5,NULL,NULL,NULL,NULL,NULL,?6,NULL,?7,?8)",
+        params![
+            entry.id,
+            entry.name,
+            entry.base_url,
+            entry.api_key,
+            entry.wire.as_str(),
+            entry.meta.to_string(),
+            entry.created_at,
+            input.source_key
+        ],
+    )
+    .map_err(|e| AppError::Database(e.to_string()))?;
+    Ok(Adopted::Created(entry))
+}
+
+/// 按来源查一条池条目（幂等判据；`source_key` 上有唯一索引）。
+pub fn entry_by_source_key(
+    conn: &Connection,
+    source_key: &str,
+) -> Result<Option<PoolEntry>, AppError> {
+    conn.query_row(
+        &format!(
+            "SELECT {} FROM provider_pool WHERE source_key = ?1",
+            PoolEntry::SELECT_COLUMNS
+        ),
+        params![source_key],
+        PoolEntry::from_row,
+    )
+    .optional()
+    .map_err(|e| AppError::Database(e.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -632,5 +737,80 @@ mod tests {
             let e = create_entry(&conn, i).unwrap();
             assert_eq!(get_entry(&conn, &e.id).unwrap().unwrap().wire, w);
         }
+    }
+
+    fn adopt(name: &str) -> AdoptInput {
+        AdoptInput {
+            source_key: "claude:hand-written-row".to_string(),
+            name: name.to_string(),
+            base_url: "https://192.0.2.10/v1".to_string(),
+            api_key: "sk-****fake-not-a-real-key".to_string(),
+            wire: Wire::Anthropic,
+            meta: json!({ "source": "adopted", "lost": ["env.MY_TOGGLE"] }),
+        }
+    }
+
+    /// 幂等是 AC-18.1 的后半句："再点一次重新扫描不产生第二批"。
+    /// 判据是 `source_key`，不是名字或地址——用户会改名，源行 id 才是稳定的。
+    #[test]
+    fn adopting_the_same_source_row_twice_creates_exactly_one_entry() {
+        let conn = db();
+        let first = adopt_entry(&conn, adopt("第一次")).unwrap();
+        let pool_id = match &first {
+            Adopted::Created(entry) => entry.id.clone(),
+            Adopted::Already { pool_id } => panic!("第一次应当新建，拿到 {pool_id}"),
+        };
+        let second = adopt_entry(&conn, adopt("改名了也没用")).unwrap();
+        let reused = match second {
+            Adopted::Created(_) => panic!("第二次不该再建一条"),
+            Adopted::Already { pool_id } => pool_id,
+        };
+        assert_eq!(reused, pool_id);
+
+        let rows: i64 = conn
+            .query_row("SELECT COUNT(*) FROM provider_pool", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 1, "同一条源行不许长出第二条池条目");
+        assert_eq!(
+            entry_by_source_key(&conn, "claude:hand-written-row")
+                .unwrap()
+                .expect("按来源查得到")
+                .id,
+            pool_id
+        );
+    }
+
+    /// 校验规则与手工新建共用一份：坏 base_url 的源行**不收**，而不是收进来再报错。
+    #[test]
+    fn adopt_reuses_the_same_validation_and_writes_nothing_when_it_refuses() {
+        let conn = db();
+        let mut row = adopt("坏地址");
+        row.base_url = "file:///etc/passwd".to_string();
+        assert!(adopt_entry(&conn, row).is_err());
+        let rows: i64 = conn
+            .query_row("SELECT COUNT(*) FROM provider_pool", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 0);
+    }
+
+    /// "会丢什么"要能在条目上被读回来（§4.11 规矩 2 / AC-14 那条"说清丢了什么"）。
+    #[test]
+    fn adopted_entry_carries_its_provenance_and_lost_list() {
+        let conn = db();
+        let Adopted::Created(entry) = adopt_entry(&conn, adopt("一家")).unwrap() else {
+            panic!("第一次应当新建");
+        };
+        let back = get_entry(&conn, &entry.id).unwrap().unwrap();
+        assert_eq!(back.meta["source"], "adopted");
+        assert_eq!(back.meta["lost"][0], "env.MY_TOGGLE");
+        // source_key 不在 PoolEntry 的列里（它是查表键，不是条目内容），但仍存着
+        let stored: String = conn
+            .query_row(
+                "SELECT source_key FROM provider_pool WHERE id = ?1",
+                params![entry.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored, "claude:hand-written-row");
     }
 }

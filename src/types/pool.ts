@@ -97,6 +97,111 @@ export interface DeleteReport {
   unassignedFrom: string[];
 }
 
+/**
+ * 存量收拢：计数总览（DEV-PLAN §4.13）。**只有计数**——没有名字、地址、Key，
+ * 所以这块可以在池还没启用之前就画出来（AC-18.1）。
+ */
+export interface PoolInventory {
+  /** 收拢做过的时间戳；`null` = 这台机器还没收拢过 → 画首次运行那张卡 */
+  onboardedAt?: number | null;
+  totalRows: number;
+  projectedRows: number;
+  officialRows: number;
+  /** 官方卡以外、我们的读取器读得出的行数 */
+  readableRows: number;
+  unreadableRows: number;
+  sameAddressGroups: number;
+  perApp: PoolAppCounts[];
+}
+
+export interface PoolAppCounts {
+  appId: string;
+  total: number;
+  official: number;
+  projected: number;
+  readable: number;
+  noReader: number;
+  noStaticKey: number;
+  unknownWire: number;
+  brokenDialect: number;
+}
+
+/** 一条收拢候选。`keyMask` / `keyHash` 取代明文 Key：明文从不过界（A-5）。 */
+export interface PoolCandidate {
+  appId: string;
+  sourceId: string;
+  /** `"{源 app}:{源行 id}"`——收拢时回传给后端的就是它，不传凭据 */
+  sourceKey: string;
+  name: string;
+  baseUrl: string;
+  wire: PoolWire;
+  model?: string | null;
+  keyMask: string;
+  keyHash: string;
+  /** 这一行里有、但带不进池的键 */
+  lost: string[];
+  alreadyAdopted: boolean;
+}
+
+/** 同地址 + 同协议的一组。同键 ≠ 同一家，是不是同一家由人确认（FR-8）。 */
+export interface PoolCandidateGroup {
+  address: string;
+  wire: PoolWire;
+  candidates: PoolCandidate[];
+  /** 组内 Key 指纹不止一种：必须先选一条，不许提交（AC-18.2） */
+  keyConflict: boolean;
+}
+
+export interface PoolSkipped {
+  appId: string;
+  sourceId: string;
+  name: string;
+  reasonCode: string;
+  i18nKey: string;
+  officialRule?: string | null;
+}
+
+export interface PoolScanReport {
+  groups: PoolCandidateGroup[];
+  skipped: PoolSkipped[];
+}
+
+export interface PoolAdoptReport {
+  created: { poolId: string; sourceKey: string; name: string }[];
+  already: { poolId: string; sourceKey: string; name: string }[];
+  failed: { sourceKey: string; error: string }[];
+}
+
+/**
+ * 一次收拢勾中了哪些源行（排序后返回，断言与快照都稳）。
+ * 默认全不勾是刻意的（FR-8 / AC-8.1）。
+ */
+export function selectedSourceKeys(
+  groups: PoolCandidateGroup[],
+  chosen: ReadonlySet<string>,
+): string[] {
+  const keys: string[] = [];
+  for (const group of groups) {
+    for (const candidate of group.candidates) {
+      if (chosen.has(candidate.sourceKey)) keys.push(candidate.sourceKey);
+    }
+  }
+  return keys.sort();
+}
+
+/** 冲突组里没勾出**恰好一条**时，整次提交要停住（AC-18.2）。 */
+export function unresolvedConflicts(
+  groups: PoolCandidateGroup[],
+  chosen: ReadonlySet<string>,
+): PoolCandidateGroup[] {
+  return groups.filter(
+    (group) =>
+      group.keyConflict &&
+      group.candidates.filter((candidate) => chosen.has(candidate.sourceKey))
+        .length !== 1,
+  );
+}
+
 /** `pool_status` 的返回：右栏顶部一次读到的全部状态。 */
 export interface PoolStatus {
   enabled: boolean;

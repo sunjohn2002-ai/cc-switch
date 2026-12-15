@@ -6,13 +6,57 @@
     "disable": "Disable Provider Pool",
     "off": {
       "title": "Provider Pool is off",
-      "body": "Nothing is pooled and no configuration file is written. Enabling creates two tables of our own; your existing providers stay exactly as they are."
+      "body": "Nothing is pooled and no configuration file is written. Enabling creates two tables of our own; your existing providers stay exactly as they are.",
+      "detected_one": "Found {{count}} provider already filled in by CC Switch",
+      "detected_other": "Found {{count}} providers already filled in by CC Switch",
+      "detectedGroups_one": "{{groups}} group shares an address (you decide whether it's the same vendor)",
+      "detectedGroups_other": "{{groups}} groups share an address (you decide whether they're the same vendor)",
+      "officialSkipped_one": "{{count}} official subscription card excluded (those never enter the pool)",
+      "officialSkipped_other": "{{count}} official subscription cards excluded (those never enter the pool)",
+      "unreadable_one": "{{count}} more row we cannot read yet — we won't guess its dialect",
+      "unreadable_other": "{{count}} more rows we cannot read yet — we won't guess their dialects",
+      "enableAndImport": "Enable and consolidate…"
     },
     "empty": {
       "title": "No pooled entries yet",
       "body": "Add a credential once, then assign it to every agent that can speak its protocol.",
       "consolidate": "Consolidate existing…",
-      "consolidatePending": "Duplicate detection and the consolidation wizard land in M4 — until then nothing here changes on its own."
+      "consolidatePending": "Duplicate detection and the consolidation wizard land in M4 — until then nothing here changes on its own.",
+      "importFromUpstream_one": "Consolidate from the {{count}} provider CC Switch already has…",
+      "importFromUpstream_other": "Consolidate from the {{count}} providers CC Switch already has…"
+    },
+    "import": {
+      "title": "Consolidate providers CC Switch already has",
+      "intro": "These are providers already filled in by CC Switch. Tick the ones to consolidate — they get copied into the Provider Pool; none of the original rows are modified.",
+      "scanning": "Counting…",
+      "error": "The scan failed.",
+      "nothingToAdopt": "Nothing to consolidate — either the pool already has them, or we cannot read the dialect of those rows yet.",
+      "keyConflict": "Keys differ — pick one",
+      "conflictBlocked_one": "{{count}} group has the same address but different keys — choose one key in it first",
+      "conflictBlocked_other": "{{count}} groups have the same address but different keys — choose one key in each first",
+      "skippedSummary_one": "{{count}} row did not make the list (open for the reason)",
+      "skippedSummary_other": "{{count}} rows did not make the list (open for the reasons)",
+      "alreadyInPool": "already pooled",
+      "willLose": "not carried over: {{keys}}",
+      "submit_one": "Consolidate {{count}} entry",
+      "submit_other": "Consolidate {{count}} entries",
+      "cancel": "Cancel",
+      "close": "Close",
+      "done_one": "Done: {{created}} new entry, {{already}} already pooled.",
+      "done_other": "Done: {{created}} new entries, {{already}} already pooled.",
+      "backupHint": "A full database backup was taken first; the original provider rows were not modified.",
+      "refusal": {
+        "noReader": "We cannot read this agent's dialect yet (we don't guess)",
+        "noStaticKey": "No static key to carry over (OAuth / key helper / cloud credentials)",
+        "unknownWire": "The protocol written in this row isn't one we know",
+        "brokenDialect": "This row's own configuration cannot be parsed"
+      },
+      "official": {
+        "seedId": "built-in official provider",
+        "accountCard": "official login card",
+        "forApp": "official card by this agent's own rule",
+        "category": "card marked as official"
+      }
     },
     "loading": "Reading the pool…",
     "error": "Provider Pool could not be read.",

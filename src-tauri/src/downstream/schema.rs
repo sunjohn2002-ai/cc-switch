@@ -15,10 +15,17 @@ use rusqlite::{params, Connection};
 use crate::error::AppError;
 
 /// 自有 schema 的版本。改表结构时递增，并在 [`ensure`] 里补对应的幂等迁移步骤。
-pub const DOWNSTREAM_SCHEMA_VERSION: i32 = 1;
+pub const DOWNSTREAM_SCHEMA_VERSION: i32 = 2;
 
 /// 版本记录键。与上游 `settings` 共用一表，键名带 `downstream_` 前缀避免撞名。
 pub const VERSION_KEY: &str = "downstream_schema_version";
+
+/// v1 → v2 加的列：收拢迁移的来源标记（§4.11 规矩 3 / §4.13）。
+///
+/// **为什么不存进 `providers.meta`**：那一列是上游的强类型 `ProviderMeta`，
+/// 上游一次写回就会把我们不认识的键静默丢掉（§4.2）。来源必须存在只有我们碰的表里。
+/// 值形如 `"claude:my-provider-id"`，"收拢过没有"因此是一次可索引的查表。
+pub const SOURCE_KEY_COLUMN: &str = "source_key";
 
 const DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS provider_pool (
@@ -34,7 +41,8 @@ CREATE TABLE IF NOT EXISTS provider_pool (
   website_url   TEXT,
   meta          TEXT NOT NULL DEFAULT '{}',
   sort_index    INTEGER,
-  created_at    INTEGER
+  created_at    INTEGER,
+  source_key    TEXT
 );
 
 CREATE TABLE IF NOT EXISTS provider_assignment (
@@ -55,11 +63,18 @@ CREATE INDEX IF NOT EXISTS idx_assign_app ON provider_assignment(app_id, enabled
 /// 建表并记录版本。**必须在 `Database::init()` 之后调用**：版本要写进上游的
 /// `settings` 表，该表由上游 schema 创建。
 ///
-/// 幂等：`CREATE TABLE IF NOT EXISTS` + UPSERT 版本键，重复调用无副作用。
+/// 幂等：`CREATE TABLE IF NOT EXISTS` + 补列 + UPSERT 版本键，重复调用无副作用。
 /// 只碰上面两张表与 `settings` 里我们自己的那一行，不读不写 `providers`。
 pub fn ensure(conn: &Connection) -> Result<(), AppError> {
     conn.execute_batch(DDL)
         .map_err(|e| AppError::Config(format!("provider pool schema failed: {e}")))?;
+
+    // 老库（v1 建的表）不会从 CREATE TABLE IF NOT EXISTS 得到新列，显式补一次。
+    add_column_if_missing(conn, "provider_pool", SOURCE_KEY_COLUMN, "TEXT")?;
+    // 补完列才建索引：v1 库里的 `provider_pool` 没有 source_key，索引若写在 DDL 里
+    // 会让整个 ensure 在补列之前就失败。
+    conn.execute_batch("CREATE UNIQUE INDEX IF NOT EXISTS idx_pool_source ON provider_pool(source_key);")
+        .map_err(|e| AppError::Config(format!("provider pool index failed: {e}")))?;
 
     // 明确依赖上游 settings 表：缺表时给出可行动的错误，而不是让调用方看到
     // "no such table: settings" 这种无从下手的消息。
@@ -100,6 +115,32 @@ fn table_exists(conn: &Connection, name: &str) -> Result<bool, AppError> {
         )
         .map_err(|e| AppError::Config(format!("sqlite_master query failed: {e}")))?;
     Ok(n > 0)
+}
+
+/// 缺列才 `ADD COLUMN`。
+///
+/// 上游 schema 用的是 rusqlite 的 `Migration` 表（[database/schema.rs](../database/schema.rs)），
+/// 我们不复用那张表：迁移历史一旦共享，"我们的列"就会被记进上游的迁移账本里，
+/// 而 NFR-2 要求我们不动上游那套记账。自有版本记在 `settings`，补列靠这里幂等重放。
+fn add_column_if_missing(
+    conn: &Connection,
+    table: &str,
+    column: &str,
+    decl: &str,
+) -> Result<(), AppError> {
+    let exists: bool = conn
+        .prepare(&format!("PRAGMA table_info({table})"))
+        .map_err(|e| AppError::Config(format!("table_info({table}) failed: {e}")))?
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|e| AppError::Config(format!("table_info({table}) query failed: {e}")))?
+        .filter_map(|item| item.ok())
+        .any(|name| name == column);
+    if exists {
+        return Ok(());
+    }
+    conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {decl};"))
+        .map_err(|e| AppError::Config(format!("add column {table}.{column} failed: {e}")))?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -203,5 +244,94 @@ mod tests {
     fn installed_version_is_none_on_a_untouched_database() {
         let conn = conn_with_upstream_settings();
         assert_eq!(installed_version(&conn), None);
+    }
+
+    /// v1 库升上来：补 `source_key` 列、建唯一索引、**已有条目一条不许少**。
+    /// 这条测试是"补列而不是重建表"的凭据——重建表会洗掉用户的池（§13.17 里
+    /// 上游整库镜像干的就是这件事，我们不该对自己人干同样的事）。
+    #[test]
+    fn upgrading_a_v1_database_adds_the_column_and_keeps_every_row() {
+        let conn = conn_with_upstream_settings();
+        conn.execute_batch(
+            "CREATE TABLE provider_pool (
+               id TEXT PRIMARY KEY, name TEXT NOT NULL, base_url TEXT NOT NULL,
+               api_key TEXT NOT NULL, wire_protocol TEXT NOT NULL, category TEXT,
+               icon TEXT, icon_color TEXT, notes TEXT, website_url TEXT,
+               meta TEXT NOT NULL DEFAULT '{}', sort_index INTEGER, created_at INTEGER);
+             CREATE TABLE provider_assignment (
+               pool_id TEXT NOT NULL, app_id TEXT NOT NULL,
+               enabled BOOLEAN NOT NULL DEFAULT 1, is_current BOOLEAN NOT NULL DEFAULT 0,
+               sort_index INTEGER, in_failover_queue BOOLEAN NOT NULL DEFAULT 0,
+               override_json TEXT NOT NULL DEFAULT '{}', projected_hash TEXT,
+               PRIMARY KEY (pool_id, app_id));
+             CREATE INDEX idx_assign_app ON provider_assignment(app_id, enabled);",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO provider_pool (id, name, base_url, api_key, wire_protocol)
+             VALUES ('pool-old','旧条目','https://192.0.2.10/v1','sk-****fake','anthropic')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('downstream_schema_version','1')",
+            [],
+        )
+        .unwrap();
+
+        ensure(&conn).expect("upgrade from v1");
+        assert_eq!(installed_version(&conn), Some(DOWNSTREAM_SCHEMA_VERSION));
+
+        let source_key: Option<String> = conn
+            .query_row(
+                "SELECT source_key FROM provider_pool WHERE id = 'pool-old'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(source_key, None, "老条目没有来源，读回来应是 NULL 而不是报错");
+
+        let idx: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_pool_source'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(idx, 1, "唯一索引要在补列之后建起来");
+
+        // 再跑一次仍然无事（升级路径也要幂等）
+        ensure(&conn).expect("second upgrade run");
+        let rows: i64 = conn
+            .query_row("SELECT COUNT(*) FROM provider_pool", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 1);
+    }
+
+    /// 唯一索引只管非 NULL 的来源键：手工建的条目（source_key 为 NULL）可以有多少条有多少条。
+    #[test]
+    fn the_source_key_index_allows_many_rows_without_one() {
+        let conn = conn_with_upstream_settings();
+        ensure(&conn).unwrap();
+        for i in 0..3 {
+            conn.execute(
+                "INSERT INTO provider_pool (id, name, base_url, api_key, wire_protocol)
+                 VALUES (?1,'n','https://192.0.2.10','sk-****fake','anthropic')",
+                params![format!("pool-{i}")],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO provider_pool (id, name, base_url, api_key, wire_protocol, source_key)
+             VALUES ('pool-a','n','https://192.0.2.10','sk-****fake','anthropic','claude:x')",
+            [],
+        )
+        .unwrap();
+        let dup = conn.execute(
+            "INSERT INTO provider_pool (id, name, base_url, api_key, wire_protocol, source_key)
+             VALUES ('pool-b','n','https://192.0.2.10','sk-****fake','anthropic','claude:x')",
+            [],
+        );
+        assert!(dup.is_err(), "同一条源行插第二次必须被唯一索引挡住");
     }
 }

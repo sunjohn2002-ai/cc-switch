@@ -24,6 +24,7 @@ use crate::app_config::AppType;
 use crate::store::AppState;
 
 use super::dao::{self, DeleteReport, PoolEntryInput};
+use super::inventory::{self, AdoptReport, Inventory, ScanReport};
 use super::model::{Assignment, PoolEntry, Wire};
 use super::service::{self, ApplyOutcome, FanoutReport};
 use super::{pool_enabled, schema, set_pool_enabled};
@@ -256,6 +257,66 @@ pub async fn pool_unassign(
     service::unassign(&state, &pool_id, app.spec().id).map_err(err_text)
 }
 
+// ─── 存量收拢（DEV-PLAN §4.11 / §4.13）─────────────────────────────────────
+
+/// 存量供应商的**计数**总览。**不受 kill switch 挡，而且一个字节都不写**
+/// （AC-18.1）。理由与 `pool_status` 不受挡是同一条：右栏那块关闭态的说明板要能
+/// 说出"检测到 N 家原版供应商"，用户才谈得上点"启用并收拢"。
+///
+/// 返回里**没有任何名字、地址、Key**——只有计数。第一句人话因此不会先泄露什么。
+#[tauri::command]
+pub async fn pool_inventory(state: State<'_, AppState>) -> Result<Inventory, String> {
+    let conn = conn_of(&state);
+    inventory::inventory(&conn).map_err(err_text)
+}
+
+/// 收拢候选清单（带掩码 Key、来源、会丢什么）。**受写闸门挡**：这一份要把明文
+/// 地址与 Key 指纹送到前端，就得先承认这个功能是开着的。
+///
+/// 第一次调用会写一把 Key 指纹用的盐（`settings.pool.key_salt`），这是它必须在
+/// 闸门后面的另一个理由。
+#[tauri::command]
+pub async fn pool_scan_providers(
+    state: State<'_, AppState>,
+) -> Result<ScanReport, String> {
+    write_gate(enabled(&state))?;
+    let conn = conn_of(&state);
+    schema::ensure(&conn).map_err(err_text)?;
+    inventory::scan(&conn).map_err(err_text)
+}
+
+/// 把勾中的源行收拢进池（FR-18）。
+///
+/// 顺序是刻意的：**先备份再写**（FR-8），备份那一步自己会拿库锁，所以这里先把
+/// 本地那把锁放开再调它——同一把 `std::sync::Mutex` 不可重入，嵌套取会直接死锁。
+///
+/// 只建 `provider_pool` 行：不指派、不改 `providers`、不碰生效文件。
+#[tauri::command]
+pub async fn pool_adopt_providers(
+    state: State<'_, AppState>,
+    source_keys: Vec<String>,
+) -> Result<AdoptReport, String> {
+    write_gate(enabled(&state))?;
+    let db = state.db.clone();
+    let backup = tauri::async_runtime::spawn_blocking(move || db.backup_database_file())
+        .await
+        .map_err(|e| format!("备份任务未跑完：{e}"))?
+        .map_err(err_text)?;
+    if backup.is_none() {
+        // 主库都不存在就收拢，等于在没有回滚点的情况下写凭据
+        return Err("数据库文件不存在，未做备份，收拢取消".to_string());
+    }
+
+    let conn = conn_of(&state);
+    schema::ensure(&conn).map_err(err_text)?;
+    let at = chrono::Utc::now().timestamp_millis();
+    let report = inventory::adopt(&conn, &source_keys, at).map_err(err_text)?;
+    if !source_keys.is_empty() {
+        inventory::mark_onboarded(&conn, at).map_err(err_text)?;
+    }
+    Ok(report)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -336,20 +397,38 @@ mod tests {
         assert!(!blocked.can_assign, "未登记的 agent 不能指派");
         assert_eq!(blocked.reason_code, Some("CAPABILITY_UNKNOWN"));
     }
-    /// 读命令必须在关闭状态下也能被调用（顶部那个开关要先画得出来）。
-    /// 用源码核对：`pool_status` 的函数体里不许有写闸门。
+    /// 读命令必须在关闭状态下也能被调用（顶部那个开关与首次运行那张卡都要先画得出来）。
+    /// 用源码核对：这两个命令的函数体里都不许有写闸门。
     #[test]
-    fn status_command_is_not_gated() {
+    fn the_ungated_read_commands_stay_ungated() {
         let body = production_src();
-        let start = body
-            .find("pub async fn pool_status")
-            .expect("pool_status 存在");
-        let rest = &body[start..];
-        let end = rest.find("\n}").expect("函数结束");
-        let fn_body = &rest[..end];
-        assert!(
-            !fn_body.contains("write_gate"),
-            "顶部开关自己不能被开关挡住"
-        );
+        for name in ["pub async fn pool_status", "pub async fn pool_inventory"] {
+            let start = body.find(name).expect("命令存在");
+            let rest = &body[start..];
+            let end = rest.find("\n}").expect("函数结束");
+            let fn_body = &rest[..end];
+            assert!(
+                !fn_body.contains("write_gate"),
+                "{name} 自己不能被开关挡住"
+            );
+        }
+    }
+
+    /// 反向那半：**送明文地址与 Key 指纹出去的命令必须在闸门后面**（A-5 / NFR-4）。
+    #[test]
+    fn the_commands_that_reach_for_credentials_are_gated() {
+        let body = production_src();
+        for name in [
+            "pub async fn pool_scan_providers",
+            "pub async fn pool_adopt_providers",
+        ] {
+            let start = body.find(name).expect("命令存在");
+            let rest = &body[start..];
+            let end = rest.find("\n}").expect("函数结束");
+            assert!(
+                rest[..end].contains("write_gate"),
+                "{name} 会把凭据相关信息送到前端，必须有写闸门"
+            );
+        }
     }
 }

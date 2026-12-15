@@ -25,6 +25,7 @@ import {
   useCreatePoolEntry,
   usePoolEntries,
   usePoolDecide,
+  usePoolInventory,
   usePoolProvidersForApp,
   usePoolStatus,
   useSetPoolEnabled,
@@ -32,6 +33,7 @@ import {
 } from "@/lib/query/pool";
 import type { PoolEntry, PoolWire } from "@/types/pool";
 import { PoolEntryRow } from "./PoolEntryRow";
+import { PoolImportDialog } from "./PoolImportDialog";
 import {
   deriveRailView,
   driftedPoolIds,
@@ -74,6 +76,9 @@ export function PoolRail({ appType, appName, onAddProvider }: PoolRailProps) {
   // 漂移只来自"刚刚发生的写"：读路径今天不返回漂移（见 poolState.ts 的注释）。
   const [recent, setRecent] = useState<RecentOutcome[]>([]);
   const [adding, setAdding] = useState(false);
+  const [importing, setImporting] = useState(false);
+  // 故意不按 enabled 传：关闭态那张卡要靠它说话（见 usePoolInventory 的注释）
+  const { data: inventory } = usePoolInventory();
 
   const view = useMemo(
     () =>
@@ -211,6 +216,62 @@ export function PoolRail({ appType, appName, onAddProvider }: PoolRailProps) {
         <div className="rounded-lg border border-border px-3 py-3 text-xs text-fg-3">
           <p className="text-sm font-medium text-fg-1">{t("pool.off.title")}</p>
           <p className="mt-1">{t("pool.off.body")}</p>
+          {/* 首次运行的落地页（§4.13-C）：计数来自一条**不受开关挡、也不写任何字节**的
+              读命令，所以这句"检测到 N 家"在池还没启用、我们自己的表还没建起来时就能说。
+              点一下 = 启用 + 打开预览，两步都在用户手上，没有启动路径上的自动行为。 */}
+          {inventory && inventory.readableRows > 0 && (
+            <div className="mt-2 flex flex-col gap-1.5">
+              <p>
+                {t("pool.off.detected", {
+                  count: inventory.readableRows,
+                  defaultValue: `检测到 ${inventory.readableRows} 家原版填过的供应商`,
+                })}
+                {inventory.sameAddressGroups > 0 && (
+                  <span className="text-fg-4">
+                    {" · "}
+                    {t("pool.off.detectedGroups", {
+                      // count 决定复数形式（i18next 认的是 count，不是任意变量名），
+                      // groups 留给文案本身插值用——少传一个就会静默退回 defaultValue
+                      count: inventory.sameAddressGroups,
+                      groups: inventory.sameAddressGroups,
+                      defaultValue: `${inventory.sameAddressGroups} 组同地址（是不是同一家由你确认）`,
+                    })}
+                  </span>
+                )}
+              </p>
+              {inventory.officialRows > 0 && (
+                <p className="text-fg-4">
+                  {t("pool.off.officialSkipped", {
+                    count: inventory.officialRows,
+                    defaultValue: `已排除 ${inventory.officialRows} 张官方订阅卡（不入池）`,
+                  })}
+                </p>
+              )}
+              {inventory.unreadableRows > 0 && (
+                <p className="text-fg-4">
+                  {t("pool.off.unreadable", {
+                    count: inventory.unreadableRows,
+                    defaultValue: `另有 ${inventory.unreadableRows} 行我们的读取器还不认（不会猜）`,
+                  })}
+                </p>
+              )}
+              <Button
+                size="sm"
+                variant="solid"
+                className="w-full justify-center"
+                disabled={setEnabled.isPending}
+                onClick={() =>
+                  setEnabled.mutate(true, {
+                    onSuccess: () => setImporting(true),
+                  })
+                }
+              >
+                {t("pool.off.enableAndImport", {
+                  defaultValue: "启用并收拢…",
+                })}
+              </Button>
+            </div>
+          )}
         </div>
       )}
 
@@ -240,9 +301,31 @@ export function PoolRail({ appType, appName, onAddProvider }: PoolRailProps) {
             {t("pool.empty.title")}
           </p>
           <p className="mt-1">{t("pool.empty.body")}</p>
+          {/* 空池有两条路：手工建一条，或者把原版填过的收拢进来。两个入口都给，
+              但都不自动动用户的数据——收拢永远是一次点出来的动作（FR-8）。 */}
+          {inventory && inventory.readableRows > 0 && (
+            <button
+              type="button"
+              className="mt-2 block self-start text-xs text-fg-3 underline decoration-fg-3 decoration-dotted underline-offset-2"
+              onClick={() => setImporting(true)}
+            >
+              {t("pool.empty.importFromUpstream", {
+                count: inventory.readableRows,
+                defaultValue: `从 CC Switch 已有的 ${inventory.readableRows} 家里收拢…`,
+              })}
+            </button>
+          )}
           <p className="mt-2">{t("pool.empty.consolidatePending")}</p>
         </div>
       )}
+
+      <PoolImportDialog
+        open={importing}
+        onOpenChange={setImporting}
+        onAdopted={() => {
+          void entries.refetch();
+        }}
+      />
 
       {enabled &&
         view.state !== "off" &&

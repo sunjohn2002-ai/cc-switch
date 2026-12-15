@@ -8,11 +8,16 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 import { poolApi } from "@/lib/api/pool";
 import {
+  selectedSourceKeys,
   stillAssignedTo,
   summarizeOutcomes,
+  unresolvedConflicts,
   type ApplyOutcome,
   type ApplyState,
+  type PoolCandidate,
+  type PoolCandidateGroup,
   type PoolEntryInput,
+  type PoolWire,
 } from "@/types/pool";
 
 /**
@@ -148,3 +153,107 @@ describe("删除被拒与扇出计数的纯函数", () => {
     expect(summarizeOutcomes([]).needsRouter).toBe(0);
   });
 });
+
+describe("存量收拢的命令契约（§4.11 / §4.13）", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue(undefined);
+  });
+
+  it("三条新命令的名字与参数形状对得上 Rust 侧", async () => {
+    await poolApi.inventory();
+    expect(lastCall()).toEqual(["pool_inventory", undefined]);
+
+    await poolApi.scanProviders();
+    expect(lastCall()).toEqual(["pool_scan_providers", undefined]);
+
+    await poolApi.adoptProviders(["claude:one", "codex:two"]);
+    expect(lastCall()).toEqual([
+      "pool_adopt_providers",
+      { sourceKeys: ["claude:one", "codex:two"] },
+    ]);
+  });
+
+  /**
+   * A-5 的前端这一半：收拢**只回传来源键**。
+   *
+   * 候选清单里本来就没有明文凭据（`keyMask` / `keyHash` 而已），提交时也只带
+   * `"{app}:{id}"`，凭据由后端回库里再读一次。这条测试钉的是"以后也别顺手把
+   * 表单里的 Key 塞进这个调用"——那样做类型上完全合法，只有测试拦得住。
+   */
+  it("收拢请求里只有一个来源键数组，没有任何凭据形状的东西", async () => {
+    await poolApi.adoptProviders(["claude:one"]);
+    const [, args] = lastCall();
+    expect(Object.keys(args ?? {})).toEqual(["sourceKeys"]);
+    // 载荷里除了来源键不许出现任何凭据形状的字段（"sourceKeys" 这个名字本身不算）
+    const payload = JSON.stringify(args ?? {});
+    // 载荷里除了来源键不许出现任何凭据形状的字段（"sourceKeys" 这个名字本身不算）
+    expect(payload.replace("sourceKeys", "")).not.toMatch(/token|sk-|apiKey|baseUrl/i);
+    expect(Object.values(args ?? {})[0]).toEqual(["claude:one"]);
+  });
+
+  it("selectedSourceKeys 排序返回勾中的来源键，未勾的一条都不带", () => {
+    const groups = [
+      scanGroup("https://192.0.2.10/v1", "anthropic", [
+        candidate("claude:a", "****1111"),
+        candidate("codex:b", "****2222"),
+      ]),
+    ];
+    expect(selectedSourceKeys(groups, new Set(["codex:b", "claude:a"]))).toEqual([
+      "claude:a",
+      "codex:b",
+    ]);
+    expect(selectedSourceKeys(groups, new Set())).toEqual([]);
+  });
+
+  /**
+   * AC-18.2：同地址不同 Key 的组，没勾出**恰好一条**就是未决冲突。
+   * 一条都没勾也算未决——"整组不勾"是一种选择，但"勾了两条"不是（那等于让我们挑）。
+   */
+  it("同地址不同 Key：零条或两条都算未决冲突，恰好一条才算解决", () => {
+    const conflicting = scanGroup("https://192.0.2.10/v1", "anthropic", [
+      candidate("claude:a", "****1111"),
+      candidate("codex:b", "****2222"),
+    ]);
+    expect(unresolvedConflicts([conflicting], new Set())).toHaveLength(1);
+    expect(
+      unresolvedConflicts([conflicting], new Set(["claude:a", "codex:b"])),
+    ).toHaveLength(1);
+    expect(unresolvedConflicts([conflicting], new Set(["claude:a"]))).toHaveLength(0);
+  });
+
+  /// 同地址但 Key 一致（`keyHash` 相同）不构成冲突：那是同一家被填了两遍。
+  it("Key 一致的重复行不算冲突", () => {
+    const same = scanGroup("https://192.0.2.10/v1", "anthropic", [
+      candidate("claude:a", "****1111"),
+      candidate("codex:b", "****1111"),
+    ]);
+    expect(unresolvedConflicts([same], new Set())).toHaveLength(0);
+  });
+});
+
+function candidate(sourceKey: string, keyHashTail: string): PoolCandidate {
+  const [appId, sourceId] = sourceKey.split(":");
+  return {
+    appId,
+    sourceId,
+    sourceKey,
+    name: `行 ${sourceId}`,
+    baseUrl: "https://192.0.2.10/v1",
+    wire: "anthropic",
+    keyMask: keyHashTail,
+    keyHash: keyHashTail.repeat(4),
+    lost: [],
+    alreadyAdopted: false,
+  };
+}
+
+function scanGroup(
+  address: string,
+  wire: PoolWire,
+  candidates: PoolCandidate[],
+): PoolCandidateGroup {
+  // keyConflict 由后端算（比较 keyHash），这里按同样的规矩算一遍，保持与线上一致
+  const distinct = new Set(candidates.map((item) => item.keyHash));
+  return { address, wire, candidates, keyConflict: distinct.size > 1 };
+}

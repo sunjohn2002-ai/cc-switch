@@ -18,9 +18,11 @@
 //! 写路径拒绝，既有 19 个 editor 与切换行为与今天完全一致（NFR-4 / AC-10.1）。
 //! 默认关闭是刻意的：一个把凭据集中起来的功能，不该在用户没点头之前就改变行为。
 
+pub mod codec;
 pub mod commands;
 pub mod dao;
 pub mod decide;
+pub mod inventory;
 pub mod model;
 pub mod project;
 pub mod router;

@@ -17,9 +17,12 @@ import type {
   DecisionView,
   DeleteReport,
   FanoutReport,
+  PoolAdoptReport,
   PoolAssignment,
   PoolEntry,
   PoolEntryInput,
+  PoolInventory,
+  PoolScanReport,
   PoolStatus,
   PoolWire,
 } from "@/types/pool";
@@ -84,5 +87,30 @@ export const poolApi = {
   /** 能不能指派（纯函数判定，不碰库）：`＋` 点不点得动 + 理由码 */
   async decide(appType: string, wire: PoolWire): Promise<DecisionView> {
     return invoke("pool_decide", { appType, wire });
+  },
+
+  /**
+   * 存量供应商计数总览。**不受 kill switch 影响、且一次写入都没有**，
+   * 所以那块关闭态的说明板才说得出"检测到 N 家原版供应商"（AC-18.1）。
+   * 返回里只有计数：没有名字、地址、Key。
+   */
+  async inventory(): Promise<PoolInventory> {
+    return invoke("pool_inventory");
+  },
+
+  /**
+   * 收拢候选清单。**受写闸门挡**（要把明文地址与 Key 指纹送到前端），
+   * 所以只在池开着之后调。候选里带的是 `keyMask` / `keyHash`，明文 Key 从不过界（A-5）。
+   */
+  async scanProviders(): Promise<PoolScanReport> {
+    return invoke("pool_scan_providers");
+  },
+
+  /**
+   * 收拢勾中的源行进池（FR-18）。回传的只有 `sourceKey`（`"{app}:{id}"`）——
+   * 后端自己回库里读凭据。后端会先做一次整库备份再写（FR-8）。
+   */
+  async adoptProviders(sourceKeys: string[]): Promise<PoolAdoptReport> {
+    return invoke("pool_adopt_providers", { sourceKeys });
   },
 };

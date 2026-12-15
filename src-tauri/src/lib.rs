@@ -2076,6 +2076,9 @@ pub fn run() {
             downstream::commands::pool_assign,
             downstream::commands::pool_unassign,
             downstream::commands::pool_decide,
+            downstream::commands::pool_inventory,
+            downstream::commands::pool_scan_providers,
+            downstream::commands::pool_adopt_providers,
         ]);
 
     let app = builder

@@ -3,7 +3,7 @@ param(
     [string]$SetName = "",
     [string]$SetValue = "",
     [string]$Dump = "",
-    [string]$Log = "C:/Users/teadr/AppData/Local/Temp/ccswitch-devhome/uia.log"
+    [string]$Log = "$env:TEMP/ccswitch-devhome/uia.log"
 )
 
 # Drive the `tauri dev` window through UI Automation.

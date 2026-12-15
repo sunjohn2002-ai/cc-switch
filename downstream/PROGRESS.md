@@ -13,9 +13,9 @@
 | Rust 后端（两张自有表、判定、投影、扇出、11 条 `pool_*` 命令） | **可用，但默认关闭**；开关在右栏标题行上（也可以继续用控制台） |
 | 前端数据层（`types/pool.ts` + `lib/api/pool.ts` + `lib/query/pool.ts`，17 个测试） | **可用**，右栏已经在用它 |
 | 右栏 UI / 组件（T-30 / T-31 / T-34 / T-35）                                        | **能看了，而且在真窗口里看过**：五态截图在 [`screenshots/`](screenshots/)，复现脚本在 [`tools/`](tools/)。池头那颗「添加供应商」就是上游那颗（同一个对话框），右栏挂在页头下面那一层；指派另外两档（拾取-点选 / 拖放）与扇出呈现（T-36）没做 |
-| M0 守卫（`scripts/downstream-guards.mjs` + 29 条测试 + `downstream-guards.yml`） | 判断逻辑**本地全绿**；那条 workflow **一次也没跑过**（未推送，本机无 `act`） |
+| M0 守卫（`scripts/downstream-guards.mjs` + 29 条测试 + `downstream-guards.yml`） | 判断逻辑全绿，而且推送后**第一次在 CI 真跑了一次**（run 49569649509）：脚本本体绿、前端门禁在 Linux 全绿；两处红——那个 job 没装依赖（127），以及 Clippy（本机复现不出来，未定论）。逐条在 §13.16 |
 | 你机器上的 `~/.cc-switch/cc-switch.db` | **一个字节都没被这条分支改过**（见 §4） |
-| 远端 fork | 已建，但今晚的提交**还没推送**（A-10：推送要你点头） |
+| 远端 fork | `downstream` 分支**已推送**（`32b8f09ec..a0213b09e`，16 个提交）；`upstream` 的 push URL 仍是 `DISABLED-never-push-to-upstream` |
 | M1 出口四条（属性测试 / 临时 HOME 集成 / NFR-1 核算 / I-5 守卫） | **凑齐**，逐条对号见 DEV-PLAN §13.10 |
 
 功能怎么开：任何一个 agent 页，右栏标题行那个开关就是（它写的就是 `pool_set_enabled`）。想用控制台也一样：
@@ -122,12 +122,13 @@ DEV-PLAN §4.8 原写"首次启动建表（关闭状态）"。实现改成了**�
 | T-25b：把 agent **接到**本地路由 | 判定层已就位（`downstream/router.rs`）。接管要动的是设备本地模式状态、而且会换掉用户自己选的路由指针（那上面还挂着他自己的故障转移队列）——这一步得是用户点的一下，跟"中心列不许有删除标记"是同一条规矩。剩下三步的形状已经读到底，写在 §13.12 |
 | `pool_retry_apply` / `pool_detect_duplicates` / `pool_consolidate` | 依赖前端与 T-25；单独一条命令挂上去也测不出真东西 |
 | T-24b：删掉"当前项"时上游怎么收拾 live 文件 | 还没逐支读完 `delete_inner` 的分支；收回路径里那处留了 TODO 注释指向 T-24b |
-| workflow 真跑一次 | 文件写好了、逻辑测了，但 Actions 一次没跑（未推送，本机无 `act`）。T-02 的验收"改一份 locale 就红"现在是本地证明的 |
+| ~~workflow 真跑一次~~（已还） | 推送后真跑了一次（§13.16）：脚本本体绿，前端门禁在 Linux 绿；两处红里那个缺依赖的已修。Clippy 那条**还没归属**——本机 Windows 复现不出来，日志匿名取不到（403），需要你从 Actions 页面贴那几行 |
+| 把 CI 那两个红按归属修掉 | 缺依赖那个改完待推；Clippy 那个在等日志：归属是上游 Linux-only 代码，就是我们不该碰上游文件（改 job 问的问题或同步上游），归属是我们自己，就直接修 |
 | 其余 16 个 agent 的登记 | 逐个核实写入语义才登记（DEV-PLAN §4.3 把这里列为最大风险点）。今天拒得多，但拒得有理由码 |
 
 ## 7. 你早上可能要做的四个决定
 
-1. **推不推**：本地领先 `origin/downstream` 一批提交，全貌跑这条看（不写死条数，写完就过期）：
+1. **CI 那两个红的归属**（推送之后第一次真跑出来的，逐条在 DEV-PLAN §13.16）：缺依赖那个我已经修好，**等你点头再推**；Clippy 那条本机复现不出来（Windows 上同一条命令 exit 0），日志匿名 403——要从 Actions 页面贴那几行才能定归属。全貌跑这条看（不写死条数，写完就过期）：
 
    ```bash
    git log --oneline origin/downstream..HEAD

@@ -980,6 +980,66 @@ shown red on the old value. Two small ones: the button's test assertion reads up
 (the bundle is registered at module load), so reload the window before screenshotting.
 
 
+
+### 13.16 那条 workflow 第一次真跑：三件事，两件红
+
+推送之后 `Downstream Guards` 第一次被执行（run 49569649509，提交 a0213b09e，3 个 job）。
+**结论按"证了什么"写，不按"绿了几格"写。**
+
+**证到的三件事：**
+
+1. 前端门禁（typecheck / format:check / knip / 全量 5392 条）在 **Linux** 上全绿。这条
+   值一次独立验证：本地那套 `--minWorkers=1 --maxWorkers=50%` 不是"我这台 16 核机器
+   上的巧合"（§13.11 那个结论本来只有一台机器的证据）。
+2. `node scripts/downstream-guards.mjs` 绿——I-4 / I-5 / NFR-1 / 横幅第一次在 CI 上被
+   **真证明**，此前只有本地（T-02 的验收一直是本地证的，见 §13.9）。
+3. `actions/checkout@v6` + `Fetch baselines`（`git fetch --depth=2000 upstream main`）
+   够脚本算出 merge-base 基线，没有触发那条 `exit 2` 的"基线取不到"分支。
+
+**两件红：**
+
+- **红 1：同 job 的 step 7 = `pnpm test:unit --project=jsdom tests/config/downstreamGuards.test.ts`。**
+  不是断言失败——**这个 job 根本没有 `pnpm install` 步骤**，所以是 127
+  `vitest: command not found`。同一 job 里 step 6（脚本本体）绿的，因为它只要 node 和
+  git。"脚本绿、脚本的测试红"恰好把病因指在依赖上而不是逻辑上。已补 `Install`
+  （`pnpm install --frozen-lockfile`）+ pnpm 缓存。
+- **红 2：backend job 的 Clippy**（`cargo clippy --manifest-path src-tauri/Cargo.toml
+  --all-targets -- -D warnings`，与上游
+  [ci.yml:485](../.github/workflows/ci.yml) **逐字相同**，不是我加的更严的版本）。
+  本机 Windows 上同一条命令 **exit 0**，toolchain 同为 1.95（`rust-toolchain.toml` 钉
+  1.95，本地 rustc/clippy 0.1.95）；我们自己的 `src-tauri/src/downstream/*` 里**没有任何
+  平台 cfg**（只有 `#[cfg(test)]`）；上游 `main` 今天的 CI 是绿的；自基线以来上游 68 个
+  提交里没有 clippy / lint 字样的修复。所以最可能是**上游代码里只在 Linux 进编译单元的
+  那一段**（`#[cfg(unix)]` / `target_os = "linux"` 之类）报的告警——Windows 上那段根本不
+  参与 lint。GitHub 的日志端点对匿名请求 403，所以**这条还没有定论**，等 CI 那几行日志。
+  两种归属的修法不同，别提前选：若是上游那段，我们既不碰上游文件（N-1 / NFR-1 预算）也
+  没必要碰，该改的是这个 job 问的问题（"我们有没有引入告警" vs "这棵树有没有告警"）或
+  同步一次上游；若是我们的，修它很便宜。
+
+**纪律（这条比那两个红值钱）**：**一条没执行过的 workflow 等于没写**。它会红在
+"连依赖都没装"这种最蠢的地方，而同一 job 里脚本本体照绿——本地跑过等价命令一点也证不了
+job 能跑。以后新增 CI job 的验收要写成一句：**"推上去真跑一次，并把每个 job 的结论贴出来"**，
+不是"本地跑过"。这条同时是 §13.9 那条"静默跳过的守卫比没有守卫更糟"的姊妹：
+**没跑过的守卫和跑过的守卫之间隔着的不是信心，是执行。**
+
+**English:** the guard workflow executed for real for the first time (3 jobs). Two of three
+were red, and the interesting part is *which*: the invariant script itself passed — I-4 / I-5 /
+NFR-1 / the banner rule, proven in CI rather than at my desk for the first time — and the
+frontend gate passed on Linux, which independently confirms the capped-worker finding of §13.11
+was not a 16-core-machine artifact. What went red: the same job's *test* of that script, because
+**the job never installs dependencies** (exit 127, `vitest: command not found` — script green,
+script's own test red, which localises the fault to dependencies, not logic), and `cargo clippy
+--all-targets -- -D warnings`, a command copied verbatim from upstream's own ci.yml. Locally that
+same command exits 0 on Windows with the same pinned 1.95 toolchain, our own `downstream/*`
+contains no platform `cfg` at all, and upstream's `main` is green today — so the likely source is
+a lint inside upstream code that only enters the compilation unit on Linux
+(`#[cfg(unix)]`-gated blocks), which Windows never lints. The logs endpoint 403s anonymously, so
+that one is **not concluded**; the two possible attributions get different fixes and I am not
+picking one before reading the log. The lesson is worth more than either red: **a workflow that
+has never executed has never been written.** It fails at "nobody installed the dependencies",
+with the real check in the same job passing happily beside it.
+
+
 ---
 
 *本文与 PLAN.md 同处 `downstream/`，上游永不创建该路径 → 零合并冲突。文档中的状态陈述截至 2026-12-14：`downstream/` 文档、`src-tauri/src/downstream/` 后端、前端数据层、以及 M0 的守卫三件套（T-02）都已在本地分支 `downstream` 上提交；远端 fork 已建但**这批提交尚未推送**（A-10：推送需人明确同意），所以自有 workflow 还一次也没跑过。§13 是最近一次实现回写（§13.9 = T-02）；此前"两文件未跟踪、位于 main 分支""前端一行未动"等陈述已过时，按 §10 留痕更正。逐日进度见 [PROGRESS.md](PROGRESS.md)。*

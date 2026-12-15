@@ -4,7 +4,7 @@ name: Downstream Guards
 # 上游的 ci.yml 管"这个应用能不能构建、测试过没过"；这份只管"我们有没有越界"：
 #   · I-4 自有表不进上游 SCHEMA_VERSION 梯
 #   · I-5 八份 src/i18n/locales/*.json 零 diff
-#   · NFR-1 受控触点 ≤ 5 个上游文件，且不许碰没登记的文件
+#   · NFR-1 受控触点 ≤ 6 个上游文件（额度怎么抬上去的见 §4.1 第 7 条），且不许碰没登记的文件
 #   · §13.8 fork 横幅不许出现 src= / href=（否则 readmeParity 连带红七份）
 # 判断逻辑只有一份：`scripts/downstream-guards.mjs`；同一份代码也被
 # `tests/config/downstreamGuards.test.ts` import 做单测，所以"该红的会红"在本地就能证。
@@ -50,6 +50,14 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: "20"
+          cache: pnpm
+
+      # 这个 job 也需要装依赖：`pnpm test:unit` 跑的是 node_modules/.bin 里的 vitest。
+      # 这条是真跑出来的——第一次执行时这一步直接 127（vitest: command not found），
+      # 而上一行的 `node scripts/downstream-guards.mjs` 反而过了，因为它只要 node 和 git。
+      # 见 DEV-PLAN §13.16：写好的 workflow 不跑一次，就永远不知道它连依赖都没装。
+      - name: Install
+        run: pnpm install --frozen-lockfile
 
       - name: Run guard script
         run: node scripts/downstream-guards.mjs

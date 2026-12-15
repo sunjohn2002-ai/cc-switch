@@ -9,6 +9,30 @@ jsdom 里的 21 条组件测试证不了像素，也证不出一句中文文案�
 
 Windows 专用（PowerShell + UI Automation），不参与 CI，也不进构建产物。
 
+
+## 0. 另一种"读真库"：数一数今天到底能收几家（`measure-provider-coverage.py`）
+
+截图那套跑的是**界面**；这一支跑的是**数据**：把 `~/.cc-switch/cc-switch.db` 的
+`providers` 逐行按读取器的规则过一遍，只打印**计数与理由码**。它回答的是一个只有真库
+能回答的问题——"我这台机器上那些供应商，今天能收进池几条？收不了的每一行是因为什么？"
+（读码问不出来，夹具也只能反映我们想象过的形状。）
+
+```bash
+# 只读真库：复制到临时目录再打开副本，跑完删掉；不参与 CI，也不进构建产物
+PYTHONIOENCODING=utf-8 python -I downstream/tools/measure-provider-coverage.py
+```
+
+**输出里没有任何 Key / URL / 供应商名**（A-5）：长这样
+`claude url no-key -> 2`、`claude.ANTHROPIC_API_KEY -> KEY_SHAPE_NOT_PORTABLE`、
+`TOTAL rows=32 adoptable=11 refused=18 (+3 official)`。第一次跑出来的数与它改了什么，
+写在 [DEV-PLAN §13.19](../DEV-PLAN.md)。
+
+一条要紧的 caveat：**这是对读取器规则的 Python 镜像，不是读取器本身。**它逐条对齐
+`ClaudeProjection::of` 留下的那几个 env 变量名、`extract_codex_api_key`
+（`auth.OPENAI_API_KEY` 优先）与 `extract_codex_base_url`（只读**活动的**
+`[model_providers.<active>]`）。规则与 Rust 侧漂移时以 Rust 侧为准并回来改这里；
+界面上真正权威的那份数永远是 `pool_inventory` 报的。
+
 ## 1. 先把应用安全地跑起来
 
 ```bash

@@ -1059,6 +1059,8 @@ Glossary: **Pool entry** — a vendor credential record independent of any agent
 - 本节早先写过"前端一行未动，pnpm 门禁未跑"——那句按 §10 口径留痕更正：跑全量之后才暴露出 §13.8 那两条红
 - 工具链：这台开发机原本没有 Rust。已在用户目录装 rustup / rustc（`%USERPROFILE%\.cargo\bin`，`--no-modify-path`，PATH 未改），所以以上都是**本地结果**：M0 的自有 CI 守卫 workflow 还没写，"CI 也绿"这句话现在还不能说
 
+一条硬规矩（§13.20 踩过才知道）：**"验证过 Rust"这一步必须包含一次不带 `--tests` 的编译**（`cargo check --lib` 或 `cargo clippy --lib`）。`--all-targets` / `--lib`（测试）都开着 `cfg(test)`，看不见 `#[cfg(test)]` 门后面的符号，也看不见只有生产构建才会报的错。自有 workflow 的 backend job 已经加了那一步。
+
 ### 13.8 上游两条"调用点"守卫红在我们自己的提交上
 
 这两条都不是实现 bug，而是**上游把"注册了却没人用"当缺陷**，它们各自拦住了一类我们会犯的错：
@@ -1366,6 +1368,86 @@ python -I -c "import sqlite3,os;c=sqlite3.connect('file:'+os.path.expanduser('~/
 **English:** half of §4.11 and §4.13 is now code — `codec.rs` reads a row the original wrote into a semantic Draft and records which keys cannot cross over, `inventory.rs` does the count / scan / adopt trio plus official-card filtering and a per-install salt, `PoolImportDialog.tsx` is the preview, the schema is at v2 and three more `pool_*` commands are registered. **The design decision worth stating first: we did not write a seventh copy of dialect knowledge.** The three agents we can read are read through upstream's own accessors (`ClaudeProjection::of`, `GeminiProjection::of`, `extract_codex_api_key` + `active_provider_str`), and the other sixteen are refused with a reason code rather than guessed at — "we cannot read this one" is a sentence the UI says, not a panic. Nine things only showed up while writing it: (1) "reuse `normalize_deeplink_base_url`" is not reusable — the function is private and only trims, so `HTTPS://X:443/v1` and `https://x/v1` looked like two vendors; we wrote `address_key` (case + default port, **paths kept distinct**, because `/v1` vs `/compat` really are two vendors). (2) Idempotency comes from the new `source_key` column with its unique index, not from `rowHash` — which was always answering a different question, and the honest gap is that **a source row edited after adoption is still not detected**. (3) Own migrations go add column → backfill → *then* create the unique index, so dirty history can never fail a user's upgrade; SQLite lets many `NULL`s coexist, so hand-made pool entries are unaffected. (4) `backup_database_file()` takes the connection lock itself, so the pre-write backup has to happen **before** we take ours or the command deadlocks — and a deadlock does not fail an assertion, it just hangs. (5) No credential ever crosses the IPC boundary: candidates carry a tail-four mask plus a salted digest (the salt is a one-time UUID in `settings.pool.key_salt`, using `uuid` because `rand` is not an upstream dependency and Cargo.toml is not worth a controlled touch), and the adopt call carries only `sourceKeys`, with Rust re-reading the credential from the row — which makes A-5 structural rather than a promise. (6) **i18next selects plural forms from a variable literally named `count`**: pass `{groups: n}` and it silently falls back to the inline `defaultValue`, putting Chinese copy on the English screen with no error anywhere — two call sites hit this, and the guard is the assertion that no raw key or fallback string may appear on screen. (7) Radix dialogs render into a `document.body` portal, so `container.querySelectorAll` finds nothing and tests must query through `screen`. (8) "Nothing is ticked by default" and "conflict groups are single-choice" share one `Set` state, so an unresolved conflict means zero-or-two-or-more picked within a group; zero counts as unresolved on purpose. (9) One `IconPicker` test timed out in the 390-file full run and passed standalone and alongside the heaviest suite — the scheduling problem from §13.11 again, not a regression. What is still open, by task id: T-62 / T-63 (field-level union and a real conflict selector — today the only conflict shape is same-address-different-key), T-66 (additive agents must stop reporting `waitsUntilSwitch`), T-47 (foreign database, still behind D-5), and three of the four sources §4.13-A lists — `provider_endpoints`, the `universal_providers` blob and the file-only entries of additive agents — of which today we read only the `providers` table.
 
 
+### 13.19 第一次真库覆盖率实测：32 行里今天能收 11 行，剩下的每一行都有名字
+
+读取器覆盖率是个**只能向真库问**的数：读码问不出"哪些形状真的存在"，夹具也只能反映我们
+想象过的形状。所以有了 [`downstream/tools/measure-provider-coverage.py`](tools/measure-provider-coverage.py)
+——把真库连同 `-wal` / `-shm` 复制到临时目录（**真库只被复制，不被打开写**，也不跟运行中的
+原版抢 WAL 锁），逐行按读取器的规则过一遍，**只打印计数与理由码**（A-5：没有 Key、没有
+URL、没有供应商名出这台机器）。跑法与那条要紧的 caveat 写在 [`tools/README.md`](tools/README.md)：
+**这是规则的 Python 镜像，不是读取器本身**，界面上权威的那份数永远是 `pool_inventory`。
+
+本机 2026-12-16 一次跑出来的数（**一台机器，不是抽样**）：
+
+| | 行数 | 说明 |
+| --- | --- | --- |
+| `providers` 全表 | 32 | `user_version = 31` |
+| 官方卡，排除 | 3 | 全是 `OFFICIAL_SEED_ID`（这台机器没有账号卡片、没有 `is_official_for_app` 命中的） |
+| **可收拢** | **11** | claude 4 · codex 6 · gemini 1 |
+| `NO_READER` | 14 | opencode 6 · pi 6 · agy 1 · mcode 1 |
+| `KEY_SHAPE_NOT_PORTABLE` | 2 | claude 行的凭据在 `ANTHROPIC_API_KEY` 里 |
+| `NO_STATIC_KEY` | 2 | claude 1 · gemini 1：地址与 Key 都没有 |
+| `NO_ADDRESS` | 0 | **这台机器一行都没有**——那一格是给 Bedrock / Vertex 那类形状留的，今天没有真数据证明它存在 |
+
+`11 + 18 + 3 = 32` 对得上。这一跑改了三件事：
+
+1. **两个拒绝码从"觉得该有"变成"实测撞见"**。`KEY_SHAPE_NOT_PORTABLE` 那一格不是洁癖：
+   上游 `proxy::providers::claude::extract_key` 的清单是
+   `AUTH_TOKEN → API_KEY → OPENROUTER_API_KEY → OPENAI_API_KEY → GEMINI_API_KEY → BEDROCK → 顶层 apiKey`，
+   而我们投影回去一律写 `ANTHROPIC_AUTH_TOKEN`（`project.rs`），也就是说把 `API_KEY` 那两行
+   收进来会**把 `x-api-key` 换成 `Authorization: Bearer`**。上一版把这叫 `NO_STATIC_KEY` 是假话
+   ——那两行明明填着 Key。拆码的实现在 `codec.rs::classify_missing_claude_key`，注释里写死了
+   一条纪律：**分类时多看那一眼只用来分类，不用来取值**，`Draft` 里的 Key 仍然只从投影来
+   （否则"读到的键 ⊆ 上游认作关键字段的键"这条就破了）。
+2. **扩面的顺序有了证据**。剩下 18 行里 14 行是 `NO_READER`，其中 **12 行只在 opencode 与 pi
+   两家里**。所以 T-50..T-57 该先做这两家（各 6 行），而不是按 agent 字母表或按"哪家最像
+   claude"来排。这条直接改写 §4.12 里那句"先做 claude 一家拿证据"之后的排序。
+3. **`Loses` 在 claude 家几乎是常态**：7 行里 6 行带着我们没建模的 env 键（`ANTHROPIC_DEFAULT_*_MODEL`
+   那一族、`CLAUDE_CODE_SUBAGENT_MODEL`、`MAX_OUTPUT_TOKENS`）。于是 T-63 的预览文案不能
+   "逐键列出"——每条 claude 行都会甩出七八个键名，等于没说话。要**按族归并**（`默认模型档位 ×4`、
+   `会话行为开关 ×2` 这种），这是文案问题也是数据结构问题，登记进 T-63。
+
+一个反直觉的副产品：**规则最严的那一家读得最多**。codex 那 6 行靠的是上游
+`extract_codex_base_url` 那条"只读活动的 `[model_providers.<active>]`，非活动段落一律不读"
+——我第一版镜像用了"任意深度找 `base_url`"，反而数出更多也**更错**的数。严格不等于少读，
+严格等于读对。
+
+还没被这次实测覆盖的：`provider_endpoints` 的备用地址、`universal_providers` 那坨 JSON、
+累加式 13 家只在 agent 自己文件里的条目（§4.13-A 那四样，脚本今天只数了 `providers` 表）。
+
+**English:** reader coverage is a number you can only ask the live database — reading the code cannot tell you which shapes actually exist, and fixtures only reflect the shapes we imagined. So `downstream/tools/measure-provider-coverage.py` copies the real database (plus `-wal`/`-shm`) into a temp directory — the real file is copied, never opened for write, so we also do not fight the running original for the WAL lock — walks every `providers` row through the reader's rules, and prints **counts and reason codes only** (A-5: no key, URL or vendor name leaves the machine). The caveat stated in `tools/README.md` matters: *this is a Python mirror of the rules, not the reader*; the authoritative number in the product is `pool_inventory`. One run on this box, 2026-12-16 (one machine, not a sample): 32 rows, `user_version = 31`; 3 official cards excluded (all `OFFICIAL_SEED_ID`); **11 adoptable** (claude 4 · codex 6 · gemini 1); 14 `NO_READER` (opencode 6, pi 6, agy 1, mcode 1); 2 `KEY_SHAPE_NOT_PORTABLE`; 2 `NO_STATIC_KEY`; and **0 `NO_ADDRESS`** — that bucket exists for Bedrock/Vertex-shaped rows which this library simply does not contain. Three things changed because of it. (1) Two refusal codes went from "we thought this case deserves its own name" to "we met it": upstream's claude `extract_key` accepts `AUTH_TOKEN → API_KEY → OPENROUTER → OPENAI → GEMINI → BEDROCK → top-level apiKey`, while our projection always writes `ANTHROPIC_AUTH_TOKEN`, so adopting an `ANTHROPIC_API_KEY` row would silently turn `x-api-key` into `Authorization: Bearer` — calling that "no static key" was a lie about a row that plainly has one. The classifier's comment pins the discipline: **the extra look is for classifying, never for taking a value**; the Draft's key still comes only from the projection. (2) The backlog now has evidence: of the 18 refused rows, 14 have no reader and **12 of those live in just two agents, opencode and pi** — so T-50..T-57 should start there rather than alphabetically. (3) `Loses` is the norm in claude rows (6 of 7 carry unmodelled env keys — the `ANTHROPIC_DEFAULT_*_MODEL` family and friends), so T-63's preview must group them by family instead of listing keys, or every claude row will dump eight names and say nothing. One counter-intuitive by-product: **the strictest rule read the most** — codex's six rows come from upstream's "only the active `[model_providers.<active>]` section, never a leftover one"; my first mirror searched for `base_url` at any depth and counted more rows that were simply wrong. Strictness is not less reading, it is correct reading. Still uncovered by this measurement: `provider_endpoints`, the `universal_providers` blob, and the entries that exist only inside the 13 additive agents' own files.
+
+### 13.20 门禁里没有一步是"不带 `cfg(test)` 的"：应用本体编不过而全绿
+
+**症状**：`cargo test --lib` 全绿，`cargo clippy --all-targets` 全绿，自有 workflow 两步全绿——
+而 `cargo clippy --lib`（不带 tests）报 `E0432: no is_official_account_card_id in database`。
+也就是说 `cargo build` 编不出应用。
+
+**原因**：上游那个符号的再导出写着 `#[cfg(test)]`（`database/mod.rs` 里
+`pub(crate) use dao::providers_seed::is_official_account_card_id;` 上面就是那行 gate），
+而我们生产代码里的 `inventory.rs` import 了它。`dao` 模块本身是私有的，所以生产侧根本没有路径
+能拿到它。
+
+**为什么所有门禁都没抓到**：`cargo test --lib`、`cargo clippy --all-targets`、
+`cargo nextest --lib` 全都开着 `cfg(test)`。**我们前后两套门禁里没有任何一步编译过
+"不带测试的 lib"**，而那正是 `cargo build` 要的目标。这一条比它修掉的那个洞更值钱：
+凡是 import 上游符号，都要用 `cargo check --lib` 验一次，"测试里能用"不等于"存在"。
+
+**补法**（都做了）：自有 workflow 的 backend job 在 Format check 与 Clippy 之间加一步
+`cargo check --manifest-path src-tauri/Cargo.toml --lib`（只 `check` 不 `-D warnings`：这条
+要抓的是"编不过"，不是替上游代码的告警负责）；本地验证清单里把 `cargo clippy --lib`（不带
+`--tests`）排在 `--all-targets` 前面。判定本身改成用两份**导出的料**复原
+（`OFFICIAL_ACCOUNT_CARD_INFIX` 中缀 + `AppType::all()` 登记表 + 后缀 16 位十六进制），不手抄名单，
+也接受"比上游略宽"——宽出来的方向是多排除，而排除是安全方向。
+
+**顺带一条同类更正**：`cargo fmt --all -- --check` 当时对我们自己的 `commands.rs` /
+`model.rs` / `schema.rs` 报 diff，也就是说那三个文件是带着没格式化的形状提交进去的，而
+PROGRESS §3 早先写着"fmt 干净"。原因是我跑的那条命令不带 `--all`。**"我跑过"和"门禁会跑的那条"
+不是一回事**，这一条与上面那条是同一个病的两个面。
+
+**English:** the symptom was a green suite and an app that does not build. `cargo test --lib`, `cargo clippy --all-targets` and `cargo nextest --lib` were all green, our own workflow's two backend steps were green, and `cargo clippy --lib` (without tests) failed with `E0432: no is_official_account_card_id in database` — i.e. `cargo build` could not build the application. The reason: upstream gates that re-export behind `#[cfg(test)]` in `database/mod.rs`, `dao` itself is private, and our production `inventory.rs` imported it anyway. Why nothing caught it: every gate we have — before and after — compiles with `cfg(test)` on, so **not one step ever built the lib the way `cargo build` does**. The lesson is worth more than the bug: any time we import an upstream symbol, `cargo check --lib` is the check that proves the symbol exists outside tests. Both fixes landed — a `cargo check --lib` step wedged between Format check and Clippy (plain `check`, not `-D warnings`, because this step polices "does not compile", not upstream's lint output), and `cargo clippy --lib` before `--all-targets` in the local routine. The predicate itself is now rebuilt from two *exported* pieces (the account-card infix plus the `AppType::all()` registry, with the 16-hex-digit suffix constraint) rather than a hand-typed name list, accepting that we are slightly wider than upstream in the safe direction (excluding more). One correction of the same family while we are here: `cargo fmt --all -- --check` reported diffs in our own `commands.rs`, `model.rs` and `schema.rs`, meaning those three were committed unformatted while PROGRESS §3 claimed formatting was clean — because the command I ran had no `--all`. "I ran a check" and "the check the gate runs" are not the same sentence, which is the same disease in a second place.
+
+
 ---
 
-*本文与 PLAN.md 同处 `downstream/`，上游永不创建该路径 → 零合并冲突。文档中的状态陈述截至 2026-12-16：`downstream/` 文档、`src-tauri/src/downstream/` 后端（含本批新增的 `codec.rs` 与 `inventory.rs`）、前端数据层与右栏、M0 的守卫三件套（T-02）、M3 的右栏与真机截图都在本地分支 `downstream` 上提交。远端 fork 停在 `9b7bdc799`（那 4 个文档提交是人点头推的，A-10 一次授权只管一次）；今晚这两个提交（代码 `6597513c9` + 本次文档）仍在本地，等一句话再推。自有 workflow 此前已真跑过一次（§13.16：三 job，两红）。§13 是最近一次实现回写（§13.16 = CI 首跑，§13.17 = 存量 provider 读真库，§13.18 = 存量收拢落地）。逐日进度见 [PROGRESS.md](PROGRESS.md)。*
+*本文与 PLAN.md 同处 `downstream/`，上游永不创建该路径 → 零合并冲突。文档中的状态陈述截至 2026-12-16：`downstream/` 文档、`src-tauri/src/downstream/` 后端（含本批新增的 `codec.rs` 与 `inventory.rs`）、前端数据层与右栏、M0 的守卫三件套（T-02）、M3 的右栏与真机截图都在本地分支 `downstream` 上提交。远端 fork 停在 `9b7bdc799`（那 4 个文档提交是人点头推的，A-10 一次授权只管一次）；今晚这一串四个提交（`6597513c9` 代码 · `9703d2db7` 文档 · `5b0607f3d` 修构建洞与新拒绝码 · 加本次文档）都在本地，等一句话再推。自有 workflow 此前已真跑过一次（§13.16：三 job，两红）。§13 是最近一次实现回写（§13.16 = CI 首跑，§13.17 = 存量 provider 读真库，§13.18 = 存量收拢落地，§13.19 = 真库覆盖率实测，§13.20 = 不带 cfg(test) 的构建洞）。逐日进度见 [PROGRESS.md](PROGRESS.md)。*

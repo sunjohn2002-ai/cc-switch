@@ -2,6 +2,8 @@
 
 一句话：**后端 + 数据层 + M0 守卫立住了，M1 四条出口条件凑齐了，前端"抖动"查清楚并解决了；T-25 读到底——判定层补上了，接管那一半（T-25b）故意没做。右栏画出来了，而且真在窗口里跑过一遍：五态截图入库，跑这一趟还揪出一个测试结构上永远看不见的中文文案缺陷。**
 
+最新一批不写代码，是把"原版填过的 provider 本 fork 要能读出来"这句话**拆成三个问题**并给出方案（[DEV-PLAN §4.11](DEV-PLAN.md)）——其中第一个的答案已经成立：**读得到**，因为两个 app 本来就共用同一份库。缺的是"收进池"那一步，以及一个新决定要你拍（D-5：要不要独立数据目录）。
+
 写给两类读者：给你（早上看），也给以后想接手的社区成员。文末英文摘要。
 
 ---
@@ -15,6 +17,7 @@
 | 右栏 UI / 组件（T-30 / T-31 / T-34 / T-35）                                        | **能看了，而且在真窗口里看过**：五态截图在 [`screenshots/`](screenshots/)，复现脚本在 [`tools/`](tools/)。池头那颗「添加供应商」就是上游那颗（同一个对话框），右栏挂在页头下面那一层；指派另外两档（拾取-点选 / 拖放）与扇出呈现（T-36）没做 |
 | M0 守卫（`scripts/downstream-guards.mjs` + 29 条测试 + `downstream-guards.yml`） | 判断逻辑全绿，而且推送后**第一次在 CI 真跑了一次**（run 49569649509）：脚本本体绿、前端门禁在 Linux 全绿；两处红——那个 job 没装依赖（127），以及 Clippy（本机复现不出来，未定论）。逐条在 §13.16 |
 | 你机器上的 `~/.cc-switch/cc-switch.db` | **一个字节都没被这条分支改过**（见 §4） |
+| 原版填过的那些 provider（本机实测 32 行 / 9 个 agent） | **fork 读得出来**——两个 app 本来就共用同一份库，中栏显示的就是同一张 `providers` 表。今天**没有**的是"把它们收进池"那条路（T-44..T-46 未排期，方案已定：DEV-PLAN §4.11） |
 | 远端 fork | `downstream` 分支**已推送**（`32b8f09ec..a0213b09e`，16 个提交）；`upstream` 的 push URL 仍是 `DISABLED-never-push-to-upstream` |
 | M1 出口四条（属性测试 / 临时 HOME 集成 / NFR-1 核算 / I-5 守卫） | **凑齐**，逐条对号见 DEV-PLAN §13.10 |
 
@@ -91,7 +94,7 @@ DEV-PLAN §4.8 原写"首次启动建表（关闭状态）"。实现改成了**�
 
 净效果：今晚这批代码即使编译进应用，对你真实的 `~/.cc-switch/cc-switch.db` 也是零写入。回滚还是那句：关开关 + 删两张表，`providers` 从未被改形，所以没有反向迁移。
 
-## 5. 读码、跑门禁、跑真应用读出来的十件事（1–3 → DEV-PLAN §13.1–13.7；4–5 → §13.8；6 → §13.9 与 §12；7 → §13.12；8 → §13.13；10 → §13.15）
+## 5. 读码、跑门禁、跑真应用读出来的十一件事（1–3 → DEV-PLAN §13.1–13.7；4–5 → §13.8；6 → §13.9 与 §12；7 → §13.12；8 → §13.13；10 → §13.15；11 → §4.11 与 §13.17）
 
 1. **四态不够用**。判定表在写之前就会拒两类（要路由器 / 不可指派），塞进 `SkippedDrift` 等于撒谎 —— 那个状态专指"没覆盖你，因为你的手改更值钱"。补成六态，每条非成功结局带机器码 `reason` + 人读 `detail`。**界面扇出条因此要多两格**（符号预算还剩余额）。
 2. **一条池条目今天最多只有一个 agent 能直连**。三个已登记 agent 各说一种原生协议，而条目只有一个 `wire`。所以 AC-11.1 的"多 agent 同时收到"必然要等 **T-25 路由投影** —— T-25 从"增强"升为那条场景的前置条件。有个测试专门钉住这个登记表形状。
@@ -109,6 +112,8 @@ DEV-PLAN §4.8 原写"首次启动建表（关闭状态）"。实现改成了**�
 
 10. **两颗「添加」是同一个动作的两个名字，不是一个动作。** 用户的话是「请直接用原版黄色的『添加供应商』按钮」——连同它打开的那个页面。于是池头那颗复用上游的 `variant`、上游的文案键、上游的对话框，我们自造的三字段小表单降级成它下面一条次级链接（那条才是唯一写 `pool_create_entry` 的入口，而`registeredCommands` 守卫不许一条注册命令没有调用点）。改名过程中「添加到池」在**英文里**与表单提交键撞成同一个名字，中文不撞——§13.14 那条病的反向症状，守卫已补并验红。
 
+11. **"原版填的 provider 读不出来"这句话里其实有三个问题，其中一个今天已经成立。** 只读跑了一遍真库：fork 与原版本来就共用 `~/.cc-switch/cc-switch.db`（那个路径**不由 bundle identifier 派生**），所以"看得见"不用写一行代码——看着读不出来的是 dev 跑在 `CC_SWITCH_TEST_HOME` 的空库里（副本喂法见 [`tools/README.md`](tools/README.md) 第 5 节）。真库给出四条只有码里读不到的约束：`providers` 有 4 列不在建表 DDL 里（外来库必须按 `table_info` 取列交集）、备用 URL 在 `provider_endpoints` 那张表里、`universal_providers` 是 `settings` 里的一坨 JSON 而不是表（这类卡入池是**无损**的）、以及 `providers.id` 有三个命名空间（`pool-*` / `universal-{app}-*` / 其余）——来源光看前缀就能判，不必碰 `providers.meta`。顺手读出一个真风险：**上游那三条"整库换镜像"的路径（导入 SQL / 恢复备份 / WebDAV 同步）结果 = 镜像里有什么就是什么**——从原版同步或导入一次，我们那两张表连同开关键一起消失，界面只是回到关闭态，看不出用户的条目是被换掉的；反过来，从**本 fork** 做的备份恢复则池跟着一起回来（所以搬测试机拷 `cc-switch.db` 就连池一起搬）。方案在 §4.11，测量与那个风险在 §13.17。
+
 4、5、8 都不是实现 bug，是**我先提交了、后来才跑全量**才看见的红——所以 §3 那张表现在才是完整的。8 的第四条还顶出了今晚唯一一次规约变更：NFR-1 的 ≤5 → ≤6（DEV-PLAN §4.1 第 7 条写了书面理由，也写了怎么否决它）。
 
 ## 6. 明确没做的（不是遗漏，是排期）
@@ -124,9 +129,10 @@ DEV-PLAN §4.8 原写"首次启动建表（关闭状态）"。实现改成了**�
 | T-24b：删掉"当前项"时上游怎么收拾 live 文件 | 还没逐支读完 `delete_inner` 的分支；收回路径里那处留了 TODO 注释指向 T-24b |
 | ~~workflow 真跑一次~~（已还） | 推送后真跑了一次（§13.16）：脚本本体绿，前端门禁在 Linux 绿；两处红里那个缺依赖的已修。Clippy 那条**还没归属**——本机 Windows 复现不出来，日志匿名取不到（403），需要你从 Actions 页面贴那几行 |
 | 把 CI 那两个红按归属修掉 | 缺依赖那个改完待推；Clippy 那个在等日志：归属是上游 Linux-only 代码，就是我们不该碰上游文件（改 job 问的问题或同步上游），归属是我们自己，就直接修 |
+| 把原版填的 provider 收进池（T-44 读取器 / T-45 预览与入池 / T-46 来源标记） | **方案已定**（DEV-PLAN §4.11：三 agent 形状签名、复用上游 `extract_*` 不复制、只复制不删源行、损失先说、0 受控触点），今天不动手有两层：它要的预览/勾选壳就是 T-41 归并向导那层，两者共用；而"要不要连别人那份库一起读"是 D-5，答了我才好决定这是主路径还是边角功能 |
 | 其余 16 个 agent 的登记 | 逐个核实写入语义才登记（DEV-PLAN §4.3 把这里列为最大风险点）。今天拒得多，但拒得有理由码 |
 
-## 7. 你早上可能要做的四个决定
+## 7. 你早上可能要做的五个决定
 
 1. **CI 那两个红的归属**（推送之后第一次真跑出来的，逐条在 DEV-PLAN §13.16）：缺依赖那个我已经修好，**等你点头再推**；Clippy 那条本机复现不出来（Windows 上同一条命令 exit 0），日志匿名 403——要从 Actions 页面贴那几行才能定归属。全貌跑这条看（不写死条数，写完就过期）：
 
@@ -139,6 +145,12 @@ DEV-PLAN §4.8 原写"首次启动建表（关闭状态）"。实现改成了**�
 2. **默认分支**：fork 的默认分支还是 `main`，README 横幅与界面稿在落地页仍看不见（详见 `d401b060b` 提交说明）。这一步只能在 web 上做。
 3. **NFR-1 被我抬了一格（≤5 → ≤6）**：多出来的是 `tests/msw/handlers.ts` 与 `tests/config/localeParity.test.ts` 两个上游测试侧文件，运行时代码一行没多碰。书面理由在 DEV-PLAN §4.1 第 7 条，那里也写了怎么否决它：把 `scripts/downstream-guards.mjs` 的 `TOUCH_BUDGET` 改回 5，守卫立刻把这两处 diff 报成违规——那时该改的是实现（例如让右栏在关闭状态下干脆不问后端），不是那行注释。**这是今晚唯一一次改自家规约， 值得你一眼。**
 4. **下一步方向**：你定的 ③ → ② → ① **三条都到了各自能到的地方**——③ 病因与解法（DEV-PLAN §13.11）；② 判定层补上了，多 agent 扇出还差"接管"那一半 T-25b，我没有替你按下那个权力（§13.12 末尾三条就是它的全部形状，谁接都够）；① 右栏已经在屏幕上（本节开头那几行）。现在最欠的三条，按"离能看见的距离"排：**a)** 五态截图已入 [`screenshots/`](screenshots/)——没退出你正在用的那个应用：改用 `--config` 塞一份只换 identifier 的 fragment 就有自己的实例锁（[`tools/README.md`](tools/README.md) 第 1 节）。**剩下的视觉活**是 T-36 扇出呈现那条 `⌁N ◌N ⚠N ✗N`，那才是右栏还没兑现的一半；**b)** T-36 扇出呈现——后端早就在回那份报告，界面只用了它的十分之一；**c)** T-25b 接管那一步，它需要你先同意"界面上出现一个会改用户路由指针的按钮"这件事本身。
+
+5. **D-5：这个 fork 要不要一个自己的数据目录？**（你问"原版填的 provider 要能读出来"，答案的形状挂在它上面）今天 fork 与原版共用 `~/.cc-switch`，所以**"读得出来"已经成立，缺的只是"收进池"**（T-44..T-46，零受控触点，随时可做）。两条路各自的代价：
+   - **维持共用**：什么都不用改，两个 app 看同一份凭据；代价是 §13.17 那条一直成立——**从原版做的镜像**（同步一次 / 导一份 SQL / 恢复一份原版的备份）会把我们那两张表连同开关键一起换掉，而且界面无声；反过来本 fork 自己做的镜像会把池带回来（搬测试机拷 `cc-switch.db` 就连池一起搬）。真正会痛的是两边混着用的人。零触点的治法是"警告 + 写前备份"，一格触点的治法是往上游 `SYNC_PRESERVE_TABLES` 加两行（只覆盖同步那一支）。
+   - **换独立目录**（跟原版彻底分开装）：那"读原版"就变成首次运行的迁移向导（T-47，L，只读打开 + 版本门 + 列交集），而且要顺手回答"两份能不能同时开"（同一份 WAL 库、`busy_timeout = 5000`）与"跨设备同步时谁保护我们的两张表"——后者最省的做法是往上游 `SYNC_PRESERVE_TABLES` 里加两行，**那要花掉最后一格受控触点**（现在留给 T-37）。
+   
+   我没有替你选，也没先写代码：这一步选错，改的是安装形态而不是一个函数。完整表在 DEV-PLAN §11 D-5。
 
 ## 8. 环境记录
 
@@ -176,4 +188,7 @@ We then ran the real app, and it paid for itself. `CC_SWITCH_TEST_HOME` pointed 
 
 The rail then moved, and the add button got swapped (both from looking at the real window, §13.15): mounting it level with `<main>` made it cover the page header row, so it now sits beside the body, under the header, and the toolbar spans the full width again. And "just use the original yellow Add Provider button" — including what it opens: the pool head reuses upstream's `variant`, upstream's `provider.addProvider` key and the same `AddProviderDialog` (the dialog stays in `App`; the rail takes one callback), while our three-field mini-form is demoted to a secondary link, because it is the only UI call site for `pool_create_entry` and the repo's guard treats a registered command with no call site as a defect. The stated cost: while the pool is on, that primary button adds a provider for the current agent, not an entry to the pool — having upstream's form emit pool entries is T-32's job. Renaming our button to "Add to pool" then collided with the form's submit label in English only (Chinese said 加入池), the mirror image of the one-language collapse above; the per-language guard now covers same-screen labels and was shown red on the old value.
 
-Findings written back into the spec: six outcome states, not four (§13.1); at most one agent can hold an entry directly under today's registry, so AC-11.1's multi-agent case is gated on T-25 (§13.3); `get_current_provider()` is a cache (§13.4); both upstream call-site guards went red on our own commits and only a _full_ test run shows them (§13.8); and DEV-PLAN §12's own I-4 guard pointed at a file that does not exist, so it had been green forever (§13.9). Not done by choice: T-25b (handing an agent to the local router — it would replace a pointer the user chose), the other two assignment tiers, the fan-out presentation (T-36), the delete consolidation (T-37), three deferred commands, T-24b's read of upstream's delete path. The last outstanding M3 exit item — "the five states have never been seen in a real window" — is now closed: they have, and the run found a copy defect jsdom could not (§13.14). Nothing was pushed; pushing needs an explicit yes.
+Findings written back into the spec: six outcome states, not four (§13.1); at most one agent can hold an entry directly under today's registry, so AC-11.1's multi-agent case is gated on T-25 (§13.3); `get_current_provider()` is a cache (§13.4); both upstream call-site guards went red on our own commits and only a _full_ test run shows them (§13.8); and DEV-PLAN §12's own I-4 guard pointed at a file that does not exist, so it had been green forever (§13.9). Not done by choice: T-25b (handing an agent to the local router — it would replace a pointer the user chose), the other two assignment tiers, the fan-out presentation (T-36), the delete consolidation (T-37), three deferred commands, T-24b's read of upstream's delete path. The last outstanding M3 exit item — "the five states have never been seen in a real window" — is now closed: they have, and the run found a copy defect jsdom could not (§13.14). On pushing: that sentence used to read "nothing was pushed" — the 16-commit batch is now on the fork (`32b8f09ec..a0213b09e`) after an explicit yes, which is also the first real execution of our own workflow (§13.16); anything after that still waits for its own yes.
+
+The question "the fork must be able to read the providers the original CC Switch already filled in" turned out to be three questions, and the answer to the first is that it already does: the database path is `get_app_config_dir()/cc-switch.db`, which is *not* derived from the bundle identifier, so both apps read one file — what looks like a failure to read is a dev run under `CC_SWITCH_TEST_HOME` (an empty throwaway home); §tools/README has the recipe that feeds dev a **copy** of the real database. Measuring that database read-only (counts and column names only, per A-5) produced four constraints you cannot get from the code, plus one hazard: `providers` has four columns the create-table DDL never mentions, candidate URLs live in a separate `provider_endpoints` table, `universal_providers` is a JSON blob inside `settings` rather than a table (those cards are *lossless* to pool), `providers.id` carries three namespaces so provenance is readable from the prefix, and the three whole-database image paths decide the pool's fate by whoever made the image — an image from the original app takes our two tables and our kill-switch key with it, silently, while an image made by this fork carries the pool along (which is also why copying `cc-switch.db` to a test machine moves the pool too). The design write-up is DEV-PLAN §4.11 (three agent shape signatures that *import* upstream's `extract_*` helpers instead of mirroring them, copy-never-delete because extraction is lossy, the loss list shown before anything is written, provenance in our own `provider_pool.meta`, `READ_UNSUPPORTED` reason codes for the six agents we have not verified, zero controlled touches because the entry point is a secondary link in the pool head), the measurements are §13.17, and whether cross-install import is even needed hangs on a new gate, **D-5: does this fork want its own data directory** — which is a separate question from the bundle identifier, and I did not pre-answer it in code.
+

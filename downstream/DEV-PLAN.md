@@ -79,6 +79,8 @@
 | FR-11 | 编辑池条目后，**已指派的 agent 实时获得更新** | 用户追加需求 · mockup v0.3 | 保存即一次原子操作：全部指派行同事务更新（L1）；该条目为其当前项的 agent 同次写入 live 文件（L2）；逐 agent 给出 `⌁/◌/⚠/✗` 结局，失败可逐项 `↻` |
 | FR-12 | 指派与收回是**固定槽位的符号动作**，不依赖 hover 发现 | mockup v0.3 | 每个池行右端恒有一枚动作槽：未指派显示 `⊕`、已指派显示 `⊖`；纯键盘可达且有 `aria-label`；符号集合 ≤12 枚受变更控制 |
 | FR-13 | **删除动词只属于池**：中栏对池条目不提供删除，只提供 `⊖ unassign` | 用户追加需求 · mockup v0.4 | 中栏池行的 `⋯` 菜单里没有 Delete 项；删除只在池行的 `⋯` 里，且以文字 `Delete from pool` 出现（不进符号集合）并带指派名单；非池条目保留上游自己的 Delete |
+| FR-14 | **存量供应商读得出、进得了池**：原版（或本机既有）`providers` 行可被读出、预览、按行勾选入池 | 用户追加需求 · [§4.11](#411-读取存量供应商原版填过的-provider-要能读出来--reading-the-providers-the-original-cc-switch-already-created) | 默认全不勾；逐行显示"进不了池的字段名"；Key 只回掩码；入池不删源行；来源写自有 `meta` |
+| FR-15 | **跨安装读取**（外来 `cc-switch.db`）：只读、版本门、列交集 | 同上 · 受 D-5 门 | 只读 flag + 先拷副本；`user_version` 更高就拒绝；外来 `settings` 里的路径类键一律不采用 |
 
 ### 关键验收场景（Given / When / Then）
 
@@ -130,6 +132,23 @@ AC-13.2 Given P 仍被 2 个 agent 指派
         And    确认之前不写任何东西；取消之后数据库字节不变
         And    确认后返回 FanoutReport，逐 agent 报告它已失去该条目（不返回 bool）
         And    未指派任何 agent 的条目直接删除，不弹确认
+
+AC-14.1 Given 库里有 4 行 providers（claude 2 / codex 1 / grokbuild 1，最后一行的形状签名认不出来）
+        When   打开「把已有供应商收进池」预览
+        Then   三行可勾、一行标 READ_UNSUPPORTED 并给出理由，不静默消失
+        And    每行显示的 Key 是掩码（sk-****＋末 4 位），响应体里也没有明文 Key
+        And    可勾行若含进不了池的字段（自定义 header / 模型档位 / meta 开关），逐行列出字段名与条数
+
+AC-14.2 Given 预览里勾了 2 行、其中 1 行与池里已有条目同 URL+协议
+        When   确认入池
+        Then   写之前先 create_db_backup（FR-8）；同 URL 那行默认不勾，勾了才建第二个条目
+        And    两条 provider_pool 行的 meta.source 记下来源 appType / providerId / rowHash
+        And    源 providers 行字节不变（本 AC 用哈希前后比对证明）
+        And    同一批再确认一次不产生第二批条目（NFR-3 幂等）
+
+AC-15.1 Given 外来 cc-switch.db 的 user_version 高于本程序的 SCHEMA_VERSION
+        When   读它
+        Then   拒绝并说明版本差，不猜形状；文件本身一个字节未写（打开前先拷副本）
 ```
 
 **AC-13.2 的一个待核实项（登记为 T-24b）**：删掉的若是某 agent 的**当前项**，上游今天对它的 live 配置文件做什么？上游 `delete_provider` → `ProviderService::delete`（[provider.rs:181](../src-tauri/src/commands/provider.rs#L181) → [mod.rs:7478](../src-tauri/src/services/provider/mod.rs#L7478)）先取 `lock_native_provider_operations` 再走 `delete_inner`，其分支按 agent 分叉（Pi / Dsh / Copilot…），我没有逐支读完。确认删除的既有级联形态是 `delete_universal`（[mod.rs:9393-9405](../src-tauri/src/services/provider/mod.rs#L9393-L9405)）：删统一供应商时顺带删掉为各 agent 生成的子供应商行，但**错误被 `let _ =` 吞掉**——那是级联的形态参考，不是可照抄的实现（我们的扇出失败必须可见，NFR-3）。确认文案的具体措辞等 T-24b 的结论再定稿。
@@ -471,6 +490,65 @@ Symbol discipline: **state is shown by fill, action by glyph**; every glyph has 
 Pool rows also carry a fan-out strip (`⌁2 ◌1 ⚠1 ✗1↻` plus `edited <time>`), the post-save toast lists per-agent outcomes, the rail footer aggregates what needs attention (`⚠ 1 skipped · ✗ 1 failed → review`), and a failed row offers `↻` that retries that single agent. The strip's parts must sum to the assignment count, same single-query rule as every other count.
 **4.9 Test strategy** — table-driven unit tests for `decide()`; property test for NFR-3; integration tests under a temporary HOME (NFR-7) asserting client files after `sync_current_to_live` and byte-stability under delete (I-7); **fan-out tests for AC-11.1 asserting all three outcomes at once (one current agent gets `⌁`, one non-current agent gets `◌` with its file untouched, one drifted agent gets `⚠` with its bytes unchanged) and AC-11.2 asserting that a failing agent neither rolls back nor re-writes the others**; contract reuse of `frontend_parity_tests.rs`; vitest + Testing Library + msw for the rail's five states, the three assignment tiers including the pure-keyboard path and the `⊕`/`⊖` action slot, drag legality, the fan-out outcome strip and retry, and the confirm dialog; own CI guards for I-4/I-5; manual checklist for the seven AC scenarios (2.1, 4.1, 6.1, 8.1, 10.1, 11.1, 11.2), signed off per milestone.
 
+### 4.11 读取存量供应商（"原版填过的 provider 要能读出来"） / Reading the providers the original CC Switch already created
+
+**中文**
+
+这句话里混着三个问题，实现与风险各不相同。先拆开，否则会把"我其实已经能看见"当成"还没做"，也会把"能看见"当成"已经进池"。
+
+| 切面 | 它在问什么 | 今天的状态 |
+| --- | --- | --- |
+| **S1 看得见** | fork 能不能读到原版写的那些 `providers` 行 | **已经能，零代码**。两个 app 共用同一份库（见下"路径为什么共用"），中栏显示的就是同一张表。看着像"读不出来"通常是另外两件事之一：跑的是 dev（`CC_SWITCH_TEST_HOME` 指向临时目录 → 一个空库），或那台机器上的实例用的是别的数据目录（便携版 / `app_config_dir_override`） |
+| **S2 进得了池** | 把一行的 `settings_config` 反解成一条池条目（URL + Key + 协议） | **没做**。这是 FR-8「收拢」缺的那个前置读取器，本节设计它 |
+| **S3 跨安装** | 读**别人那一份** `cc-switch.db`（便携目录 / 另一台机器 / 原版准备卸载） | **没做**，而且要不要做取决于 D-3（新产品名要不要连数据目录一起换）→ 登记为 **D-5** |
+
+**路径为什么共用**：`cc-switch.db` 落在 `get_app_config_dir()`（[config.rs:313-361](../src-tauri/src/config.rs#L313-L361)），默认就是 `~/.cc-switch`，**它不由 bundle identifier 派生**，只受三样东西影响：`CC_SWITCH_TEST_HOME`（测试覆盖）→ `app_store` 的 `app_config_dir_override`（便携）→ 默认目录（Windows 上默认位置没有 db 时才回退 `HOME/.cc-switch`）。所以换 identifier 改变的是**安装与实例锁**（§8 环境记录那条），不改"两个 app 读同一份库"。这条要说死，因为 D-3 一旦连数据目录一起换，S3 就从边角功能变成主路径。
+
+**实测（本机真实库，只读取数，未把任何库内容写进仓库或文档）**：`PRAGMA user_version` = 31；`providers` 32 行，分布在 9 个 app_type（claude 7 · codex 7 · opencode 6 · pi 6 · gemini 2 · agy 1 · claude-desktop 1 · grokbuild 1 · mcode 1）；`settings` 里带着一份 `universal_providers`；`provider_endpoints` 14 行；`provider_type` 全 NULL；id 形状 = 31 普通 + 1 `universal-*`。四条只有真库能告诉我们的事（约束逐条落到实现，见 §13.17）：
+
+1. 真库里 `providers` 有 **4 列是建表 DDL 里没有的**（`cost_multiplier` / `limit_daily_usd` / `limit_monthly_usd` / `provider_type`，后续迁移加的）→ **读外来库必须按 `PRAGMA table_info` 取列交集**，不能按我们的 DDL 假设列序；外来库版本不同就会读错列或报 no such column。
+2. 一个供应商的候选地址在**另一张表** `provider_endpoints`（FK 到 `(id, app_type)`，`ON DELETE CASCADE`）→ 抽取器要问它，否则"URL"这一格比用户实际填的窄。
+3. `universal_providers` **不是表**，是 `settings` 里的一整坨 JSON（[dao/universal_providers.rs:11](../src-tauri/src/database/dao/universal_providers.rs#L11)），形状本来就是 `{baseUrl, apiKey, apps{claude,codex,gemini}, models}` → **这类卡入池是无损的**（根本不用反解），它们的派生行 id 恒为 `universal-{app}-{id}`。
+4. 于是 `providers.id` 有三个命名空间：`pool-*`（我们的投影行）、`universal-{app}-*`（上游统一卡派生）、其余（用户手填 / 预设）。**光看 id 前缀就能判来源**，不需要往 `providers.meta` 里写任何东西——那正是 §4.2 第 1 条禁令的原因。
+
+**抽取器：形状签名 + 拒绝，不做猜谜。** 每 agent 一条"形状签名"，认得出才抽，认不出给理由码——这与 `project.rs` 那条"模板未登记就拒绝"（§4.3 第 2 条）是同一条纪律的反方向。
+
+| agent | base_url 在哪 | api_key 在哪 | 协议 | 可复用的上游现成代码 |
+| --- | --- | --- | --- | --- |
+| claude | `settings_config.env.ANTHROPIC_BASE_URL` | `env.ANTHROPIC_AUTH_TOKEN`（其次 `ANTHROPIC_API_KEY`） | `anthropic` | `project.rs::claude_config` 的逆（我们已有） |
+| codex | `config` 那段 TOML 的 `[model_providers.*].base_url` | `auth.OPENAI_API_KEY` 等 | `wire_api = "responses"` → `openai_responses` | `codex_config::extract_codex_base_url` / `extract_codex_api_key` / `extract_codex_auth_api_key` |
+| gemini | `env.GOOGLE_GEMINI_BASE_URL` | `env.GEMINI_API_KEY` | `gemini_native` | `project.rs::gemini_config` 的逆 |
+| claude-desktop | 代理网关那一支 | 同左 | `anthropic` | `claude_desktop_config::has_proxy_base_url_and_key` / `gateway_base_url` |
+| grokbuild / omp / pi | 各自的 TOML / JSON | 同左 | 逐个核实 | `grok_config::extract_base_url`、`omp_config::provider_base_url`、`pi_config::provider_base_url` |
+
+**为什么必须复用上游那几个 `extract_*`，不许另写一份映射表**：那些函数是"上游今天怎么读自己写出去的配置"的权威。复制一份就会漂一份，而且**漂了不红**——上游改了字段名，我们的抽取器只是安静地把 Key 抽成 `None`，用户看见的是"导入进去没有 Key"。首版只做 claude / codex / gemini 三个（`project.rs` 已经核实过的三个），其余 6 个 app_type 报 `READ_UNSUPPORTED`：**有理由码，不静默跳过**。
+
+**入池动作的三条硬规矩：**
+
+1. **只复制，不删除。** 首版"入池"永不改源行。理由不是保守，是**抽取必然有损**：`PoolEntry` 装不下 `settings_config` 里的自定义 env / headers / 模型档位，也装不下 `ProviderMeta` 里的 `custom_endpoints` / `usage_script` / `common_config_enabled`。删源行 = 用一次不可逆操作换一次有损转换。
+2. **损失要先说出来。** 预览逐行列出"这一行有 N 个字段进不了池"（**字段名，不是值**），用户勾选时看见的是会丢什么，不是一句"导入成功"。这是 FR-5"确认必须显示具体后果"在读取器上的形式。
+3. **来源写我们自己的 `provider_pool.meta`，不动表结构**（I-4）：`{"source":{"kind":"cc-switch","appType":"claude","providerId":"…","importedAt":…,"rowHash":"sha256:…"}}`。`rowHash` 同时服务幂等（NFR-3）与"源行后来又被人改过"的判定。Key 永不进日志、不进预览返回值、不进夹具与文档（A-5）；预览只回 `sk-****` + 末 4 位。
+
+**去重键** = `normalize(base_url) + wire`，归一化沿用 `deeplink::provider::normalize_deeplink_base_url`，**不要写第三份 URL 清洗**。同键已在池里 → 预览标 `已在池`、默认不勾。
+
+**命令面（新增 3 条，全 `pool_*`，全部按 NFR-4 / AC-10.1 处置）**
+
+```
+pool_scan_providers()      -> Vec<ReadRow>    // 只读预览，不写库；关闭时返回空（与右栏"不存在"一致）
+pool_adopt_providers(rows) -> AdoptReport     // 显式勾选后才写；写前 create_db_backup（FR-8）
+pool_scan_external(path)   -> Vec<ReadRow>    // S3，依赖 D-5
+```
+
+**为什么不用上游现成的"导出 SQL / 导入 SQL"？** 因为 `import_config_from_file` 是**整库换镜像**：建暂存库执行 SQL、跑上游自己的 `create_tables_on_conn` + 迁移、换掉主库、再 `run_post_import_sync` **重写生效文件**（[backup.rs:238-310](../src-tauri/src/database/backup.rs#L238-L310)）。它会把我们两张表一起换掉（详见 §13.17），而且给的是"全部覆盖"，不是"我挑这几条"。整库搬运是**装机**该干的事，不是这个功能该干的事。
+
+**触点预算：这条功能话 0 格。** 入口挂在池头（已有那颗按钮下面一条次级链接：`把已有供应商收进池…`）。行内那颗「入池」要做在 `ProviderCardActions.tsx` 里，会花掉留给 T-37 的最后一格触点——不做（§4.1）。
+
+**S3 的读法（若 D-5 说要）**：`SQLITE_OPEN_READ_ONLY` 只读打开，但 WAL 库只读有两个坑（要能读到 `-wal`；需要恢复时报 `SQLITE_READONLY_RECOVERY`），所以稳妥做法是**先把库连同 `-wal`/`-shm` 整份拷进临时目录再打开**——上游读 codex 的 state DB 就是这个套路（[codex_state_db.rs:67-72](../src-tauri/src/codex_state_db.rs#L67-L72)）。加三道门：`PRAGMA user_version` **大于**我们的 `SCHEMA_VERSION` 就拒绝（外来库可能被更新的上游迁移改过形，不猜）；只按列交集取列；**不执行外来库里的任何 SQL、不采用外来库 `settings` 里的路径类键**（那是别的机器的路径），并对行数与文件大小设上限。
+
+**测试（NFR-7）**：夹具 = 现造一个"假的原版库"（临时目录里建 `providers` + 手写三行假 Key、RFC5737 网址），喂给抽取器；外来库那支再加两条——缺列（少一个 `cost_multiplier`）与版本更高（`user_version` 大于 `SCHEMA_VERSION` → 拒绝而不是猜）。
+
+**English:** "read the providers the original created" is three questions, not one. **S1, seeing them** is already true and cost nothing: the database lives at `get_app_config_dir()/cc-switch.db`, which is *not* derived from the bundle identifier, so the fork and the original read the same file — what looks like "it can't read them" is a dev run under `CC_SWITCH_TEST_HOME` (an empty throwaway home) or a portable install pointed somewhere else. **S2, pooling them** is the missing reader: per-agent shape signatures that reuse upstream's own `extract_codex_base_url` / `extract_codex_api_key` / `extract_base_url` helpers rather than mirroring them, because a mirrored table drifts **silently** — when upstream renames a field our copy just yields no key and every test still passes. Ship claude/codex/gemini first (the three `project.rs` already verified) and report `READ_UNSUPPORTED` with a reason code for the rest. Three hard rules for the adopt step: **copy, never delete** (extraction is lossy — a `PoolEntry` cannot hold custom env/headers/model tiers or the `ProviderMeta` flags, so deleting the source row trades an irreversible act for a lossy one); **say what is lost** before anything is written, field *names* not values; **keep provenance in our own `provider_pool.meta`** (never `providers.meta`, §4.2) with a `rowHash` for idempotency. Measured against the real local database: 32 rows over 9 app types, four columns the create-table DDL does not have (so a foreign database must be read by `table_info` intersection, not by our column order), candidate URLs living in a separate `provider_endpoints` table, and `universal_providers` being a JSON blob in `settings` rather than a table — which makes those cards *lossless* to adopt. `providers.id` turns out to carry three namespaces (`pool-*`, `universal-{app}-*`, everything else), so provenance is derivable from the id prefix alone. Upstream's own export/import SQL is not the answer: importing swaps the whole database image, rewrites live config files, and takes our two tables with it. Cost in controlled touches: **zero** — the entry point is a secondary link in the pool head, while a per-row action would spend the last reserved slot in `ProviderCardActions.tsx`. Whether the cross-install reader (S3) is needed at all is gated on D-3/D-5, because it only matters once the fork moves to its own data directory.
+
 ---
 
 ## 5. 工作分解 WBS / Work breakdown
@@ -514,12 +592,16 @@ Pool rows also carry a fan-out strip (`⌁2 ◌1 ⚠1 ✗1↻` plus `edited <tim
 | T-41 | 收拢向导 UI + 自动备份 | T-40 | 新增 | L | 3d | AC-8.1（默认不勾选） |
 | T-42 | 导出脱敏 + 显式含密勾选 | T-03 | 新增+**改1处** | M | 2d | 导出文件默认无 pool key |
 | T-43 | 退役 `UniversalProviderPanel` 入口 | AC 全绿 | **改1处** | S | 0.5d | 数据与结构体保留 ≥1 大版本 |
+| **T-44** | **存量读取器 `downstream/read.rs`**：三 agent 形状签名 + 反解（复用上游 `extract_*`）+ `READ_UNSUPPORTED` 理由码 + `provider_endpoints` 候选地址 | T-11 | 新增 | M | 2d | FR-14 / AC-14.1；夹具是手造的"假原版库"（NFR-7）；上游 `extract_*` 被我们 import 而非复制 |
+| T-45 | 预览与入池：`pool_scan_providers` / `pool_adopt_providers` + 池头那条次级链接 + 逐行损失清单 + 写前 `create_db_backup` | T-44,T-41 的 UI 壳 | 新增 | L | 2.5d | AC-14.2；`registeredCommands` 守卫绿（新命令带调用点一起交） |
+| T-46 | 来源标记与幂等：`meta.source`（`kind`/`appType`/`providerId`/`importedAt`/`rowHash`） | T-44 | 新增 | S | 1d | 重复确认不产生第二批；`providers.meta` 零写入（I-4 / §4.2 第 1 条） |
+| T-47 | 跨安装只读导入（**受 D-5 门**，未决前不排期） | T-44,D-5 | 新增 | L | 2.5d | AC-15.1；缺列与版本更高两条负测各一条 |
 
 **English**
 
 Estimates are **rough human-days excluding review and upstream-sync overhead**; S/M/L/XL are relative sizes. The "layer" column is what reviewers read first — it marks whether a task touches an upstream-tracked file at all.
 
-M0 lays the guardrails before any feature code: CI guards for I-4/I-5 (T-02 must go red when someone edits a locale file), the T-1 verification of redaction on the sync/export paths (T-03), and the kill switch threaded through both read and write (T-04 → AC-10.1). M1 is the pure-function core — schema (idempotent on second launch), DAOs, `decide()` with all five reason codes covered, `project()` with the I-2 property test, drift fingerprinting, and a temporary-HOME integration harness (NFR-7). M2 exposes fourteen commands, wires assignment through `sync_current_to_live` under the I-3 assertion, and lands the edit fan-out (T-24) so a single Save updates every assigned row and reports per-agent outcomes. M3 (gated on D-1) builds the rail, wraps the agent page in `PoolAssignedView` (count strip plus greyed complement, with `ProviderList.tsx` left byte-identical), adds the three assignment tiers with the `⊕/⊖` action slot, the fan-out presentation (save preview, per-agent outcomes, inline retry) and our own i18n bundle. M4 does duplicate detection with false-positive fixtures, the opt-in consolidation wizard, export redaction, and finally retires `UniversalProviderPanel`'s entry point while keeping its data and struct for at least one major version.
+M0 lays the guardrails before any feature code: CI guards for I-4/I-5 (T-02 must go red when someone edits a locale file), the T-1 verification of redaction on the sync/export paths (T-03), and the kill switch threaded through both read and write (T-04 → AC-10.1). M1 is the pure-function core — schema (idempotent on second launch), DAOs, `decide()` with all five reason codes covered, `project()` with the I-2 property test, drift fingerprinting, and a temporary-HOME integration harness (NFR-7). M2 exposes fourteen commands, wires assignment through `sync_current_to_live` under the I-3 assertion, and lands the edit fan-out (T-24) so a single Save updates every assigned row and reports per-agent outcomes. M3 (gated on D-1) builds the rail, wraps the agent page in `PoolAssignedView` (count strip plus greyed complement, with `ProviderList.tsx` left byte-identical), adds the three assignment tiers with the `⊕/⊖` action slot, the fan-out presentation (save preview, per-agent outcomes, inline retry) and our own i18n bundle. M4 does duplicate detection with false-positive fixtures, the opt-in consolidation wizard, export redaction, and finally retires `UniversalProviderPanel`'s entry point while keeping its data and struct for at least one major version. Reading the pre-existing providers into the pool (T-44..T-46, §4.11) sits in the same milestone and **costs zero controlled touches** — the reader lives in a new `downstream/read.rs` and imports upstream's `extract_*` helpers instead of mirroring them, the preview/adopt pair gets its entry point as a secondary link in the pool head, and provenance goes into our own `provider_pool.meta`. T-47 (a foreign `cc-switch.db`) stays behind D-5, since it only matters if the fork moves to its own data directory.
 
 Only five tasks touch upstream files at all: T-20 (`lib.rs`), T-31 (`App.tsx`), T-42 (export path), T-43 (`AddProviderDialog.tsx`), plus conditional `AppSpec` appends — which is how NFR-1 and I-6 are held. T-34 and T-31 have since added two more upstream paths, both test-side — `tests/config/localeParity.test.ts` (§4.1 item 6) and `tests/msw/handlers.ts` (item 7) — because our own bundle and our own queries make upstream test harnesses need to know they exist. NFR-1 was raised from ≤5 to ≤6 through the written process this section defines; the registry is full at 6/6 and `AppSpec` appends no longer have a slot (§13.13). No runtime file beyond `lib.rs` and `App.tsx` was touched.
 
@@ -662,6 +744,7 @@ Changes to this document go through a PR whose body names the affected FR and in
 | **D-2** | 是否购买 Windows 代码签名证书 | 价值取决于"上游是否已签名"——**未核实，别当已知**。核实前先分清两件事：Tauri updater 的 `.sig` 文件 ≠ Windows Authenticode 签名，看到 `.sig` 不代表 SmartScreen 会放行；真正的判据是 `Get-AuthenticodeSignature <发布物>.exe` 返回 `Valid` 且含证书主体。若上游确未签名，这是少数能在安装体验上区别于原版的点 | 未决（先在 PLAN.md §11 待决问题 2 关闭核实） |
 | **D-3** | 新产品名 | 决定 `identifier`、deep link scheme、UI 文案、域名 | 未决。M4 前必须定 |
 | **D-4 / T-1** | 导出 / WebDAV / S3 / 备份路径今天是否脱敏 API Key | 决定 FR-9 的实现范围与 T-42 规模 | **已核实（T-03 关闭）**：四条路径全部携带明文 key；导出是唯一可合理脱敏处，同步/备份必须保真。详见 §4.7 |
+| **D-5** | 存量 provider 从哪儿读 —— **本 fork 要不要连数据目录一起换**（今天 `~/.cc-switch` 与上游共用，换 identifier 并不换库） | 决定 §4.11 的 S3（T-47）是主路径还是边角功能，也决定"两个 app 同时开着同时写一份 WAL 库"要不要防（§13.17 第 4 条）。**这是 D-3 的连带问题，但要分开答**：换 identifier 是安装与实例锁的事，换数据目录是"要不要跟原版共享凭据"的事 | 未决。**若维持共用**：T-47 不排期，S2（T-44..T-46）就够，且"原版填的 provider 能读出来"今天已经成立；**若换独立目录**：T-47 升级为首次运行的迁移向导（读一份外来库、挑几条、只读打开），并且必须同时决定共存策略 |
 
 **当前假设（若与后续事实冲突，按本文变更控制更新）**
 
@@ -979,8 +1062,6 @@ shown red on the old value. Two small ones: the button's test assertion reads up
 `en.json` rather than a string the test invented, and editing i18n JSON does **not** hot-reload
 (the bundle is registered at module load), so reload the window before screenshotting.
 
-
-
 ### 13.16 那条 workflow 第一次真跑：三件事，两件红
 
 推送之后 `Downstream Guards` 第一次被执行（run 49569649509，提交 a0213b09e，3 个 job）。
@@ -1039,7 +1120,39 @@ picking one before reading the log. The lesson is worth more than either red: **
 has never executed has never been written.** It fails at "nobody installed the dependencies",
 with the real check in the same job passing happily beside it.
 
+### 13.17 读一遍真库才看见的四件事，以及"整库导入会把池洗掉"
+
+用户问的是"原版填写过的 provider，本 fork 要能读取出来"。方案见 §4.11；这一节记**只有真库能告诉我们的部分**——读码读不出来的东西。
+
+**先说测量方法（A-5 合规）**：只读打开真实库（`sqlite3.connect("file:…?mode=ro", uri=True)`），只打印**计数与列名**，任何 Key / URL / 名称都不出这台机器，也不进这份文档。跑法可复现：
+
+```bash
+python -I -c "import sqlite3,os;c=sqlite3.connect('file:'+os.path.expanduser('~/.cc-switch/cc-switch.db').replace(chr(92),'/')+'?mode=ro',uri=True);print(c.execute('pragma user_version').fetchone(),c.execute('select count(*) from providers').fetchone())"
+```
+
+**四件事：**
+
+1. **`providers` 真库里有 4 列不在建表 DDL 里**：`cost_multiplier` / `limit_daily_usd` / `limit_monthly_usd` / `provider_type`。`database/schema.rs:58` 的 `CREATE TABLE` 只写前十几列，其余是后续迁移 `ALTER TABLE` 加的——**读码看到的那份 DDL 是历史，不是现状**。所以任何"读外来库"的实现必须按 `PRAGMA table_info(providers)` 取列交集，绝不能按我们记忆里的列序 `row.get(i)`。
+2. **候选 URL 在另一张表**：`provider_endpoints(provider_id, app_type, url)`，FK 指向 `(id, app_type)` 且 `ON DELETE CASCADE`。抽取器只读 `settings_config` 会漏掉用户加过的备用地址。
+3. **`universal_providers` 是 `settings` 里的一坨 JSON，不是表**（[dao/universal_providers.rs:11](../src-tauri/src/database/dao/universal_providers.rs#L11)），形状本来就是"一份凭据 + `apps{claude,codex,gemini}`"——**上游自己已经做过一次"单一事实源"**，只是没做成表。对这类卡，入池是无损的。派生行 id 恒为 `universal-{app}-{id}`（[provider.rs:1005/1069/1104](../src-tauri/src/provider.rs#L1005)），于是 `providers.id` 有三个命名空间（`pool-*` / `universal-{app}-*` / 其余），**来源可只按前缀判**，不必碰 `providers.meta`（§4.2 第 1 条）。
+4. **顺手读出来的一个真风险**（下面单开一段）。
+
+**整库换镜像的三条路径，谁赢由那份镜像是谁做的决定。** 上游换库镜像有三条：文件导入 `import_config_from_file` → `import_sql_string(_inner)`（暂存库执行 SQL → 跑**上游自己的** `create_tables_on_conn` + 迁移 → 换主库，[backup.rs:248-310](../src-tauri/src/database/backup.rs#L248-L310)）；WebDAV/S3 同步导入同一条路，只是带一份 `SYNC_PRESERVE_TABLES`；恢复备份 `restore_from_backup` 走的是 **SQLite Backup API 整张拷贝**（[backup.rs:1268-1313](../src-tauri/src/database/backup.rs#L1268-L1313)），根本不执行 SQL。共同点：**结果 = 镜像里有什么就是什么**，`create_tables_on_conn` 只认识上游那批表，`SYNC_SKIP_TABLES` / `SYNC_PRESERVE_TABLES` 里也没有我们（[backup.rs:145-164](../src-tauri/src/database/backup.rs#L145-L164)）。于是三种结局：
+
+| 镜像出自谁 | 结果 | 谁受影响 |
+| --- | --- | --- |
+| **原版**（镜像里没有我们那两张表） | 两张表**和 `settings` 里我们的键一起消失** → 池回到"关闭 + 空"，界面上只是右栏变回说明板，**看不出用户自己的条目是被这次导入换掉的** | 这条最可能发生：一个同时装着原版与 fork、又用同一个 WebDAV 桶的人，从原版同步一次就够 |
+| **本 fork**（表与键都在镜像里） | 池**跟着镜像一起回来**（同步导出是全表 dump，备份 API 是整张拷贝）——顺带回答了"怎么把这套东西搬到测试机"：**拷 `cc-switch.db` 就连池一起搬** | 这是好消息，值得写下来 |
+| 键在、表不在（手工把 `pool_enabled` 写成 true；将来改表名；被裁剪过的 SQL） | `enabled = true` + 两张空表 → 界面显示"池开着但一条没有"，看起来像我们把它清空了 | 边角，但**今天就能检测**（下一段） |
+
+**第三种状态不用新代码就能检测**：`pool_status` 已经同时回了 `enabled` 与 `schemaInstalled`，而 `schema::ensure` 只在写命令时跑，所以 **`enabled == true && schemaInstalled == null` 就是"键在表不在"的签名**。要补的只有两样：右栏据此画一条说明（文案，不是功能），加一条钉住它的测试。第一种状态检测不出来——它和"这台机器从来没人开过池"长得一模一样。要治得靠**备份**：§4.11 的入池动作写前 `create_db_backup`（FR-8）已经把这条挡住了，所以本 fork 自己写池之前一定留了恢复点。另外**别自动重建、别自动导入**——那是 §4.11 入池规矩第 1 条同一个理由：静默替用户决定库该长什么样，正是我们不在上游 `SCHEMA_VERSION` 梯子上记账的原因。
+
+**两条修法的价不同，摆在这里选**：**(a) 零触点**——只做检测 + 文案 + 测试，风险仍在（下次整库导入照样换掉池），但用户看得见发生了什么；**(b) 一格触点**——把我们两张表登记进上游的 `SYNC_PRESERVE_TABLES`（[backup.rs:157-164](../src-tauri/src/database/backup.rs#L157-L164)），同步导入时从活库里保住它们，但**只覆盖同步那一支**（文件导入传的是 `preserve_tables = &[]`，恢复备份走 Backup API，两个列表都不适用），而且要花掉留给 T-37 的最后一格受控触点（NFR-1 预算 6/6 已满，§4.1）。所以默认走 (a)；(b) 等 D-5 决定"要不要跟原版共用一份库"之后再说——那一步定了，这几条路还剩几条活着才有意义。
+
+**顺带一条 D-5 的事实**：因为两个 app 共用同一份 `~/.cc-switch`，如果 fork 与原版**同时开着**，就是两个进程读写同一个 WAL 库（`PRAGMA busy_timeout = 5000`，[database/mod.rs:199-200](../src-tauri/src/database/mod.rs#L199-L200)）。读安全，写超过 5 秒拿不到锁会报错。这不是我们引入的新问题（原版自己开两份也一样），但**要不要让用户同时开两份**是 D-5 要顺手答的。
+
+**English:** four things only the live database could tell us, found by opening it read-only and printing counts and column names only (A-5: no key, URL or name leaves the machine or lands in this document). (1) `providers` has four columns the create-table DDL never mentions — `cost_multiplier`, `limit_daily_usd`, `limit_monthly_usd`, `provider_type` — added by later migrations, so the DDL in `database/schema.rs` is history rather than current state, and any foreign-database reader must select the intersection of `PRAGMA table_info` instead of trusting a remembered column order. (2) Candidate URLs live in a separate `provider_endpoints` table with a cascade FK, so reading only `settings_config` silently loses them. (3) `universal_providers` is a JSON blob in `settings`, not a table: upstream already built a single-source-of-truth card, just not as a table — adopting those cards is lossless, and their derived rows are named `universal-{app}-{id}`, which gives `providers.id` three namespaces so provenance is readable from the prefix without touching `providers.meta`. (4) A hazard worth its own heading: **the three whole-database image paths decide the pool's fate by whoever made the image.** File import and WebDAV/S3 import execute the incoming SQL into a staging database, run *upstream's own* `create_tables_on_conn` plus migrations — which do not know our two tables — and swap the main database; restore uses the SQLite Backup API and copies the image whole without executing any SQL. In every case you get exactly what was in the image, and neither `SYNC_SKIP_TABLES` nor `SYNC_PRESERVE_TABLES` mentions us. So an image made **by the original app** takes our two tables *and* our `settings` key with it — the pool silently returns to "off and empty", indistinguishable from "nobody ever enabled it here", which is the likely case for anyone running both apps against one WebDAV bucket. An image made **by this fork** brings the pool back with it (sync dumps every table, the backup API copies everything) — which also answers "how do I move this to a test machine": copying `cc-switch.db` moves the pool too. The edge case, key present but tables gone, is detectable with no new code: `pool_status` already returns `enabled` and `schemaInstalled`, and `schema::ensure` runs only on writes, so `enabled && schemaInstalled == null` **is** the signature; it needs copy plus one test. Fixing the first case properly means either living with it behind a written warning (zero touches) or registering our tables in upstream's `SYNC_PRESERVE_TABLES` — which covers only the sync branch (file import passes `preserve_tables = &[]`, restore ignores both lists) and would spend the last reserved controlled touch, so the default is the warning, and the backup the adopt step takes before writing (FR-8) is what actually protects the user. One more fact for D-5: because the two apps share `~/.cc-switch`, running the fork and the original at the same time means two processes on one WAL database with `busy_timeout = 5000` — reads are safe, a write starved past five seconds errors. Not a bug we introduce, but it is the question D-5 has to answer alongside the data directory.
 
 ---
 
-*本文与 PLAN.md 同处 `downstream/`，上游永不创建该路径 → 零合并冲突。文档中的状态陈述截至 2026-12-14：`downstream/` 文档、`src-tauri/src/downstream/` 后端、前端数据层、以及 M0 的守卫三件套（T-02）都已在本地分支 `downstream` 上提交；远端 fork 已建但**这批提交尚未推送**（A-10：推送需人明确同意），所以自有 workflow 还一次也没跑过。§13 是最近一次实现回写（§13.9 = T-02）；此前"两文件未跟踪、位于 main 分支""前端一行未动"等陈述已过时，按 §10 留痕更正。逐日进度见 [PROGRESS.md](PROGRESS.md)。*
+*本文与 PLAN.md 同处 `downstream/`，上游永不创建该路径 → 零合并冲突。文档中的状态陈述截至 2026-12-15：`downstream/` 文档、`src-tauri/src/downstream/` 后端、前端数据层、M0 的守卫三件套（T-02）、M3 的右栏与真机截图都在本地分支 `downstream` 上提交；远端 fork 已建，`32b8f09ec..a0213b09e` 这 16 个提交**已推送**（那一次是人点头点的，A-10 一次授权只管一次），之后的提交仍未推送。自有 workflow 因此已经真跑过一次（§13.16：三 job，两红）。本节此前那句"这批提交尚未推送…workflow 还一次也没跑过"是旧陈述，按 §10 留痕就地更正。§13 是最近一次实现回写（§13.16 = CI 首跑，§13.17 = 存量 provider 读真库）。逐日进度见 [PROGRESS.md](PROGRESS.md)。*

@@ -2,7 +2,8 @@
 
 这些脚本只为一件事服务：把右栏的五个状态**在真窗口里**跑一遍并留下图。
 jsdom 里的 21 条组件测试证不了像素，也证不出一句中文文案会不会和另一句撞成同一句话
-（真撞过一次，见 [DEV-PLAN §13.14](../DEV-PLAN.md)）。
+（真撞过一次，见 [DEV-PLAN §13.14](../DEV-PLAN.md)）。第 5 节是同一套跑法的第二个用途：
+**让 dev 读到你真实库里那些供应商**（拿副本读，不拿真库读）。
 
 截图本身在 [`../screenshots/`](../screenshots/)。**注意版本**：`main-claude-with-rail.png` 按当前布局重拍过（右栏在页头下面）；`state-1..5` 那五张拍于挂载点修正之前，图里右栏还压着页头那一行（[DEV-PLAN §13.15](../DEV-PLAN.md)）。
 
@@ -112,7 +113,36 @@ sqlite3 … "SELECT instr(settings_config,'hand-edited-by-user')>0 FROM provider
 # 1  → 我们真的没有覆盖用户的手改（AC"漂移项字节不变"，这次是在真应用上看见的）
 ```
 
-## 5. 收尾
+## 5. 想看见"原版填过的那些供应商"：把库拷一份给 dev
+
+第 1 节那样跑起来是**一个空库**——`CC_SWITCH_TEST_HOME` 拦住了 `get_home_dir()`，
+所以 dev 看不见你真实 `~/.cc-switch/cc-switch.db` 里的东西。这不是 bug，是隔离；
+代价是"fork 读不读得出原版填的 provider"这种问题在临时 home 里永远看不出来。
+
+要看见就把**副本**给它（DEV-PLAN §4.11 的 S1 就是这么证的）：
+
+```bash
+# 1) 拿一份一致的副本。最稳的是应用自己做的备份（设置 → 数据库备份，
+#    落在 ~/.cc-switch/backups/cc-switch.db.*-backup-*.db）；
+#    或者直接拷也行，但要先退出原版，否则 WAL 可能拷出撕裂的一刻
+mkdir -p "$TEMP/ccswitch-realhome/.cc-switch"
+cp "$(ls -t "$HOME/.cc-switch/backups"/cc-switch.db.*-backup-*.db | head -1)" \
+   "$TEMP/ccswitch-realhome/.cc-switch/cc-switch.db"
+
+# 2) 用这份副本起 dev（identifier 照旧换，避免撞实例锁）
+PATH="$HOME/.cargo/bin:$PATH" CC_SWITCH_TEST_HOME="$TEMP/ccswitch-realhome" pnpm dev
+```
+
+三个要说清的：
+
+- **绝对不要 `CC_SWITCH_TEST_HOME="$HOME"`** —— 那等于让 dev 直接写你的真库。
+- 这一趟既不改库也不改你正在用的 agent 配置：`CC_SWITCH_TEST_HOME` 同时拦住
+  `~/.claude` / `~/.codex` / `~/.gemini` 那些生效文件，所以开池、指派、投影都只落在这份副本里。
+- 你会看见的正是 §4.11 那句话：**同一张 `providers` 表，fork 原样读得出来**，中栏就是原版
+  填的那些；而右栏对它们一条都不显示——只有 id 以 `pool-` 开头的行归池管。想让它们进池是
+  T-44..T-46 的活（读出来 → 预览 → 勾选），今天还没有那个按钮。
+
+## 6. 收尾
 
 临时 home 里留下的都是一个演示条目 + 假 Key，直接删掉那个目录即可；
 真实 `~/.cc-switch/` 全程没被碰过（跑之前跑之后各看一眼 mtime 就能自己验）。

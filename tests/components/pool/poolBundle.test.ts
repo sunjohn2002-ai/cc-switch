@@ -107,3 +107,46 @@ describe("理由码与六个结局都有词", () => {
     }
   });
 });
+
+/**
+ * 五态的句子必须**每种语言里都互相不一样**。
+ *
+ * 这条是被真应用逼出来的：中文那版 `allAssigned` 与 `partial` 曾写成同一句话，
+ * 于是"全部已分派"和"分派了一半"在界面上长得一模一样——五态塌成三态，而且塌得
+ * 很安静，因为组件测试渲染的是英文，`allAssigned` 与 `partial` 在英文里本来就不同。
+ * 换句话说：**只测一种语言的文案，测不出"状态在另一种语言里消失了"。**
+ */
+describe("五态的句子在每种语言里互不相同", () => {
+  // `poolResources` 的字面量类型没有字符串索引签名，按语言遍历要先给一个视图
+  const perLanguage = poolResources as Record<
+    string,
+    { pool: { state: Record<string, string> } }
+  >;
+  for (const language of Object.keys(perLanguage)) {
+    it(language, () => {
+      const state = perLanguage[language].pool.state;
+      // 复数变形折回主干：一个状态 = 一个键干
+      const byStem = new Map<string, Set<string>>();
+      for (const [key, value] of Object.entries(state)) {
+        const stem = key.replace(/_(one|two|few|many|other|zero)$/, "");
+        if (!byStem.has(stem)) byStem.set(stem, new Set());
+        byStem.get(stem)!.add(value);
+      }
+      // 每个状态都得有词
+      expect([...byStem.keys()].sort()).toEqual(
+        expect.arrayContaining(["allAssigned", "drift", "partial"]),
+      );
+      // 同一句话不能同时属于两个状态
+      const collisions: string[] = [];
+      for (const a of byStem) {
+        for (const b of byStem) {
+          if (a[0] >= b[0]) continue;
+          for (const text of a[1]) {
+            if (b[1].has(text)) collisions.push(`${a[0]} == ${b[0]}: ${text}`);
+          }
+        }
+      }
+      expect(collisions).toEqual([]);
+    });
+  }
+});

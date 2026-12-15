@@ -1,0 +1,103 @@
+# 五态截图是怎么来的 / How the five-state screenshots were made
+
+这些脚本只为一件事服务：把右栏的五个状态**在真窗口里**跑一遍并留下图。
+jsdom 里的 21 条组件测试证不了像素，也证不出一句中文文案会不会和另一句撞成同一句话
+（真撞过一次，见 [DEV-PLAN §13.14](../DEV-PLAN.md)）。
+
+截图本身在 [`../screenshots/`](../screenshots/)。
+
+Windows 专用（PowerShell + UI Automation），不参与 CI，也不进构建产物。
+
+## 1. 先把应用安全地跑起来
+
+```bash
+# Rust 是装在用户目录的（PATH 未改），所以每条 cargo 都要带这个前缀
+export PATH="$HOME/.cargo/bin:$PATH"
+
+# 上游自己留的隔离口子：拦住 get_home_dir()，也就是 cc-switch.db 与
+# ~/.claude / ~/.codex / ~/.gemini 那些生效文件（CONTRIBUTING.md 也是这条）
+mkdir -p "$TEMP/ccswitch-devhome"
+
+pnpm tauri dev --config "$TEMP/ccswitch-devhome/dev.conf.json"
+```
+
+`--config` 那份 fragment 只干一件事——换一个 app identifier：
+
+```json
+{ "identifier": "com.ccswitch.desktop.dev", "productName": "CC Switch Dev" }
+```
+
+**为什么必须换**：上游无条件注册了 `tauri_plugin_single_instance`
+（[`../../src-tauri/src/lib.rs`](../../src-tauri/src/lib.rs) 里搜 `single_instance`），
+锁名取自 bundle identifier。桌面上装着并在跑的 CC Switch 持着 `com.ccswitch.desktop`
+那把锁，第二个实例递完参数就自我退出（**退出码还是 0**，看起来像"跑起来了又安静死了"）。
+换个 identifier 就有自己的锁，**不用去动别人正在用的那个应用**。
+
+副作用也写在这：递参数那一下会让**正在运行的那个实例**重建/前置它的主窗口——那是
+上游 `handle_second_instance` 的行为。第一次跑之前先知道这件事，免得以为见了鬼。
+
+## 2. 截图：`shot.ps1`
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File shot.ps1 -Out s1-off.png
+powershell -NoProfile -ExecutionPolicy Bypass -File crop.ps1 -In s1-off.png -Out crop-s1.png
+```
+
+两个坑，都踩过：
+
+1. **DPI**。PowerShell 默认是 DPI-unaware，`GetWindowRect` 返回的是虚拟化的 96-dpi
+   坐标；在 150% 缩放的屏上截出来只有窗口左上那 2/3，**右栏正好被切掉**——第一反应
+   会以为是布局坏了。`shot.ps1` 开头调 `SetProcessDPIAware()`，截到的是真实 1672×988。
+   判断"到底有没有渲染"别看截图，看 `rect.ps1`：它打印 UIA 的元素矩形，能区分
+   "没渲染"与"渲染在你没截到的地方"。
+2. **`PrintWindow` 的 flag** 要带 `PW_RENDERFULLCONTENT`(2)，WebView2 才画全。
+
+`crop.ps1` 只裁右边 560 物理像素：留下中栏的右边缘，因为要审的正是"右栏会不会跟现有
+布局打架"。裁出来的最左边那个 `×` 是**窗口的关闭键**，不是界面里的东西。
+
+## 3. 点它：`uia.ps1`
+
+```powershell
+-File uia.ps1 -InvokeName "启用 Provider"   # 按 accessible name 正则点
+-File uia.ps1 -SetName "Base URL" -SetValue "https://192.0.2.10"
+-File uia.ps1 -Dump dump.txt                # 把可点元素全倒出来看
+```
+
+三条经验：
+
+- **Radix 的 `Switch` 只支持 `TogglePattern`，不支持 `InvokePattern`**——`Invoke()`
+  会抛"不支持的模式"。脚本按 Toggle → Invoke → SelectionItem 依次试。
+- **accessible name 起得不对称，自动化会替用户发现**：开关开着的标签曾是"关闭"，
+  跟对话框的关闭键撞在一起，一次 `^关闭$` 就把刚启用的池又关了。现在两边都叫
+  "启用 / 禁用 Provider 池"（截图重拍时才顺手改的）。
+- **控制台会把中文打成乱码**（代码页），所以每条结果同时以 UTF-8 追加写进
+  `uia.log`——判断有没有点到，读那个文件，别读终端。
+
+假数据一律用文档保留地址：`https://192.0.2.10`、`sk-****fake-not-a-real-key`（A-5）。
+
+## 4. drift 那张是怎么来的
+
+`drift` 需要"投影行被人手改过"。今天界面里没有编辑入口（T-36），所以从库里改：
+
+```bash
+sqlite3 "$TEMP/ccswitch-devhome/.cc-switch/cc-switch.db" \
+  "UPDATE providers SET settings_config = replace(settings_config,
+     '\"ANTHROPIC_MODEL\":\"claude-sonnet-4-20250514\"',
+     '\"ANTHROPIC_MODEL\":\"hand-edited-by-user\"')
+   WHERE id = '<那一行 pool-… 的 id>';"
+```
+
+然后在界面上**收回再指派**。画出来就是 `state-5-drift.png`：标题行说
+"1 条池条目存在手改的副本，没有被覆盖。"，行上是 ⚠ 与那句"两个出口都还没做"。
+
+关键的断言不在图里，在库里——再来一次这个 UPDATE 之前的检查：
+
+```bash
+sqlite3 … "SELECT instr(settings_config,'hand-edited-by-user')>0 FROM providers WHERE id=…;"
+# 1  → 我们真的没有覆盖用户的手改（AC"漂移项字节不变"，这次是在真应用上看见的）
+```
+
+## 5. 收尾
+
+临时 home 里留下的都是一个演示条目 + 假 Key，直接删掉那个目录即可；
+真实 `~/.cc-switch/` 全程没被碰过（跑之前跑之后各看一眼 mtime 就能自己验）。

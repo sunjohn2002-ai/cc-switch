@@ -3,7 +3,7 @@
     "title": "Provider 池",
     "assigningTo": "正在指派给 {{app}}",
     "enable": "启用 Provider 池",
-    "disable": "关闭",
+    "disable": "禁用 Provider 池",
     "off": {
       "title": "Provider 池已关闭",
       "body": "现在没有任何东西入池，也不会写任何配置文件。启用只会新建我们自己的两张表，你已有的 Provider 一个字节都不动。"
@@ -18,7 +18,7 @@
     "error": "读不到 Provider 池。",
     "retry": "重试",
     "state": {
-      "allAssigned_other": "{{pooled}} 条池条目里有 {{assigned}} 条已指派给 {{app}}。",
+      "allAssigned_other": "{{pooled}} 条池条目已全部指派给 {{app}}。",
       "partial_other": "{{pooled}} 条池条目里有 {{assigned}} 条已指派给 {{app}}。",
       "drift_other": "{{count}} 条池条目存在手改的副本，没有被覆盖。"
     },
@@ -57,7 +57,7 @@
     },
     "assignGeneric": "指派给这个 agent",
     "unassignGeneric": "收回——凭据仍留在池里",
-    "add": "＋ 添加",
+    "add": "添加",
     "form": {
       "name": "名称",
       "baseUrl": "Base URL",

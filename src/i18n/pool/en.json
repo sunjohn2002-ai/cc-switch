@@ -3,7 +3,7 @@
     "title": "Provider Pool",
     "assigningTo": "Assigning to {{app}}",
     "enable": "Enable Provider Pool",
-    "disable": "Disable",
+    "disable": "Disable Provider Pool",
     "off": {
       "title": "Provider Pool is off",
       "body": "Nothing is pooled and no configuration file is written. Enabling creates two tables of our own; your existing providers stay exactly as they are."
@@ -60,7 +60,7 @@
     },
     "assignGeneric": "Assign to this agent",
     "unassignGeneric": "Unassign — credential kept in pool",
-    "add": "＋ Add",
+    "add": "Add",
     "form": {
       "name": "Name",
       "baseUrl": "Base URL",

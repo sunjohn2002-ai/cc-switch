@@ -37,7 +37,7 @@
 **非目标（明确不做，违反者视为缺陷）**
 
 | # | 非目标 | 理由 |
-| --- | --- | --- |
+| --- | --------------------------------------------------------- | ----------------------------------------------------- |
 | N-1 | 不修改 `services/provider/` 下 19 个 editor / direct 模块 | 改动面 = fork 的合并地狱（PLAN §6） |
 | N-2 | 不修改 `providers` / `provider_endpoints` 表结构 | 投影层的前提 |
 | N-3 | 不进入 `SCHEMA_VERSION` 编号梯（当前 31） | 上游把版本号视为维护者专属（PLAN §10） |
@@ -65,7 +65,7 @@
 ### 功能需求
 
 | ID | 需求 | 来源 | 验收判据（摘要） |
-| --- | --- | --- | --- |
+| ----- | ------------------------------------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | FR-1 | 池条目 CRUD（与 agent 无关的一份凭据） | PLAN §6 | 创建/编辑/删除后 `provider_pool` 与 UI 一致；删除不级联（FR-6） |
 | FR-2 | 把池条目指派给任意 agent | PLAN §6 | 同一池条目同时生效于 ≥3 个 agent，Key 只存一份（FR-10） |
 | FR-3 | 协议不匹配时自动经该 agent 的本地路由 | PLAN §6 | 判定表全覆盖，见 §4.4；有表驱动单测 |
@@ -137,7 +137,7 @@ AC-13.2 Given P 仍被 2 个 agent 指派
 ### 非功能需求
 
 | ID | 要求 | 判据 |
-| --- | --- | --- |
+| ----- | ------------ | ------------------------------------------------------------------------------------------------------------------------ |
 | NFR-1 | 上游可合并性 | 自有代码 ≥90% 落在新增文件；触碰上游文件 ≤6 个且均为加性（M1 出口核算；原 ≤5，挂右栏那天按本节第 7 条的书面流程提到 ≤6） |
 | NFR-2 | 崩溃安全 | 指派/撤销必须复用既有 live 写锁与写前意图日志，不自造写路径 |
 | NFR-3 | 投影幂等 | `project()` 同一输入重复执行产生字节级相同的 `providers` 集合（属性测试） |
@@ -167,7 +167,7 @@ The five Given/When/Then scenarios above (AC-2.1, AC-4.1, AC-6.1, AC-8.1, AC-10.
 不变量是硬约束，评审时优先级高于任何进度压力。破坏任一不变量的 PR 一律不合。
 
 | ID | 不变量 | 由谁保证 |
-| --- | --- | --- |
+| --- | --------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | I-1 | Pool 只写 `providers` 表的**行**，永不改其结构 | 代码评审 + 不出现 `ALTER TABLE providers` |
 | I-2 | `project(pool, assignments)` 对同一输入产生同一结果（幂等、无隐藏状态） | 属性测试 |
 | I-3 | Pool **永不直接写客户端配置文件**；生效必须经既有 `sync_current_to_live(state)`（[live.rs:1049](../src-tauri/src/services/provider/live.rs)） | 单测断言：指派后走该函数才产生 live 变更 |
@@ -284,7 +284,7 @@ fn decide(app: &AppSpec, pool_wire: Wire, app_native: &[Wire]) -> Decision
 ```
 
 | 条件（按序短路） | 结果 | 理由码 |
-| --- | --- | --- |
+| ------------------------------- | ------- | -------------------------------- |
 | 池条目为官方订阅卡 | Blocked | `OFFICIAL_NOT_POOLABLE` |
 | `pool_wire ∈ app_native` | Direct | — |
 | `app.route_mode == false` | Blocked | `PROTOCOL_UNSUPPORTED_NO_ROUTER` |
@@ -331,7 +331,7 @@ struct DeleteReport { removed: PoolEntryId, outcomes: Vec<ApplyOutcome> }
 **三区职责**
 
 | 区 | 内容 | 归属 |
-| --- | --- | --- |
+| -------------------------- | --------------------------------------------------- | ------------------ |
 | 右栏 Provider Pool | 全部池条目，与 agent 无关；**唯一的 `＋ Add` 入口** | 池 |
 | 中栏 Assigned to `<agent>` | 池的**子集视图**：分派给当前 agent 的那几条 | 派生，不可在此新增 |
 | 左栏 agent | 指派目标，承接拖放与拾取-点选 | 上游既有 |
@@ -371,7 +371,6 @@ struct DeleteReport { removed: PoolEntryId, outcomes: Vec<ApplyOutcome> }
   - 代价与边界：包一层意味着补集区块的灰显行由我们自绘（不与上游卡片同构），因此补集行**只承载"指派"这一个动作**，不复制配额页脚、故障转移徽标等上游卡片细节 —— 那些只在真卡片（已指派项）上出现，由上游自己维护
   - kill switch 关闭时该包装层直接渲染 `<ProviderList>`，不插入任何 DOM（NFR-4 / AC-10.1）
 
-
 ### 4.7 安全规格
 
 1. **扇出确认**：文案含 agent 名列表与数量；数量 >0 时不可静默通过
@@ -379,7 +378,7 @@ struct DeleteReport { removed: PoolEntryId, outcomes: Vec<ApplyOutcome> }
 3. **同步与备份：今天不脱敏，而且不应脱敏（T-03 已核实，结论取代原假设）**
 
    | 路径 | 实现 | 含 key？ | 判定 |
-   | --- | --- | :--: | --- |
+   | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
    | 导出 | `export_sql_string()` → `dump_sql(_, &[])` | 是 | 唯一可合理脱敏的路径 → FR-9 |
    | WebDAV / S3 同步 | 共用 `build_local_snapshot`（[sync_protocol.rs:384-394](../src-tauri/src/services/sync_protocol.rs)）→ `export_sql_string_for_sync()` → `dump_sql(_, SYNC_SKIP_TABLES)` | **是** | `SYNC_SKIP_TABLES` 只跳 7 张本地态表（日志 / 健康 / rollup / dedup，[backup.rs:145-153](../src-tauri/src/database/backup.rs)）；`providers` 与 `settings` 均在同步内容内 |
    | `create_db_backup` | `backup_database_file()` 直接复制 `.db` | 是 | 本地全量副本 |
@@ -389,12 +388,13 @@ struct DeleteReport { removed: PoolEntryId, outcomes: Vec<ApplyOutcome> }
    - (b) FR-9 **复用 `dump_sql` 已有的 `skip_tables` 机制**扩展为值级替换（在内存快照中把 `api_key` 改写为占位符），不新造导出通路 → T-42 规模因此可能小于 2d
    - (c) **加密是既有但可选的**：`encrypt_artifact_for_upload` 在 `settings.encryption_key` 为空时**明文上传**（[sync_protocol.rs:161-173](../src-tauri/src/services/sync_protocol.rs)）。这是上游现状、非本功能引入，但 Pool 提高了集中度 → 开启 Pool 且 `encryption_key` 为空时，UI 必须提示先设置同步加密密钥
    - 先例：`UniversalProvider.apiKey` 今天已随 `settings` blob 经同步路径外发，池化不是首例，只是放大幅度
+
 4. **测试夹具**：一律手写假 Key；禁止从 `~/.cc-switch/cc-switch.db` 取真实数据入仓（[§8 A-5](#8-ai-协作开发规范--ai-assisted-development-norms)）
 
 ### 4.8 迁移与回滚
 
 | 项 | 做法 |
-| --- | --- |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------- |
 | Kill switch | `settings.pool_enabled`；关闭后 rail 隐藏、投影停摆，`providers` 保持最后一次投影结果可用（I-9） |
 | 升级 | 首次建表 + `pool_enabled=false`，用户主动开启才生效——**不做静默启用** |
 | 回滚 | 关掉开关 + 删两张自有表即可；`providers` 从未被改结构，故无需逆向迁移 |
@@ -404,7 +404,7 @@ struct DeleteReport { removed: PoolEntryId, outcomes: Vec<ApplyOutcome> }
 ### 4.9 测试策略
 
 | 层 | 范围 | 工具 |
-| --- | --- | --- |
+| ---- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
 | 单元 | `decide()` 全表驱动、`project()` 纯函数、漂移指纹 | Rust `#[test]`，`src-tauri/src/services/pool/tests.rs` |
 | 属性 | NFR-3 投影幂等：随机 pool/assignment 重放两次比对 | quickcheck 风格属性测试 |
 | 集成 | 指派→`sync_current_to_live`→临时 HOME 下客户端文件断言；I-7 删池字节不变 | Rust + 临时 HOME（NFR-7） |
@@ -418,7 +418,7 @@ struct DeleteReport { removed: PoolEntryId, outcomes: Vec<ApplyOutcome> }
 需求原文是"每次修改 provider pool 中某个 provider 时，已被指派的 agent 应获得实时更新"。**"实时"必须拆成三层，否则承诺无法兑现**：
 
 | 层 | 更新对象 | 覆盖范围 | 是否由我们保证 |
-| --- | --- | --- | --- |
+| ------------------- | ----------------------------------------------------------- | ---------------------------------- | --------------------------------------------------- |
 | **L1 库内投影** | 所有指派行的 `providers` 行（key / URL / 协议） | **全部已指派 agent** | 是 —— 同一次事务，恒成立 |
 | **L2 本地配置文件** | 该 agent 的 live 配置，走既有 `sync_current_to_live` 与写锁 | **仅"该条目正是其当前项"的 agent** | 是 —— 同一次 Save 内 |
 | **L3 运行中的进程** | agent 应用是否重读配置 | 取决于各 agent 自身行为 | **否** —— 只标 `◐ relaunch pending`，绝不说"已生效" |
@@ -446,7 +446,7 @@ struct DeleteReport { removed: PoolEntryId, outcomes: Vec<ApplyOutcome> }
 
 **4.4 Protocol decision** — a pure function `decide(app: &AppSpec, pool_wire, app_native) -> Decision`, short-circuiting in order: official card → `OFFICIAL_NOT_POOLABLE`; wire supported natively → Direct; `route_mode == false` → `PROTOCOL_UNSUPPORTED_NO_ROUTER`; routing available → `PROTOCOL_VIA_ROUTER`; otherwise `CAPABILITY_UNKNOWN`. It reads only the four existing `AppSpec` bits — no new capability fields. Coexist/launch-only write semantics stay with the existing editors; this function only yields direct / routed / blocked.
 
-**4.5 Command surface** — fourteen snake_case `pool_*` commands as listed, with `pool_retry_apply` added for FR-11; write-side commands return `FanoutReport` (`⌁ AppliedLive / ◌ WaitsUntilSwitch / ⚠ SkippedDrift / ✗ Failed`) rather than a boolean, because the UI has nothing to show otherwise; the L2 split between `AppliedLive` and `WaitsUntilSwitch` is decided by whether the entry is that agent's current provider, which is the promise FR-11 makes to the user, not an implementation detail; frontend mirrors them through `pool.ts` api + query modules, reusing the repo's existing api/query split rather than inventing a new pattern.
+**4.5 Command surface** — fourteen snake*case `pool*\*`commands as listed, with`pool_retry_apply`added for FR-11; write-side commands return`FanoutReport` (`⌁ AppliedLive / ◌ WaitsUntilSwitch / ⚠ SkippedDrift / ✗ Failed`) rather than a boolean, because the UI has nothing to show otherwise; the L2 split between `AppliedLive`and`WaitsUntilSwitch`is decided by whether the entry is that agent's current provider, which is the promise FR-11 makes to the user, not an implementation detail; frontend mirrors them through`pool.ts` api + query modules, reusing the repo's existing api/query split rather than inventing a new pattern.
 
 **4.6 UI states** — fixed by mockup v0.2 ([mockups/provider-pool-rail.html](mockups/provider-pool-rail.html)). Three zones, three jobs: the **right rail is the pool** (agent-agnostic, and the **only `＋ Add` entry point**); the **centre column is a subset view of the pool** — the entries assigned to the selected agent, never a place to create; the **left rail is the assign target**. The subset relation is stated in words: `Assigned to <agent> — N of M pooled entries`, and a `Show not assigned (M−N)` toggle renders the complement inline in the same list as greyed rows carrying `＋ Assign to <agent> · direct / via router`, so subset and complement sit on one screen instead of two columns. Non-poolable official sign-in cards get their own `NOT POOLABLE — OFFICIAL SIGN-IN` group offering only `Manage in Auth Center`; the centre is therefore "pool subset plus non-poolable official cards", and the spec says so rather than pretending it is a pure subset.
 
@@ -480,7 +480,7 @@ Pool rows also carry a fan-out strip (`⌁2 ◌1 ⚠1 ✗1↻` plus `edited <tim
 估算为**粗估人日**，不含评审与上游同步开销；S/M/L/XL 为相对规模。"层"列标明是否触碰上游文件——评审时先看这一列。
 
 | ID | 任务 | 依赖 | 层 | 规模 | 粗估 | DoD（可验证） |
-| --- | --- | --- | --- | --- | --- | --- |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- | --------------------------------------------------- | ---- | ---- | --------------------------------------------------------------------------------------------- |
 | **M0** | **前置与守卫** | | | | | |
 | T-01 | 建 `downstream/` 骨架与本文件族入库 | — | 新增 | S | 0.5d | 文件存在，上游文件零 diff |
 | T-02 | 自有 CI：I-4/I-5 守卫 + `typecheck`/`test:unit`/`knip`/`cargo test` | — | 新增 | S | 1d | 故意改一个 locale 文件 → CI 红 |
@@ -523,7 +523,7 @@ M0 lays the guardrails before any feature code: CI guards for I-4/I-5 (T-02 must
 
 Only five tasks touch upstream files at all: T-20 (`lib.rs`), T-31 (`App.tsx`), T-42 (export path), T-43 (`AddProviderDialog.tsx`), plus conditional `AppSpec` appends — which is how NFR-1 and I-6 are held. T-34 and T-31 have since added two more upstream paths, both test-side — `tests/config/localeParity.test.ts` (§4.1 item 6) and `tests/msw/handlers.ts` (item 7) — because our own bundle and our own queries make upstream test harnesses need to know they exist. NFR-1 was raised from ≤5 to ≤6 through the written process this section defines; the registry is full at 6/6 and `AppSpec` appends no longer have a slot (§13.13). No runtime file beyond `lib.rs` and `App.tsx` was touched.
 
-**M3 落地进度以 [`downstream/PROGRESS.md`](PROGRESS.md) §2/§6 为准**（T-30 / T-31 / T-34 / T-35 已交，T-32 只交了固定动作槽那一档，T-33 / T-36 / T-37 未动）；本节是计划，不跟着每天改。
+**M3 落地进度以 [`downstream/PROGRESS.md`](PROGRESS.md) §2/§6 为准**（T-30 / T-31 / T-34 / T-35 已交，**五态真机截图已入 [`screenshots/`](screenshots/)**，复现脚本在 [`tools/`](tools/)；T-32 只交了固定动作槽那一档，T-33 / T-36 / T-37 未动）；本节是计划，不跟着每天改。
 
 ---
 
@@ -532,7 +532,7 @@ Only five tasks touch upstream files at all: T-20 (`lib.rs`), T-31 (`App.tsx`), 
 **中文**
 
 | 里程碑 | 内容 | 退出判据（全部满足才算完） | 阻塞条件 |
-| --- | --- | --- | --- |
+| ----------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
 | **M0 前置** | 骨架、守卫、核实、开关 | T-02 守卫能变红；T-03 结论回填；AC-10.1 通过 | — |
 | **M1 数据层** | P0 | `project()` 属性测试绿；临时 HOME 集成测试绿；**NFR-1 首次核算：新增文件 LOC 占比 ≥90%**；I-5 守卫绿 | — |
 | **M2 服务层** | P1 | AC-2.1、AC-4.1 通过；**AC-11.1 / AC-11.2 通过（一次 Save 的三层生效与逐 agent 结局）**；I-3 断言测试绿；T-1 结论已落实 | T-03 若发现同步路径不脱敏 → 先修再继续 |
@@ -554,7 +554,7 @@ Standing exit criteria for every milestone: `cargo check`, `cargo test`, `pnpm t
 **中文**
 
 | 项 | 规范 |
-| --- | --- |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------- |
 | 分支 | 三条 ref 布局见 PLAN §4。功能分支 `feat/pool-<topic>` 从 `downstream` 切出，合回 `downstream` |
 | 提交信息 | Conventional Commits；subject 引用 FR/NFR/AC ID，例 `feat(pool): assign via router on protocol mismatch [FR-3, AC-4.1]` |
 | 单次改动上限 | ≤400 行 diff 或 ≤10 文件，超出必须拆分；纯机械重命名另计 |
@@ -577,7 +577,7 @@ Branches: three-ref layout per PLAN §4; feature branches `feat/pool-<topic>` cu
 本项目会大量使用 AI 辅助编码，因此规范必须显式写出——上游 [CONTRIBUTING.md:501](../CONTRIBUTING.md) 明写"没有事先讨论的'路过式 PR'——**尤其是 AI 生成的**——可能会被直接关闭"。这套规范既是内部质量控制，也是日后回贡献时的自证材料。
 
 | ID | 规范 | 理由 |
-| --- | --- | --- |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A-1 | **规格先行**：改动必须引用 FR/NFR/AC ID；无 ID 不写代码 | 防止 AI 在模糊指令下自造范围 |
 | A-2 | **一次会话只做一层**（数据层 / 服务层 / UI 层其一）；跨层需重开会话并重新给上下文 | 降低跨层幻觉与无关改动 |
 | A-3 | **人工逐行审阅门**：AI 产出必须逐行读过再提交；"看起来对"不构成合入理由 | AI 输出的自信语气与正确率无关 |
@@ -611,7 +611,7 @@ This project leans heavily on AI-assisted coding, so the norms must be explicit 
 **中文**
 
 | ID | 风险 | 影响 | 概率 | 缓解 |
-| --- | --- | --- | --- | --- |
+| -------- | ----------------------------------------------------------------------------------------------------- | ---- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | R-1 | 上游重构投影所依赖的文件（`services/provider/mod.rs` 近 800 提交改 39 次、`proxy/handlers.rs` 34 次） | 高 | 高 | 投影只依赖 `providers` 表结构与 `sync_current_to_live` 签名；每周同步 + `cargo check` 兜住；I-3 保证不深入其内部 |
 | R-2 | 静默覆盖用户手改的 `providers` 行 | 高 | 中 | §4.3 漂移检测；停下来问，不猜 |
 | R-3 | rerere 自动套用错误的历史解法 | 中 | 中 | 开启 `rerere.autoUpdate` 但**合并后必须 `git diff` 复核 rerere 产出**；写进评审清单 |
@@ -657,7 +657,7 @@ Changes to this document go through a PR whose body names the affected FR and in
 **中文**
 
 | ID | 问题 | 影响 | 当前处理 |
-| --- | --- | --- | --- |
+| ------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
 | **D-1** | 是否支付 Apple Developer（$99/年）做 macOS 签名与公证 | **阻塞 M3**；决定产品是"给开发者用"还是"给普通用户用" | 未决。未定则 M3 不启动 |
 | **D-2** | 是否购买 Windows 代码签名证书 | 价值取决于"上游是否已签名"——**未核实，别当已知**。核实前先分清两件事：Tauri updater 的 `.sig` 文件 ≠ Windows Authenticode 签名，看到 `.sig` 不代表 SmartScreen 会放行；真正的判据是 `Get-AuthenticodeSignature <发布物>.exe` 返回 `Valid` 且含证书主体。若上游确未签名，这是少数能在安装体验上区别于原版的点 | 未决（先在 PLAN.md §11 待决问题 2 关闭核实） |
 | **D-3** | 新产品名 | 决定 `identifier`、deep link scheme、UI 文案、域名 | 未决。M4 前必须定 |
@@ -716,7 +716,7 @@ git status --porcelain
 ### 术语
 
 | 术语 | 含义 |
-| --- | --- |
+| ------------------- | ------------------------------------------------------------------- |
 | Pool / 池条目 | 与 agent 无关的一份供应商凭据记录（`provider_pool` 行） |
 | 指派 / assignment | 池条目与某个 `app_id` 的关系（`provider_assignment` 行） |
 | 投影 / projection | 由 pool + assignment 生成 `providers` 行的纯函数过程 |
@@ -799,7 +799,7 @@ Glossary: **Pool entry** — a vendor credential record independent of any agent
 三个新文件，全是加性，**没花受控触点**：
 
 | 文件 | 职责 |
-| --- | --- |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `scripts/downstream-guards.mjs` | 判断逻辑：NFR-1 触点预算（含"没登记的上游文件"）、I-5、I-4（两条形式）、§13.8 横幅规则、I-6 占比。纯函数与取 git 数据分开 |
 | `tests/config/downstreamGuards.test.ts` | 28 条，喂合成输入证明"该红的会红"；另解析 workflow YAML，保证脚本不会被悄悄摘掉 |
 | `.github/workflows/downstream-guards.yml` | 三个 job：不变量守卫 / 前端全量门禁 / 后端 nextest |
@@ -816,7 +816,7 @@ Glossary: **Pool entry** — a vendor credential record independent of any agent
 §9 给 M1 定的出口是四条（[§9.4 里程碑出口条件](#9-里程碑--任务分解-milestones--tasks)）。逐条对上今天的结果：
 
 | M1 出口项 | 落在哪儿 | 结果 |
-| --- | --- | --- |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
 | `project()` 的 I-2 属性测试 | `project.rs` 的 `projecting_is_pure_idempotent_and_survives_hazardous_input`（3 个直连配对 × 3 个名字 × 3 个地址 × 3 份覆盖项 = **81 组**） | 绿 |
 | 临时 HOME 集成测试（NFR-7） | 新文件 [`src-tauri/src/downstream/integration_tests.rs`](../src-tauri/src/downstream/integration_tests.rs) 四条 | 绿 |
 | NFR-1 首次核算（≥90%） | `node scripts/downstream-guards.mjs` | **99.6%** |
@@ -843,7 +843,7 @@ TestingLibraryElementError: Unable to find role="button" and name "Relay A"
 同一份代码、同一台机器（16 核 / 64 GB）实测：
 
 | 排程 | 结果 | 用时 |
-| --- | --- | --- |
+| --------------------------------- | ---------------------------------------------------------------------------------------- | ---------------------- |
 | 默认（≈15 fork） | 5361 条中 **11 红**（`IconPicker`、`integration/App`、`AppsPage.*`、`PiProviderForm.*`） | 197s |
 | `--minWorkers=1 --maxWorkers=6` | 0 红 | 242s |
 | `--minWorkers=1 --maxWorkers=50%` | **0 红 / 5361**，两跑复现 | **194s（不比默认慢）** |
@@ -869,7 +869,7 @@ TestingLibraryElementError: Unable to find role="button" and name "Relay A"
 **2. `route_mode == true` 不等于"这一对协议转得动"。** 三个已登记 agent 的路由位全是 `true`（[app_config.rs:372-405](../src-tauri/src/app_config.rs#L372-L405)），可 `GeminiAdapter` 根本没实现 `transform_request`，用的是 trait 里那个恒等默认值（[providers/adapter.rs:48-50](../src-tauri/src/proxy/providers/adapter.rs#L48-L50) + [providers/gemini.rs:127](../src-tauri/src/proxy/providers/gemini.rs#L127)）——只透传；codex 侧的枚举 `CodexUpstreamFormat` 只有三个值、没有 Gemini 那一格（[forwarder.rs:77-81](../src-tauri/src/proxy/forwarder.rs#L77-L81)）。**判定表原来那行"`route_mode == true` → Routed"是在许诺一件永远不会发生的事**：右栏会对 gemini 画"等路由器"，那个路由器永远不来。新增的 [downstream/router.rs](../src-tauri/src/downstream/router.rs) 把这一问补进判定，第五个理由码 `ROUTER_CANNOT_CONVERT` 与 `PROTOCOL_UNSUPPORTED_NO_ROUTER` 分开，因为界面的引导动作完全不同（"这个 agent 没开路由" vs "开了也不会好"）。登记表如下，每格都指到上游实现里已经存在的分支——**这层不复制上游的判断**，测试 `upstream_own_predicate_agrees_on_the_codex_anthropic_pair` 直接拿上游谓词复核我们登记的那一条，上游改触发条件就会红：
 
 | agent（客户端协议） | 路由器还能替它接 | 证据 |
-| --- | --- | --- |
+| ------------------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | claude（anthropic） | openai_chat · openai_responses · gemini_native | `get_claude_api_format`（[providers/claude.rs:36](../src-tauri/src/proxy/providers/claude.rs#L36)）；四个串写死在 [upstream_stream_mode.rs:71-79](../src-tauri/src/proxy/upstream_stream_mode.rs#L71-L79) |
 | codex（openai_responses） | anthropic · openai_chat | `CodexUpstreamFormat` 三值；anthropic 那条由 `meta.apiFormat` 触发（[providers/codex.rs:168](../src-tauri/src/proxy/providers/codex.rs#L168)、[:198](../src-tauri/src/proxy/providers/codex.rs#L198)） |
 | gemini（gemini_native） | —— | 没有转换器：`GeminiAdapter` 用 trait 的恒等默认 `transform_request` |
@@ -904,9 +904,25 @@ TestingLibraryElementError: Unable to find role="button" and name "Relay A"
 
 今天的账：受控触点用掉 **5/6**（`lib.rs` / `README.md` / `src/App.tsx` / `tests/config/localeParity.test.ts` / `tests/msw/handlers.ts`），登记表 6/6 满，NFR-1 也从 ≤5 显式提到 ≤6（[§4.1 第 7 条](#41-分层) 里那条书面理由）——**AppSpec 加位已经没有格子了**，T-37 那一格是仅剩的预留。右栏今天交到"五态 +  ⊕/⊖ 动作槽 + 自有文案 bundle + 中栏包层"，见 [§4.6](#46-右栏-rail-的视觉规约) 与 T-30..T-35 的状态。
 
+### 13.14 真机跑一遍，才看见中文里五态塌成了三态
+
+M3 的出口写的是"五态截图入 PR"，不是"组件测试绿"。这条差别今晚兑现了：**五张截图全部拍到，其中一张拍出一个 jsdom 结构上不可能发现的缺陷。** 过程与账单在 [`downstream/tools/README.md`](tools/README.md)，结论抄在这里：
+
+**1. 中文里"全部已分派"和"分派了一半"曾是同一句话。** `pool.state.allAssigned_other` 与 `pool.state.partial_other` 字面完全相同，于是中文界面上这两个状态长得一模一样——五态塌成三态，而且塌得很安静：组件测试渲染的是**英文**，英文那两条本来就不同（`All 2 pooled entries are assigned…` vs `1 of 2 pooled entries are assigned…`），21 条测试全绿。**只测一种语言的文案，测不出"某个状态在另一种语言里消失了"。** 修法除了改文案，还补了一条守卫：`poolBundle.test.ts` 里现在按**每种语言**断言五态的句子两两不同（复数变形折回主干后比），并且当场把旧文案喂回去验过它真的会红（T-02 那条老教训：不能红的守卫等于没有守卫）。
+
+**2. accessible name 起得不对称，自动化会替屏幕阅读器用户先撞上。** 开关开着的标签是"关闭"，关着的是"启用 Provider 池"——一个是动词短语、一个是光杆动词。我用 `^关闭$` 去找对话框的关闭键，结果点到了开关，把刚启用的池又关了一次。现在两边对称（`启用 / 禁用 Provider 池`）。同一趟还看见 `＋ 添加` 按钮里**加号出现两次**（文案里带一个、lucide 图标又是一个）。这两条在测试里都不可见：测试断言的是键与 `aria-label` 存在，不是"人读起来顺不顺"。
+
+**3. 截图会自己撒谎。** PowerShell 默认 DPI-unaware，`GetWindowRect` 给的是虚拟化坐标，150% 缩放下截到的只有窗口左上 2/3——**右栏正好被切掉**，第一眼会读成"布局坏了"。真实窗口 1672×988，`SetProcessDPIAware()` 之后才拍全。判断"到底渲染没有"要看 UIA 的元素矩形（`tools/rect.ps1` 打印它），别只看图。**"我以为我看见没渲染"与"它确实没渲染"是两件事**——这条与 §13.11 那个"抖动的红其实是排程"是同一种错误。
+
+**4. 单实例锁**：上游无条件注册 `tauri_plugin_single_instance`，锁名取 bundle identifier。桌面上装着并在跑的 CC Switch 持着那把锁，dev 构建递完参数就自我退出，**退出码还是 0**。用 `--config` 塞一份只换 identifier 的 fragment 就有自己的锁，不用去关别人正在用的应用（`tools/README.md` 第 1 节）。副作用要说：递参数那一下会让**正在运行的实例**重建/前置它的主窗口。
+
+**5. drift 那张图顺带证了一次真东西。** 今天界面里没有编辑入口（T-36），所以手改是从库里做的：把投影行的 `ANTHROPIC_MODEL` 改成 `hand-edited-by-user`，再在界面上收回→指派。界面报"1 条池条目存在手改的副本，没有被覆盖。"，而**改完之后再查库，那串 `hand-edited-by-user` 还在**。"漂移项字节不变"（AC-11.2 的那一半）今天第一次不是只由测试说着的。
+
+没做到的还是那些：T-32 另两档、T-33 / T-36 / T-37、workflow 真跑一次。**截图这格现在填上了**，在 [`downstream/screenshots/`](screenshots/)：`state-1-off` / `state-2-empty` / `state-3-partial` / `state-4-all-assigned` / `state-5-drift`，外加一张带中栏的整窗图看布局。
+
 **English**
 
-This section corrects the rest of the document against code that has already landed (commit `06b9391d1`, `src-tauri/src/downstream/`). **(13.1)** The per-agent report has six states, not four: `needsRouter` and `blocked` are refusals raised *before* any write, and folding them into `skippedDrift` would claim "we did not overwrite you because your edit outranks ours" in cases where no byte was touched. Every non-success outcome carries a machine `reason` code plus a human `detail` fallback; the UI renders the former and never translates the latter. The rail's fan-out strip therefore needs two more cells, still inside the twelve-glyph budget, and new glyphs must pass the local glyph-availability measurement first. **(13.2)** `AppError::PoolStillAssigned` became the `POOL_STILL_ASSIGNED` message prefix, because `AppError` lives in an upstream file and the five controlled touches are spent; the frontend branches on the prefix instead of counting names. **(13.3)** Only three agents are registered in `native_wires()`, each native to a different protocol, and a pool entry carries exactly one wire — so today at most **one** agent can hold an entry directly; multi-holder fan-out is gated on T-25 (routed projection), which is promoted from enhancement to a precondition of AC-11.1's multi-agent scenario. A test pins that registry shape so widening it trips loudly. **(13.4)** Never read `db.get_current_provider()` after writing: it is a cache `get_or_load` whose invalidation we do not own; read the `is_current` column of the row just written. **(13.5)** Our two tables are created on the first real `pool_*` write rather than at startup, so this branch performs zero writes to the user's `~/.cc-switch/cc-switch.db` until the rail can actually be used; rollback is unchanged. **(13.6)** Eleven of the fourteen designed commands exist; `pool_decide(app_type, wire)` replaces the pool_id-keyed form so an unsaved entry can be judged and so the command works while the switch is off; `pool_retry_apply`, `pool_detect_duplicates` and `pool_consolidate` remain to be built. **(13.7)** Verification: 67/67 module tests, 5658 passing crate-wide with 2 pre-existing Windows symlink-privilege failures, clippy clean on our directory, `cargo fmt` clean, no frontend changes so no pnpm gates run — and since the machine had no Rust toolchain until this session installed one user-local (PATH untouched), everything above is a **local** result: our own CI guard workflow is not written yet, so "CI is green" is not a claim we may make. **(13.8)** Both upstream call-site guards went red on *our own* commits: `registeredCommands` requires every registered command to have a frontend call site (the backend commit registered 11 and stopped), and `readmeParity` compares every `href=`/`src=` across the eight READMEs (the English-only `<img src>` broke seven). Both are only visible on a **full** `pnpm test:unit`, which is why the fork's own workflow must run the whole suite. **(13.9)** T-02 landed as three additive files — one implementation of the checks, imported by the test that CI also runs (the pattern upstream itself uses in `ciWorkflow.test.ts`), `exit 2` when no baseline can be resolved, and I-4 enforced twice: `database/mod.rs` may not appear in the diff at all, and no upstream-side added line may name `SCHEMA_VERSION` / `user_version`. Measured against `upstream/main`: 2 of 5 controlled touches spent, 99.6% of added lines in our own files. The workflow itself has never run — nothing is pushed and there is no `act` here — so T-02's acceptance is proven locally, by a test. **(13.10)** M1's four exit items are on disk: an 81-case property test over the projection, four integration tests that run under a temporary HOME and read the files off disk, the NFR-1 accounting (99.6%), and the I-5 guard; no new dependencies were added to get there. **(13.11)** The frontend suite's "flakiness" was scheduling: those failures are `findBy*`'s one-second budget expiring while 15 jsdom forks compete, not an assertion disagreeing. `--minWorkers=1 --maxWorkers=50%` runs all 5361 tests green in 194 s (measured twice, no slower than the default), so the fork's job passes exactly those two flags — the pair matters, because `--maxWorkers` alone makes vitest 2.1 execute zero tests — and the guard test now forbids both a missing cap and a `--retry`-style green-wash. `vitest.workspace.ts` stays untouched: it is an upstream file and the touch budget is spent. **(13.12)** `proxy_config` is not the routing table — it is one row per app holding proxy switches and timeout/breaker settings; the routing pointer is device-local state (`ModeState.proxy_route` in `live-state.json`), maintained by `mode::controller` with write-ahead intent and crash roll-forward, and a routed agent's live file holds `http://127.0.0.1:15721` while its DB row holds the real upstream. Two consequences: I-3 needs a qualifier (in route mode the *controller* owns that agent's live file, so "assert the file after L1" is only valid in direct mode), and `route_mode == true` does not mean the pair is convertible — `GeminiAdapter` never overrides `transform_request` (identity default) and `CodexUpstreamFormat` has no Gemini variant, so the old table row promised gemini users a router that will never arrive. `downstream/router.rs` is now the pair-level registry, claude can be served from openai_chat / openai_responses / gemini_native and codex from anthropic / openai_chat, gemini from nothing; the registry is checked against upstream's own predicate rather than mirrored, and a fifth reason code `ROUTER_CANNOT_CONVERT` separates "turning routing on will not help" from "this agent's router is off". Handing an agent to the router stays unimplemented on purpose: `set_route` in direct mode only records the preference and touches no files, while `enter_with_route` is the explicit user action — and taking over the pointer that also carries the user's own failover queue needs a click, for the same reason the centre column gets no delete marker. The remaining half is T-25b: write a row describing the real upstream (`meta.apiFormat` = the entry's wire), `set_route` it, and put one explicit "attach to local router" action in the rail. **(13.13)** Mounting the rail cost far more than the 19 `App.tsx` lines it looks like, and every bill came due only in a *full* frontend run: (a) our bundle module's `import i18n from "@/i18n"` dragged the app's own i18n boot — and its locale fetch — into `App.tsx`'s static import graph, which no upstream import touched; 13 assertions in `tests/integration/App.test.tsx` depend on that fetch not having resolved yet, and all 13 flipped from `nav.usage` to `Usage`. Taking the bare `i18next` singleton is the same object without editing the app's boot graph, and a test now reads our bundle's source and forbids it from importing `@/i18n`; (b) registration must wait for `initialized`, since `addResourceBundle` before `init()` makes `hasLoadedNamespace("translation")` true early and react-i18next renders as if the locale had loaded; (c) every query the UI issues needs a fake handler — `tests/setupTests.ts` fails a test on an unhandled command — so the eleven `pool_*` commands now answer inertly (off, empty) in `tests/msw/handlers.ts`, which is exactly what a real install looks like before anyone switches the feature on; (d) upstream's "every literal `t()` key must exist in en.json" check does not know about our bundle, so it got the registered touch: its `exists()` also consults our file, while `reference` deliberately stays upstream-only, because that same set feeds the "every English key exists in all seven other locales" cases. Touches spent: 5 of 6 (`lib.rs`, `README.md`, `src/App.tsx`, plus the two test-harness files) — NFR-1 was raised from ≤5 to ≤6 in writing (§4.1 item 7), the registry is full, and `AppSpec` appends no longer have a slot; no runtime file beyond `lib.rs` and `App.tsx` was touched. What shipped: five states, keyboard-usable `⊕/⊖` slot disabled until the real decision arrives, our own en/zh bundle with parity pinned, and the centre-column wrapper inserting zero DOM while the switch is off — 5384 frontend tests green in one capped run; still missing for M3: screenshots, the other two assignment tiers, the fan-out presentation, and the delete consolidation.
+This section corrects the rest of the document against code that has already landed (commit `06b9391d1`, `src-tauri/src/downstream/`). **(13.1)** The per-agent report has six states, not four: `needsRouter` and `blocked` are refusals raised _before_ any write, and folding them into `skippedDrift` would claim "we did not overwrite you because your edit outranks ours" in cases where no byte was touched. Every non-success outcome carries a machine `reason` code plus a human `detail` fallback; the UI renders the former and never translates the latter. The rail's fan-out strip therefore needs two more cells, still inside the twelve-glyph budget, and new glyphs must pass the local glyph-availability measurement first. **(13.2)** `AppError::PoolStillAssigned` became the `POOL_STILL_ASSIGNED` message prefix, because `AppError` lives in an upstream file and the five controlled touches are spent; the frontend branches on the prefix instead of counting names. **(13.3)** Only three agents are registered in `native_wires()`, each native to a different protocol, and a pool entry carries exactly one wire — so today at most **one** agent can hold an entry directly; multi-holder fan-out is gated on T-25 (routed projection), which is promoted from enhancement to a precondition of AC-11.1's multi-agent scenario. A test pins that registry shape so widening it trips loudly. **(13.4)** Never read `db.get_current_provider()` after writing: it is a cache `get_or_load` whose invalidation we do not own; read the `is_current` column of the row just written. **(13.5)** Our two tables are created on the first real `pool_*` write rather than at startup, so this branch performs zero writes to the user's `~/.cc-switch/cc-switch.db` until the rail can actually be used; rollback is unchanged. **(13.6)** Eleven of the fourteen designed commands exist; `pool_decide(app_type, wire)` replaces the pool*id-keyed form so an unsaved entry can be judged and so the command works while the switch is off; `pool_retry_apply`, `pool_detect_duplicates` and `pool_consolidate` remain to be built. **(13.7)** Verification: 67/67 module tests, 5658 passing crate-wide with 2 pre-existing Windows symlink-privilege failures, clippy clean on our directory, `cargo fmt` clean, no frontend changes so no pnpm gates run — and since the machine had no Rust toolchain until this session installed one user-local (PATH untouched), everything above is a **local** result: our own CI guard workflow is not written yet, so "CI is green" is not a claim we may make. **(13.8)** Both upstream call-site guards went red on *our own* commits: `registeredCommands` requires every registered command to have a frontend call site (the backend commit registered 11 and stopped), and `readmeParity` compares every `href=`/`src=` across the eight READMEs (the English-only `<img src>` broke seven). Both are only visible on a **full** `pnpm test:unit`, which is why the fork's own workflow must run the whole suite. **(13.9)** T-02 landed as three additive files — one implementation of the checks, imported by the test that CI also runs (the pattern upstream itself uses in `ciWorkflow.test.ts`), `exit 2` when no baseline can be resolved, and I-4 enforced twice: `database/mod.rs` may not appear in the diff at all, and no upstream-side added line may name `SCHEMA_VERSION` / `user_version`. Measured against `upstream/main`: 2 of 5 controlled touches spent, 99.6% of added lines in our own files. The workflow itself has never run — nothing is pushed and there is no `act` here — so T-02's acceptance is proven locally, by a test. **(13.10)** M1's four exit items are on disk: an 81-case property test over the projection, four integration tests that run under a temporary HOME and read the files off disk, the NFR-1 accounting (99.6%), and the I-5 guard; no new dependencies were added to get there. **(13.11)** The frontend suite's "flakiness" was scheduling: those failures are `findBy*`'s one-second budget expiring while 15 jsdom forks compete, not an assertion disagreeing. `--minWorkers=1 --maxWorkers=50%` runs all 5361 tests green in 194 s (measured twice, no slower than the default), so the fork's job passes exactly those two flags — the pair matters, because `--maxWorkers` alone makes vitest 2.1 execute zero tests — and the guard test now forbids both a missing cap and a `--retry`-style green-wash. `vitest.workspace.ts` stays untouched: it is an upstream file and the touch budget is spent. **(13.12)** `proxy_config` is not the routing table — it is one row per app holding proxy switches and timeout/breaker settings; the routing pointer is device-local state (`ModeState.proxy_route` in `live-state.json`), maintained by `mode::controller` with write-ahead intent and crash roll-forward, and a routed agent's live file holds `http://127.0.0.1:15721` while its DB row holds the real upstream. Two consequences: I-3 needs a qualifier (in route mode the *controller* owns that agent's live file, so "assert the file after L1" is only valid in direct mode), and `route_mode == true` does not mean the pair is convertible — `GeminiAdapter` never overrides `transform_request` (identity default) and `CodexUpstreamFormat` has no Gemini variant, so the old table row promised gemini users a router that will never arrive. `downstream/router.rs` is now the pair-level registry, claude can be served from openai_chat / openai_responses / gemini_native and codex from anthropic / openai_chat, gemini from nothing; the registry is checked against upstream's own predicate rather than mirrored, and a fifth reason code `ROUTER_CANNOT_CONVERT` separates "turning routing on will not help" from "this agent's router is off". Handing an agent to the router stays unimplemented on purpose: `set_route` in direct mode only records the preference and touches no files, while `enter_with_route` is the explicit user action — and taking over the pointer that also carries the user's own failover queue needs a click, for the same reason the centre column gets no delete marker. The remaining half is T-25b: write a row describing the real upstream (`meta.apiFormat` = the entry's wire), `set_route` it, and put one explicit "attach to local router" action in the rail. **(13.13)** Mounting the rail cost far more than the 19 `App.tsx` lines it looks like, and every bill came due only in a *full* frontend run: (a) our bundle module's `import i18n from "@/i18n"` dragged the app's own i18n boot — and its locale fetch — into `App.tsx`'s static import graph, which no upstream import touched; 13 assertions in `tests/integration/App.test.tsx` depend on that fetch not having resolved yet, and all 13 flipped from `nav.usage` to `Usage`. Taking the bare `i18next` singleton is the same object without editing the app's boot graph, and a test now reads our bundle's source and forbids it from importing `@/i18n`; (b) registration must wait for `initialized`, since `addResourceBundle` before `init()` makes `hasLoadedNamespace("translation")` true early and react-i18next renders as if the locale had loaded; (c) every query the UI issues needs a fake handler — `tests/setupTests.ts` fails a test on an unhandled command — so the eleven `pool**`commands now answer inertly (off, empty) in`tests/msw/handlers.ts`, which is exactly what a real install looks like before anyone switches the feature on; (d) upstream's "every literal `t()`key must exist in en.json" check does not know about our bundle, so it got the registered touch: its`exists()`also consults our file, while`reference` deliberately stays upstream-only, because that same set feeds the "every English key exists in all seven other locales" cases. Touches spent: 5 of 6 (`lib.rs`, `README.md`, `src/App.tsx`, plus the two test-harness files) — NFR-1 was raised from ≤5 to ≤6 in writing (§4.1 item 7), the registry is full, and `AppSpec`appends no longer have a slot; no runtime file beyond`lib.rs`and`App.tsx`was touched. What shipped: five states, keyboard-usable`⊕/⊖`slot disabled until the real decision arrives, our own en/zh bundle with parity pinned, and the centre-column wrapper inserting zero DOM while the switch is off — 5384 frontend tests green in one capped run; still missing for M3: screenshots, the other two assignment tiers, the fan-out presentation, and the delete consolidation. **(13.14)** Actually launching the app paid for itself: one of the five screenshots caught a defect jsdom structurally cannot see. In Chinese,`pool.state.allAssigned`and`pool.state.partial` were *the same sentence\*, so two of the five states looked identical to a Chinese user while all 21 component tests stayed green — they render English, where the two strings do differ. Testing copy in one language cannot detect a state disappearing in another, so `poolBundle.test.ts` now asserts per language that the five state sentences are pairwise distinct, and that guard was shown to go red on the old copy. Two more things only visible by looking: the switch's accessible name was asymmetric ("Enable Provider Pool" vs a bare "Disable", which collided with a dialog's own close control and made my automation turn the pool back off), and the add button rendered the plus twice (copy plus icon). Screenshots can also lie: PowerShell is DPI-unaware by default, so `GetWindowRect` returns virtualized coordinates and on a 150%-scaled screen the capture covers only the top-left two thirds — the rail looked missing when it was simply outside the shot; check UIA rectangles (`tools/rect.ps1`) before believing a capture, the same class of error as §13.11's "flaky" reds. Upstream registers `tauri_plugin_single_instance` unconditionally and keys the lock on the bundle identifier, so the dev build exits immediately with **code 0** when the installed app is running; `--config` with an identifier-only fragment sidesteps it without touching anyone's running app (which otherwise rebuilds and focuses its own window). Finally, the drift screenshot proved something the tests only asserted: after hand-editing the projected row and re-assigning from the UI, the rail reported the drift and the edited string was still in the database — "drifted rows keep their bytes" observed in the running app. All five states are in `downstream/screenshots/`, reproducible via `downstream/tools/`.
 
 ---
 

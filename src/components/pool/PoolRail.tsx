@@ -189,7 +189,7 @@ export function PoolRail({ appType, appName, onAddProvider }: PoolRailProps) {
             >
               {t("pool.empty.importFromUpstream", {
                 count: inventory.readableRows,
-                defaultValue: `从 CC Switch 已有的 ${inventory.readableRows} 家里收拢…`,
+                defaultValue: `Import from the ${inventory.readableRows} providers CC Switch already has…`,
               })}
             </button>
           )}
@@ -229,7 +229,7 @@ export function PoolRail({ appType, appName, onAddProvider }: PoolRailProps) {
               <p>
                 {t("pool.empty.detected", {
                   count: inventory.readableRows,
-                  defaultValue: `检测到 ${inventory.readableRows} 家原版填过的供应商`,
+                  defaultValue: `Found ${inventory.readableRows} providers already filled in by CC Switch`,
                 })}
                 {inventory.sameAddressGroups > 0 && (
                   <span className="text-fg-4">
@@ -239,7 +239,7 @@ export function PoolRail({ appType, appName, onAddProvider }: PoolRailProps) {
                       // groups 留给文案本身插值用——少传一个就会静默退回 defaultValue
                       count: inventory.sameAddressGroups,
                       groups: inventory.sameAddressGroups,
-                      defaultValue: `${inventory.sameAddressGroups} 组同地址（是不是同一家由你确认）`,
+                      defaultValue: `${inventory.sameAddressGroups} groups share an address (you decide whether they're the same vendor)`,
                     })}
                   </span>
                 )}
@@ -248,7 +248,7 @@ export function PoolRail({ appType, appName, onAddProvider }: PoolRailProps) {
                 <p className="text-fg-4">
                   {t("pool.empty.officialSkipped", {
                     count: inventory.officialRows,
-                    defaultValue: `已排除 ${inventory.officialRows} 张官方订阅卡（不入池）`,
+                    defaultValue: `${inventory.officialRows} official subscription cards excluded (those never enter the pool)`,
                   })}
                 </p>
               )}
@@ -256,7 +256,7 @@ export function PoolRail({ appType, appName, onAddProvider }: PoolRailProps) {
                 <p className="text-fg-4">
                   {t("pool.empty.unreadable", {
                     count: inventory.unreadableRows,
-                    defaultValue: `另有 ${inventory.unreadableRows} 行我们的读取器还不认（不会猜）`,
+                    defaultValue: `${inventory.unreadableRows} more rows we cannot read yet — we won’t guess their dialects`,
                   })}
                 </p>
               )}
@@ -267,7 +267,7 @@ export function PoolRail({ appType, appName, onAddProvider }: PoolRailProps) {
                 onClick={() => setImporting(true)}
               >
                 {t("pool.empty.importNow", {
-                  defaultValue: "收拢…",
+                  defaultValue: "Import…",
                 })}
               </Button>
             </div>

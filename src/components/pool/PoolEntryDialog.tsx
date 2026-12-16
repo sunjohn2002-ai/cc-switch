@@ -23,13 +23,33 @@
  *    codec 已经把这些算成 `lost[]`，我们把它原样列出来，**不静默丢**。
  * 3. **表单说哪个 agent 的方言是问出来的，不是猜的**（见下面 `dialectApp`）。
  *    今天只有 3/19 家有方言，所以大多数窗口里这支笔打开的是"老家人"的表单，界面上
- *    方那句话就是为这个准备的。
+ *    方那句话就是为这个准备的。不退的后果不是崩（这一点我先前写错过，DEV-PLAN §13.23
+ *    认账）：19 家各有各的表单分支，`ProviderForm` 那句 throw 只是 claude-desktop 的
+ *    不可达守卫。不退的后果是**空表 + 假话**——没方言 = `pool_translate` 直接拒，
+ *    表单里那些字段名说的又是另一个 agent 的话。
  *
- * 还有一条**没走的路**写在这里，免得下次重新讨论一遍：也可以复用
- * `AddProviderDialog`（外层那个"先选预设、再填表"的壳），它自带 modeView 分支，
- * 看着更"原版"。不走的原因是要动它——预设选择器在池模式下没有对应概念（池里
- * 没有"官网/第三方"这一说），要藏就得加一个 prop，那是第 9 格。今天直接借表单，
- * 预设那格因此**根本不存在**，不是被我们藏起来的。
+ * 还有一条**决定**记在这里（DEV-PLAN §11 D-12，人是这么定的）：**编辑态不给厂商模板选择器**。
+ *
+ * 开关查清楚了：通用表单里那台选择器写的是
+ * `presetSelector = !initialData && <ProviderPresetSelector/>`（`ProviderForm.tsx:2795`）。
+ * 我们**新建**时不传 `initialData`，于是那台机器原样在——"添加供应商保持原版模板界面"就是
+ * 靠这一条成立的，用的是上游那台，不是我们仿的一台。（"通用供应商 / universal"那一格我们这里
+ * 没有：我们没传 `onUniversalPresetSelect`，上游据此不画它，见 `ProviderPresetSelector.tsx:728`。
+ * 那是 universal 跨厂商网关，跟"聚合服务 / aggregator"不是一类，别说混。）
+ *
+ * **编辑**时要传初值回填，同一道门因此把模板关掉。一个已知的例外，别当成不变式：回填本身
+ * 失败时（这家 agent 表达不出这条目 → `pool_translate` 拒）`initialData` 也是 `undefined`，
+ * 于是编辑态反而看得见那台模板机，而表单是空的。今天不拦——点了保存才写得进去，而界面上方
+ * 那句红字已经把"这家表达不出"说出来了；但有一条用例把它钉在原样上，见 PoolRail.test 的
+ * "翻译不回来"那一条。
+ *
+ * 两处别搞错：**(a)** 这条门是**通用表单** `ProviderFormFull` 的。kimi / qoder / copilot /
+ * claude-desktop 那些有自己的分支，各自渲染自己的 `ProviderPresetSelector`（如
+ * `KimiProviderForm.tsx:397`）——今天我们的方言只有 claude / codex / gemini 三门，都走通用表单，
+ * 将来加第四门要回来看这条。**(b)** 要在编辑里留住模板，得给 `ProviderForm` 加一个默认关闭的
+ * prop，并把另外两处 `!initialData`（codex 的自定义模板种子 `:1024`、gemini 系自定义投影
+ * `:1250`）一起放开——那是第 9 个受控触点，NFR-1 现在 8/8 满。换厂商模板今天走两步：
+ * **新增一条（有模板）+ 把旧的收回**。
  */
 
 import { useEffect, useMemo, useState } from "react";
@@ -113,17 +133,17 @@ export function PoolEntryDialog({
   // 用哪个 agent 的方言当表单语言。**问后端，不抄表**（I-8：判定表只有一份）：
   // 当前这个 agent 说得通这个协议就用它，说不通才退到"这个协议的老家人"。
   //
-  // 编辑时**也要退**，这一点是读上游源码读出来的：`ProviderForm` 对
-  // `claude-desktop` 这类没有模板的 agent 是直接 `throw` 的（"should not receive"），
-  // 而 19 家里今天只有 3 家有方言可说。不退的话，在 claude-desktop 窗口点那支笔
-  // 会把整个应用炸成白屏——不是"少个功能"，是崩。
+  // 编辑时**也要退**。理由不是"表单会崩"（我先前这么写，读宽了 `ProviderForm.tsx:453`
+  // 那句 throw——它只是 claude-desktop 落进通用表单时的不可达守卫，19 家各有各的分支），
+  // 而是：没有方言 = `pool_translate` 拒（`CAPABILITY_UNKNOWN`），表单**空着**打开，
+  // 而且字段名说的是另一个 agent 的话。空表 + 假话，比少个功能更糟。
   const { data: decision, isError: decideFailed } = usePoolDecide(
     appType,
     wire,
     open,
   );
-  // 判定没回来之前**不挂载表单**：一是避免先用错的 agent 挂一次再重灌（冲掉用户
-  // 正在打的字），二是上面那个 throw 根本没有"晚一点再说"的机会。
+  // 判定没回来之前**不挂载表单**：先用错的 agent 挂一次再换，`key` 一变整份重建，
+  // 用户正在打的字就没了（ProviderForm 拿 initialData 当 useEffect 依赖，见下面）。
   const dialectReady = decision !== undefined || decideFailed;
   const dialectApp = decision?.canAssign
     ? appType

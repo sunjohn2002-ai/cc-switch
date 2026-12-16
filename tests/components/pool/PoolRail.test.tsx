@@ -47,6 +47,10 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
       data-testid="stub-form"
       data-app={appId}
       data-proxy={String(isProxyTakeover)}
+      // 上游那张表单里"厂商模板选择器"的开关就是它（`ProviderForm.tsx` 的
+      // `presetSelector = !initialData && …`）——把 initialData 传没传暴露出来，
+      // 上面那两条用例才钉得住 D-12 那个决定（见"新建那一条"里的注释）。
+      data-initial={initialData ? "yes" : "none"}
     >
       <input data-testid="stub-name" readOnly value={initialData?.name ?? ""} />
       <button
@@ -501,6 +505,13 @@ describe("「添加」只在池头", () => {
     expect(apiMocks.translate).not.toHaveBeenCalled();
     // 协议那一格是我们的外壳独有的（上游表单里没有"这家上游说什么话"这一说）
     expect(screen.getByLabelText("Protocol")).toBeInTheDocument();
+    // **D-12 的那条线画在这里**：新建时我们不传 `initialData`，于是上游表单里那台
+    // 厂商模板选择器（`presetSelector = !initialData && <ProviderPresetSelector/>`，
+    // `ProviderForm.tsx:2795`）就在——"添加沿用原版模板界面"靠的是这一条，不是我们自己
+    // 又造了一台。反过来编辑时必须传初值（回填），同一道门因此把模板关掉：那是人的决定，
+    // 放开它要花一个受控触点（DEV-PLAN §11 D-12）。哪天我们"顺手"在新增时也塞一个空对象
+    // 当初值，模板会整台消失，这条用例就是拦这一下的。
+    expect(form).toHaveAttribute("data-initial", "none");
     expectNoRawKeys(container);
   });
 
@@ -524,7 +535,37 @@ describe("「添加」只在池头", () => {
     // 回填走的是后端那次翻译，不是我们自己拼 settingsConfig（I-8：方言知识只有一份）
     expect(apiMocks.translate).toHaveBeenCalledWith("claude", "pool-relay");
     expect(screen.getByTestId("stub-name")).toHaveValue("Relay");
+    // 回填要初值，初值一进来上游就把模板选择器关掉（同上一条评论；D-12 选的是"不为编辑
+    // 态花那一格"，要换厂商模板 = 新增一条 + 把旧的收回）。回填失败时这条不成立，
+    // 见下面那条"翻译不回来"的用例。
+    expect(screen.getByTestId("stub-form")).toHaveAttribute(
+      "data-initial",
+      "yes",
+    );
     expect(screen.getByText("Edit pool entry")).toBeInTheDocument();
+  });
+
+  it("翻译不回来的那一格：红字说清表达不出，而模板机在这种情况下是露出来的（已知例外，不是不变式）", async () => {
+    // D-12 的例外写进代码注释（PoolEntryDialog 头部）：`initialData` 来自这次翻译，
+    // 翻译拒了它就没有 → 上游那道 `!initialData` 的门在**编辑**态也是开着的。
+    // 今天不拦（不点保存就什么都不写，红字已经把话说完），但把它钉住：
+    // 哪天有人以为"编辑态永远没有模板"并据此改上游，这里会先红。
+    apiMocks.listEntries.mockResolvedValue([relay]);
+    apiMocks.providersForApp.mockResolvedValue([assignment("pool-relay")]);
+    apiMocks.translate.mockRejectedValue(
+      new Error("CAPABILITY_UNKNOWN: this agent has no dialect registered"),
+    );
+    rail();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Edit pool entry" }),
+    );
+    expect(await screen.findByTestId("stub-form")).toBeInTheDocument();
+    expect(screen.getByText(/can't express the entry/)).toBeInTheDocument();
+    expect(screen.getByTestId("stub-form")).toHaveAttribute(
+      "data-initial",
+      "none",
+    );
   });
 
   it("保存前先把方言解回池字段——池里存的是 codec 读出来的那一份，不是表单原文", async () => {
@@ -567,9 +608,12 @@ describe("「添加」只在池头", () => {
     });
   });
 
-  it("当前 agent 没有自己的方言时换一门语言打开，并说清用的是谁的（不炸表单）", async () => {
-    // `ProviderForm` 对 claude-desktop 那种 agent 是直接 throw 的，19 家里今天只有
-    // 3 家有方言——不换语言的话，点那支笔会把应用炸成白屏，不是"少个功能"。
+  it("当前 agent 没有自己的方言时换一门语言打开，并说清用的是谁的", async () => {
+    // 为什么必须换一门语言：没有方言 = `pool_translate` 直接拒（`CAPABILITY_UNKNOWN`），
+    // 表单会**空着**打开，而且上面那些字段名说的是另一个 agent 的话——空表 + 一句假话。
+    // （这里以前写的是"不换就白屏"，那是我把 `ProviderForm.tsx:453` 那句 throw 读得太宽：
+    // 19 家各有各的表单分支，那句只是 claude-desktop 落进通用表单时的不可达守卫。
+    // 崩是不会崩的，退这一门语言仍然必要。DEV-PLAN §13.23 认这条错。）
     apiMocks.decide.mockResolvedValue(NO_CONVERT);
     apiMocks.listEntries.mockResolvedValue([relay]);
     apiMocks.providersForApp.mockResolvedValue([

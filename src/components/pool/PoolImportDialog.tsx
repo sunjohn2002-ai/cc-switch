@@ -112,32 +112,34 @@ export function PoolImportDialog({
       <DialogContent className="max-w-lg" zIndex="base">
         <DialogHeader className="space-y-2 border-b-0 bg-transparent pb-0">
           <DialogTitle className="text-lg font-semibold">
-            {t("pool.import.title", { defaultValue: "收拢原版填过的供应商" })}
+            {t("pool.import.title", {
+              defaultValue: "Consolidate providers CC Switch already has",
+            })}
           </DialogTitle>
           <DialogDescription className="text-sm leading-relaxed">
             {t("pool.import.intro", {
               defaultValue:
-                "下面这些是 CC Switch 已经填好的供应商。勾选要收拢的，它们会作为 Provider 池的条目被复制一份；原来那些一行都不会被改动。",
+                "These are providers already filled in by CC Switch. Tick the ones to consolidate — they get copied into the Provider Pool; none of the original rows are modified.",
             })}
           </DialogDescription>
         </DialogHeader>
 
         {scan.isPending && (
           <p className="px-6 text-xs text-fg-3">
-            {t("pool.import.scanning", { defaultValue: "正在清点…" })}
+            {t("pool.import.scanning", { defaultValue: "Counting…" })}
           </p>
         )}
 
         {scan.isError && (
           <p className="px-6 text-xs text-fg-3">
-            {t("pool.import.error", { defaultValue: "清点失败了。" })}{" "}
+            {t("pool.import.error", { defaultValue: "The scan failed." })}{" "}
             <Button
               size="sm"
               variant="ghost"
               className="px-0"
               onClick={() => void scan.refetch()}
             >
-              {t("pool.retry", { defaultValue: "重试" })}
+              {t("pool.retry", { defaultValue: "Retry" })}
             </Button>
           </p>
         )}
@@ -145,7 +147,8 @@ export function PoolImportDialog({
         {!scan.isPending && groups.length === 0 && !done && (
           <p className="px-6 text-xs text-fg-3">
             {t("pool.import.nothingToAdopt", {
-              defaultValue: "没有可收拢的供应商。",
+              defaultValue:
+                "Nothing to consolidate — either the pool already has them, or we cannot read the dialect of those rows yet.",
             })}
           </p>
         )}
@@ -167,7 +170,7 @@ export function PoolImportDialog({
                 {t("pool.import.conflictBlocked", {
                   count: conflicts.length,
                   defaultValue:
-                    "有 {{count}} 组同地址但 Key 不同，请先在每组里选一把要留下的。",
+                    "{{count}} groups have the same address but different keys — choose one key in each first",
                 })}
               </p>
             )}
@@ -177,7 +180,8 @@ export function PoolImportDialog({
                 <summary className="cursor-pointer">
                   {t("pool.import.skippedSummary", {
                     count: skipped.length,
-                    defaultValue: "{{count}} 行没有进候选（点开看原因）",
+                    defaultValue:
+                      "{{count}} rows did not make the list (open for the reasons)",
                   })}
                 </summary>
                 <ul className="mt-1 flex flex-col gap-0.5">
@@ -208,13 +212,14 @@ export function PoolImportDialog({
                 count: done.created.length,
                 created: done.created.length,
                 already: done.already.length,
-                defaultValue: "收拢完成。",
+                defaultValue:
+                  "Done: {{created}} new entries, {{already}} already pooled.",
               })}
             </p>
             <p className="mt-1 text-fg-3">
               {t("pool.import.backupHint", {
                 defaultValue:
-                  "收拢前已做整库备份；原来那些供应商行没有被改动。",
+                  "A full database backup was taken first; the original provider rows were not modified.",
               })}
             </p>
             {done.failed.length > 0 && (
@@ -232,8 +237,8 @@ export function PoolImportDialog({
         <DialogFooter className="mt-2 flex gap-2 border-t-0 bg-transparent pt-2 sm:justify-end">
           <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
             {done
-              ? t("pool.import.close", { defaultValue: "关闭" })
-              : t("pool.import.cancel", { defaultValue: "取消" })}
+              ? t("pool.import.close", { defaultValue: "Close" })
+              : t("pool.import.cancel", { defaultValue: "Cancel" })}
           </Button>
           {!done && (
             <Button
@@ -246,7 +251,7 @@ export function PoolImportDialog({
             >
               {t("pool.import.submit", {
                 count: pending.length,
-                defaultValue: "收拢 {{count}} 条",
+                defaultValue: "Consolidate {{count}} entries",
               })}
             </Button>
           )}
@@ -278,7 +283,7 @@ function GroupBlock({
         {group.keyConflict && (
           <span className="text-warning-text">
             {t("pool.import.keyConflict", {
-              defaultValue: "Key 不一致，请选一把",
+              defaultValue: "Keys differ — pick one",
             })}
           </span>
         )}
@@ -305,14 +310,14 @@ function GroupBlock({
                     {candidate.appId} · {candidate.keyMask}
                     {candidate.model ? ` · ${candidate.model}` : ""}
                     {candidate.alreadyAdopted
-                      ? ` · ${t("pool.import.alreadyInPool", { defaultValue: "已在池里" })}`
+                      ? ` · ${t("pool.import.alreadyInPool", { defaultValue: "already pooled" })}`
                       : ""}
                   </span>
                   {candidate.lost.length > 0 && (
                     <span className="block truncate text-fg-4">
                       {t("pool.import.willLose", {
                         keys: candidate.lost.join(", "),
-                        defaultValue: `带不进池：${candidate.lost.join(", ")}`,
+                        defaultValue: `not carried over: ${candidate.lost.join(", ")}`,
                       })}
                     </span>
                   )}

@@ -95,6 +95,8 @@ import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
 // 两者**总是**渲染：池没有可关的状态（DEV-PLAN §11 D-9），所以这里没有开关要读。
 import { PoolRail } from "@/components/pool/PoolRail";
 import { PoolAssignedView } from "@/components/pool/PoolAssignedView";
+import { useUnassignPoolEntry } from "@/lib/query/pool";
+import { isPoolRowId } from "@/types/pool";
 import { ProfileSwitcher } from "@/components/profiles/ProfileSwitcher";
 import { ProviderList } from "@/components/providers/ProviderList";
 import {
@@ -386,8 +388,13 @@ function App() {
   }, []);
   const [confirmAction, setConfirmAction] = useState<{
     provider: Provider;
-    action: "remove" | "delete";
+    /**
+     * `poolUnassign` 是下游分支加的第三种（T-37a / D-10）：卡片看着是上游真卡片，
+     * 点的却是"收回"——解除接线、凭据留在池里，**不是**上游那条删除命令。
+     */
+    action: "remove" | "delete" | "poolUnassign";
   } | null>(null);
+  const unassignPoolEntry = useUnassignPoolEntry();
   const [terminalProvider, setTerminalProvider] = useState<Provider | null>(
     null,
   );
@@ -1165,6 +1172,36 @@ function App() {
     if (!confirmAction) return;
     const { provider, action } = confirmAction;
 
+    if (action === "poolUnassign") {
+      // 收回 = `pool_unassign`：解除接线，凭据留在池里；投影行按漂移情况由后端决定
+      // 删除还是降级成本地供应商（service.rs 的三态）。失效已在 mutation 里做（T-71）。
+      try {
+        const outcome = await unassignPoolEntry.mutateAsync({
+          poolId: provider.id,
+          appType: activeApp,
+        });
+        toast.success(
+          t("pool.card.unassigned", {
+            name: provider.name,
+            app: APP_DISPLAY_NAME[activeApp] ?? activeApp,
+            defaultValue: `Unassigned ${provider.name} from ${APP_DISPLAY_NAME[activeApp] ?? activeApp}`,
+          }),
+          {
+            description: outcome.detail ?? undefined,
+            closeButton: true,
+          },
+        );
+      } catch (error) {
+        toast.error(t("pool.card.unassignFailed"), {
+          description: extractErrorMessage(error) || t("common.unknown"),
+          closeButton: true,
+        });
+        return; // 失败了别把确认框关掉，让用户看见发生了什么
+      }
+      setConfirmAction(null);
+      return;
+    }
+
     if (action === "remove") {
       // Remove from live config only (for additive mode apps like OpenCode/OpenClaw)
       // Does NOT delete from database - provider remains in the list
@@ -1424,9 +1461,19 @@ function App() {
         ? t("confirm.removeProviderMessage", {
             name: confirmAction.provider.name,
           })
-        : t("confirm.deleteProviderMessage", {
-            name: confirmAction.provider.name,
-          });
+        : confirmAction.action === "poolUnassign"
+          ? // 中栏那张卡是投影，所以这里说的是池的话（D-10）：不是"删掉"，是"收回"，
+            // 并且当着他的面说清楚凭据去哪了——否则下一句一定问"那我池里还有吗"。
+            t("pool.card.unassignConfirm", {
+              name: confirmAction.provider.name,
+              app: APP_DISPLAY_NAME[activeApp] ?? activeApp,
+              defaultValue: `Un-hang ${confirmAction.provider.name} from ${
+                APP_DISPLAY_NAME[activeApp] ?? activeApp
+              }? The credential stays in the pool — this only removes this agent's copy.`,
+            })
+          : t("confirm.deleteProviderMessage", {
+              name: confirmAction.provider.name,
+            });
     const isPiGlobalDefault =
       activeApp === "pi" &&
       piCurrentState?.defaultProviderId === confirmAction.provider.id;
@@ -1661,8 +1708,20 @@ function App() {
   const listCallbacks = {
     onEdit: (provider: Provider) =>
       editProviderStore.open(provider, currentModeView),
+    /**
+     * **投影行不删**（T-37a / DEV-PLAN §11 D-10）。中栏这张卡是 `providers` 表里
+     * 由池投影出来的一行，上游那条删除只会把行抹掉、**不解除我们的接线**——
+     * 结果是右栏继续显示"已指派"而中栏空着，下次扇出又静默把行造回来。
+     * 所以点了"删除"实际做的是收回；卡片菜单上的字也由 T-37b 改成「收回」。
+     *
+     * `编辑` 故意**不改**：改投影行正是 §4.3 两出口里"把手改留在 agent 侧"那条路，
+     * 拿掉它就没有入口了。要改池的母本，用右栏行上那颗笔（T-69）。
+     */
     onDelete: (provider: Provider) =>
-      setConfirmAction({ provider, action: "delete" }),
+      setConfirmAction({
+        provider,
+        action: isPoolRowId(provider.id) ? "poolUnassign" : "delete",
+      }),
     onDuplicate: handleDuplicateProvider,
     onConfigureUsage: openUsageScriptModal,
     onOpenWebsite: handleOpenWebsite,
@@ -1684,30 +1743,38 @@ function App() {
       const startupFailure = startupFailures.find(
         (failure) => failure.appType === modeAppId,
       );
+      // 这条分支以前**不包** PoolAssignedView，于是那条计数条只在没有连接模式的
+      // agent 上出现——Claude Code / Codex 整条不挂，补集的一键指派在最主要的两个
+      // agent 上不可达（T-68，真机跑出来的）。包法与下面那条分支一模一样。
       return (
-        <SwitchModePanel
-          key={modeAppId}
-          app={modeAppId}
-          statusSlot={connectionStatusSlot}
-          providers={providers}
-          currentProviderId={currentProviderId}
-          isLoading={isLoading}
-          scrollRef={providerScrollContainerRef}
-          onSwitch={switchProvider}
-          onOpenRoutingSettings={() => openSettings("routing")}
-          needsRouteRequest={
-            trayNeedsRoute?.app === modeAppId ? trayNeedsRoute : undefined
-          }
-          onNeedsRouteHandled={() => setTrayNeedsRoute(null)}
-          onViewChange={handleProviderModeViewChange}
-          startupFailure={startupFailure}
-          onDismissStartupFailure={() =>
-            setStartupFailures((list) =>
-              list.filter((failure) => failure.appType !== modeAppId),
-            )
-          }
-          {...listCallbacks}
-        />
+        <PoolAssignedView
+          appType={activeApp}
+          appName={APP_DISPLAY_NAME[activeApp] ?? activeApp}
+        >
+          <SwitchModePanel
+            key={modeAppId}
+            app={modeAppId}
+            statusSlot={connectionStatusSlot}
+            providers={providers}
+            currentProviderId={currentProviderId}
+            isLoading={isLoading}
+            scrollRef={providerScrollContainerRef}
+            onSwitch={switchProvider}
+            onOpenRoutingSettings={() => openSettings("routing")}
+            needsRouteRequest={
+              trayNeedsRoute?.app === modeAppId ? trayNeedsRoute : undefined
+            }
+            onNeedsRouteHandled={() => setTrayNeedsRoute(null)}
+            onViewChange={handleProviderModeViewChange}
+            startupFailure={startupFailure}
+            onDismissStartupFailure={() =>
+              setStartupFailures((list) =>
+                list.filter((failure) => failure.appType !== modeAppId),
+              )
+            }
+            {...listCallbacks}
+          />
+        </PoolAssignedView>
       );
     }
 
@@ -2080,11 +2147,21 @@ function App() {
         title={
           confirmAction?.action === "remove"
             ? t("confirm.removeProvider")
-            : t("confirm.deleteProvider")
+            : confirmAction?.action === "poolUnassign"
+              ? t("pool.card.unassignTitle", {
+                  app: APP_DISPLAY_NAME[activeApp] ?? activeApp,
+                  defaultValue: `Unassign — from ${APP_DISPLAY_NAME[activeApp] ?? activeApp}`,
+                })
+              : t("confirm.deleteProvider")
         }
         message={confirmActionMessage}
-        // 「移除」只是从应用配置里拿掉、CC Switch 里还留着，可以再加回去，不用红色
-        variant={confirmAction?.action === "remove" ? "info" : "destructive"}
+        // 「移除」与「收回」都不是不可逆的销毁，不用红色（FR-6：收回永远不画成垃圾桶）
+        variant={confirmAction?.action === "delete" ? "destructive" : "info"}
+        confirmText={
+          confirmAction?.action === "poolUnassign"
+            ? t("pool.card.unassign", { defaultValue: "Unassign" })
+            : undefined
+        }
         onConfirm={() => void handleConfirmAction()}
         onCancel={() => setConfirmAction(null)}
       />

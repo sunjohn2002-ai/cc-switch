@@ -46,6 +46,12 @@ export interface PoolAssignment {
   overrideJson?: Record<string, unknown>;
   /** 上次投影写出的那行内容的指纹；`null` = 从未投影 */
   projectedHash?: string | null;
+  /**
+   * 那一行**此刻还在不在**（T-70）。`false` = 接线挂着、`providers` 里那行却不在了：
+   * 上游的删除只管自己那张卡，不解除我们的接线。右栏据此说"那一行被删掉了"，
+   * 而不是继续画一个点得动却什么也不发生的"已指派"。
+   */
+  projected?: boolean;
 }
 
 /** 创建 / 更新入参。`id` 只在更新时用，且必须带 `pool-` 前缀（DEV-PLAN §13.2 旁注）。 */
@@ -231,6 +237,49 @@ export function stillAssignedTo(message: string): string[] | null {
     .split(",")
     .map((name) => name.trim())
     .filter((name) => name.length > 0);
+}
+
+/**
+ * 投影行的 id 就是池条目的 id（`pool-<32hex>`，Rust 侧
+ * `downstream/model.rs::PROJECTED_ID_PREFIX`）。中栏那张卡靠这一个前缀认出
+ * "我删的不是我那张卡"——所以判断写成函数，不散落 `startsWith`。
+ */
+export const POOL_ROW_ID_PREFIX = "pool-";
+
+export function isPoolRowId(id: string): boolean {
+  return id.startsWith(POOL_ROW_ID_PREFIX);
+}
+
+/**
+ * `pool_translate` 把池条目翻成某个 agent 的方言后回的东西（D-11 / T-69）。
+ * 表单说的是 `settingsConfig`，池说的是 `baseUrl` + `apiKey`——这一层就是那道翻译。
+ */
+export interface PoolDraft {
+  settingsConfig: Record<string, unknown>;
+  name: string;
+  wire: PoolWire;
+}
+
+/**
+ * 方言里读出来的池字段（提交前解码用）。`lost` 是**这一行里有、但池装不下的键**——
+ * 界面必须把它说出来，不许静默丢（codec 那边同一句话）。
+ */
+export interface PoolDraftRead {
+  baseUrl: string;
+  apiKey: string;
+  wire: PoolWire;
+  model?: string | null;
+  readVia: string;
+  lost: string[];
+}
+
+/**
+ * 解码失败时的前缀码（`codec::Refusal::code()`，如 `NO_READER`）。
+ * 与 `stillAssignedTo` 同一套做法：前端按前缀分支，不自己解析句子。
+ */
+export function translateRefusalCode(message: string): string | null {
+  const match = /^([A-Z_]+):/.exec(message);
+  return match ? match[1] : null;
 }
 
 /**

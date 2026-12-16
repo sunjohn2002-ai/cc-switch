@@ -13,20 +13,20 @@
  */
 
 import { useTranslation } from "react-i18next";
-import { Minus, Plus, TriangleAlert } from "lucide-react";
+import { Minus, Pencil, Plus, TriangleAlert } from "lucide-react";
 import { HoverTip } from "@/components/ui/hover-tip";
 import type { DecisionView, PoolEntry } from "@/types/pool";
 
 export interface PoolEntryRowProps {
   entry: PoolEntry;
-  /** 当前 agent 是否已持有这条（决定动作槽是 `+` 还是 `−`） */
+  /** 当前 agent 是否已指派给它（决定动作槽是 `+` 还是 `−`） */
   assigned: boolean;
   /** 能不能指派给当前 agent；读路径未回来时是 `undefined`，此时动作槽不亮 */
   decision?: DecisionView;
   /**
    * 动作槽两态的文案，由外层给（右栏带 agent 名："指派给 Codex"）。
    * 不带时用通用文案——**这里不放假数字**：持有者名单要一次 `pool_entry_holders`
-   * 查询，等删除确认框（T-37）一起接，宁可不显示也不写"1 agents"这种凑数的东西。
+   * 查询，等删除确认框（T-37c）一起接，宁可不显示也不写"1 agents"这种凑数的东西。
    */
   slotLabels?: { assign: string; unassign: string };
   /** 最近一次保存后这个条目上有 agent 被跳过（漂移） */
@@ -34,6 +34,18 @@ export interface PoolEntryRowProps {
   onToggle: () => void;
   /** 写侧进行中：动作槽禁用，避免连点产生两次扇出 */
   pending?: boolean;
+  /**
+   * 打开池条目编辑器（T-69 / D-11）。**给不给这颗笔 = 这条是不是池的母本**：
+   * 中栏那张投影卡改的是投影，这里改的是池里那一份（改完扇出）。
+   */
+  onEdit?: () => void;
+  /**
+   * 接线在、投影行没了（T-70）。真机跑出来的洞：上游的删除只管自己那张卡，
+   * 我们的接线毫发无损地留在原地，于是右栏一直显示"已指派"，中栏却什么也没有。
+   */
+  missing?: boolean;
+  /** 重新投影 = 再 `pool_assign` 一次（幂等：接线行 ON CONFLICT，行重新写出来） */
+  onReproject?: () => void;
 }
 
 export function PoolEntryRow({
@@ -44,6 +56,9 @@ export function PoolEntryRow({
   drifted,
   onToggle,
   pending = false,
+  onEdit,
+  missing = false,
+  onReproject,
 }: PoolEntryRowProps) {
   const { t } = useTranslation();
   const canAssign = decision?.canAssign ?? false;
@@ -101,7 +116,49 @@ export function PoolEntryRow({
         {drifted && (
           <p className="mt-1 text-xs text-fg-3">{t("pool.drift.pending")}</p>
         )}
+        {/* 接线在、行没了：不说这句，右栏那个"已指派"就是在撒谎（T-70）。
+            重投影是一次写，所以要人点，不自动补——自动补等于替用户决定要这一行。 */}
+        {missing && (
+          <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-danger-text">
+            <span>
+              {t("pool.row.missingRow", {
+                defaultValue: "That agent's copy was deleted",
+              })}
+            </span>
+            {onReproject && (
+              <button
+                type="button"
+                className="underline underline-offset-4 hover:text-fg-1"
+                onClick={onReproject}
+                disabled={pending}
+              >
+                {t("pool.row.reproject", {
+                  defaultValue: "Re-project",
+                })}
+              </button>
+            )}
+          </p>
+        )}
       </div>
+
+      {/* 顺序是：编辑（次级）→ 动作槽（永远在最右、位置恒定）。FR-12 说的是
+          ± 那颗的位置从不移动，笔是后加的次级动作，放在它**左边**，
+          所以"看得见收回、找不到指派"那个失误仍然不会重来。 */}
+      {onEdit && (
+        <HoverTip
+          content={t("pool.row.edit", { defaultValue: "Edit pool entry" })}
+          side="left"
+        >
+          <button
+            type="button"
+            onClick={onEdit}
+            aria-label={t("pool.row.edit", { defaultValue: "Edit pool entry" })}
+            className="inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-border text-fg-2 hover:bg-subtle disabled:opacity-40"
+          >
+            <Pencil aria-hidden className="size-3.5" />
+          </button>
+        </HoverTip>
+      )}
 
       <HoverTip
         content={blocked ? (blockReason ?? slotLabel) : slotLabel}

@@ -18,9 +18,54 @@ const apiMocks = vi.hoisted(() => ({
   inventory: vi.fn(),
   scanProviders: vi.fn(),
   adoptProviders: vi.fn(),
+  translate: vi.fn(),
 }));
 
 vi.mock("@/lib/api/pool", () => ({ poolApi: apiMocks }));
+
+/**
+ * 上游那张表单在本文件里是一枚桩（跟上游自己的 `AddProviderDialog.test.tsx` 同一
+ * 做法）：它有几千行、要读配置文件、要发十几条命令，把它整个拖进右栏的每条用例里
+ * 只会让这堆测试变慢而不变更可信。**桩证明的是接线**——我们传给了它哪个 agent、
+ * 回填了什么、有没有把 live 读取关掉；表单自己长什么样由上游的测试管。
+ */
+vi.mock("@/components/providers/forms/ProviderForm", () => ({
+  ProviderForm: ({
+    appId,
+    initialData,
+    submitLabel,
+    onSubmit,
+    isProxyTakeover,
+  }: {
+    appId: string;
+    initialData?: { name?: string };
+    submitLabel?: string;
+    onSubmit: (values: Record<string, unknown>) => void;
+    isProxyTakeover?: boolean;
+  }) => (
+    <div
+      data-testid="stub-form"
+      data-app={appId}
+      data-proxy={String(isProxyTakeover)}
+    >
+      <input data-testid="stub-name" readOnly value={initialData?.name ?? ""} />
+      <button
+        type="button"
+        onClick={() =>
+          onSubmit({
+            name: "Renamed Relay",
+            // 上游表单把配置当一段 JSON **文本**交出来（schemas/provider.ts）
+            settingsConfig: JSON.stringify({
+              env: { ANTHROPIC_BASE_URL: "https://192.0.2.99" },
+            }),
+          })
+        }
+      >
+        {submitLabel}
+      </button>
+    </div>
+  ),
+}));
 
 import { PoolAssignedView } from "@/components/pool/PoolAssignedView";
 import { PoolRail } from "@/components/pool/PoolRail";
@@ -436,18 +481,140 @@ describe("「添加」只在池头", () => {
     ).toBeTruthy();
   });
 
-  it("次级那条才写 pool_create_entry：点开才出表单，Key 是密码框", async () => {
+  /**
+   * 旧的"我们自己的五格小表单"已经删了（DEV-PLAN §11 D-11）：它和上游那张长得像、
+   * 能做的事却少一截，正是本仓库注释里自己禁止的那类东西。这条测试因此换了对象——
+   * 证的还是同一句承诺（"先攒进池、暂不指派"），但门变成了上游那扇。
+   */
+  it("次级那条才写 pool_create_entry：点开的是上游那张表单，不是我们小一号的（D-11）", async () => {
     apiMocks.listEntries.mockResolvedValue([relay]);
     apiMocks.providersForApp.mockResolvedValue([]);
     const { container } = rail();
 
     fireEvent.click(await screen.findByRole("button", { name: "Add to pool" }));
-    expect(screen.getByLabelText("Base URL")).toBeInTheDocument();
-    // Key 那一栏在真窗口里是看得见旁人肩膀的
-    expect((screen.getByLabelText("API key") as HTMLInputElement).type).toBe(
-      "password",
-    );
+    const form = await screen.findByTestId("stub-form");
+    // 表单语言 = 当前 agent（判定说能直连，就不必换语言）
+    expect(form).toHaveAttribute("data-app", "claude");
+    // 池条目不直接写生效文件（I-3）→ 借 isProxyTakeover 关掉上游表单的 live 读取与提示
+    expect(form).toHaveAttribute("data-proxy", "true");
+    // 新建没有东西可翻译：不许白跑一次 pool_translate
+    expect(apiMocks.translate).not.toHaveBeenCalled();
+    // 协议那一格是我们的外壳独有的（上游表单里没有"这家上游说什么话"这一说）
+    expect(screen.getByLabelText("Protocol")).toBeInTheDocument();
     expectNoRawKeys(container);
+  });
+
+  it("行上的笔打开的是同一扇门，并把条目翻译成当前 agent 的方言回填", async () => {
+    apiMocks.listEntries.mockResolvedValue([relay]);
+    apiMocks.providersForApp.mockResolvedValue([assignment("pool-relay")]);
+    apiMocks.translate.mockResolvedValue({
+      settingsConfig: { env: { ANTHROPIC_BASE_URL: relay.baseUrl } },
+      name: "Relay",
+      wire: "anthropic",
+    });
+    rail();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Edit pool entry" }),
+    );
+    expect(await screen.findByTestId("stub-form")).toHaveAttribute(
+      "data-app",
+      "claude",
+    );
+    // 回填走的是后端那次翻译，不是我们自己拼 settingsConfig（I-8：方言知识只有一份）
+    expect(apiMocks.translate).toHaveBeenCalledWith("claude", "pool-relay");
+    expect(screen.getByTestId("stub-name")).toHaveValue("Relay");
+    expect(screen.getByText("Edit pool entry")).toBeInTheDocument();
+  });
+
+  it("保存前先把方言解回池字段——池里存的是 codec 读出来的那一份，不是表单原文", async () => {
+    apiMocks.listEntries.mockResolvedValue([relay]);
+    apiMocks.providersForApp.mockResolvedValue([assignment("pool-relay")]);
+    apiMocks.translate.mockImplementation(
+      (_appType: string, poolId: string | null | undefined) =>
+        poolId
+          ? Promise.resolve({
+              settingsConfig: { env: { ANTHROPIC_BASE_URL: relay.baseUrl } },
+              name: "Relay",
+              wire: "anthropic",
+            })
+          : Promise.resolve({
+              baseUrl: "https://192.0.2.99",
+              apiKey: "sk-****decoded-fake",
+              wire: "anthropic",
+              readVia: "template",
+              lost: [],
+            }),
+    );
+    apiMocks.updateEntry.mockResolvedValue({ entry: relay, outcomes: [] });
+    rail();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Edit pool entry" }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(apiMocks.updateEntry).toHaveBeenCalled());
+    expect(apiMocks.translate).toHaveBeenCalledWith("claude", null, {
+      env: { ANTHROPIC_BASE_URL: "https://192.0.2.99" },
+    });
+    const input = apiMocks.updateEntry.mock.calls[0][0];
+    expect(input).toMatchObject({
+      id: "pool-relay",
+      name: "Renamed Relay",
+      baseUrl: "https://192.0.2.99",
+      apiKey: "sk-****decoded-fake",
+    });
+  });
+
+  it("当前 agent 没有自己的方言时换一门语言打开，并说清用的是谁的（不炸表单）", async () => {
+    // `ProviderForm` 对 claude-desktop 那种 agent 是直接 throw 的，19 家里今天只有
+    // 3 家有方言——不换语言的话，点那支笔会把应用炸成白屏，不是"少个功能"。
+    apiMocks.decide.mockResolvedValue(NO_CONVERT);
+    apiMocks.listEntries.mockResolvedValue([relay]);
+    apiMocks.providersForApp.mockResolvedValue([
+      assignment("pool-relay", "kimi"),
+    ]);
+    apiMocks.translate.mockResolvedValue({
+      settingsConfig: { env: { ANTHROPIC_BASE_URL: relay.baseUrl } },
+      name: "Relay",
+      wire: "anthropic",
+    });
+
+    render(<PoolRail appType="kimi" appName="Kimi Code" />, {
+      wrapper: setup().wrapper,
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Edit pool entry" }),
+    );
+
+    const form = await screen.findByTestId("stub-form");
+    expect(form).toHaveAttribute("data-app", "claude"); // anthropic 的老家人
+    expect(form).not.toHaveAttribute("data-app", "kimi");
+    expect(screen.getByText(/no dialect of its own yet/)).toBeInTheDocument();
+  });
+
+  it("投影行被上游删掉的那一行自己说出口，「重新投影」走的是一次 assign（T-70）", async () => {
+    apiMocks.listEntries.mockResolvedValue([relay]);
+    apiMocks.providersForApp.mockResolvedValue([
+      { ...assignment("pool-relay"), projected: false },
+    ]);
+    const { container } = rail();
+
+    expect(
+      await screen.findByText("That agent's copy was deleted"),
+    ).toBeInTheDocument();
+    // 不是第五态：整栏仍然按它本来的样子画（四态另有截图与测试钉着）
+    expect(
+      container
+        .querySelector("[data-pool-rail]")
+        ?.getAttribute("data-pool-rail"),
+    ).toBe("allAssigned");
+
+    fireEvent.click(screen.getByRole("button", { name: "Re-project" }));
+    await waitFor(() =>
+      expect(apiMocks.assign).toHaveBeenCalledWith("pool-relay", "claude"),
+    );
   });
 
   it("没把上游那颗接过来时（右栏被单独挂载）不画一颗点了没反应的按钮", async () => {

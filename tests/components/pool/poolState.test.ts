@@ -95,3 +95,44 @@ it("漂移只认还留在池里的那些条目", () => {
   // "c" 不在池里，不能把状态拖成 drift
   expect(view.driftedIds.has("c")).toBe(false);
 });
+
+/**
+ * T-70 的那一行：接线在、投影行没了。
+ *
+ * 真机跑出来的——上游的删除只删它自己那张卡，我们的接线毫发无损地留在原地，
+ * 于是右栏一直画着"已指派"，中栏却什么也没有。这里要钉住两件事：
+ * ①那一行要单独说得出（`missingIds`）；②整栏状态**不许**因此换成第五态——
+ * 四态说的是"这个 agent 与池的关系"，某一行数据不一致不该把整栏改名。
+ */
+it("接线在、投影行没了 → 那一行进 missingIds，整栏状态不变", () => {
+  const view = deriveRailView({
+    entries: [entry("a"), entry("b")],
+    assignments: [
+      { ...assign("a"), projected: false },
+      { ...assign("b"), projected: false },
+    ],
+  });
+  expect([...view.missingIds].sort()).toEqual(["a", "b"]);
+  // 计数与状态按原样算：两行都没了仍然是"全部已分派"（那一行自己会道歉）
+  expect(view.state).toBe("allAssigned");
+  expect(view.counts).toEqual({ pooled: 2, assigned: 2, notAssigned: 0 });
+});
+
+it("后端没报 projected（老数据 / 老命令面）不当成缺失", () => {
+  const view = deriveRailView({
+    entries: [entry("a")],
+    assignments: [assign("a")],
+  });
+  // 只有明确 projected === false 才算缺，`undefined` 是"不知道"，不是"没有"
+  expect(view.missingIds.size).toBe(0);
+});
+
+it("池里已经没有的条目不进 missingIds（它也不进分子）", () => {
+  const view = deriveRailView({
+    entries: [entry("a")],
+    assignments: [{ ...assign("gone"), projected: false }],
+  });
+  expect(view.missingIds.size).toBe(0);
+  // 池里没有的那条不进分子（既有纪律，见上面"分子不数池里已经没有的条目"）
+  expect(view.counts).toEqual({ pooled: 1, assigned: 0, notAssigned: 1 });
+});

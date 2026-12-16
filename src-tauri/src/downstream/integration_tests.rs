@@ -342,3 +342,120 @@ fn a_fresh_database_has_our_tables_nowhere_until_we_use_them() {
         );
     }
 }
+
+/// 真机跑出来的那个洞（T-70）：**上游的删除只删它自己那张卡**。
+///
+/// 我们的接线（`provider_assignment`）毫发无损地留在原地，于是右栏一直画着
+/// "已指派"，中栏却什么也没有——一个点得动却什么也不发生的开关。这条测试把三件事
+/// 钉在一起：①那一行没了要**报得出来**（`projected=false`）；②重新投影真的把行
+/// 写回来；③中间那一步**不自动补**（没人替用户决定要不要这一行）。
+#[test]
+#[serial]
+fn a_deleted_projected_row_is_reported_and_re_projection_heals_it() {
+    let _home = isolated_home();
+    let (db, state) = test_state();
+    let entry = create(&db, input("pool-a", "Vendor A", OLD_URL, Wire::Anthropic));
+    assign(&db, &entry.id, "claude");
+    service::apply_to_one_app(&state, &entry.id, "claude").expect("project once");
+    assert_eq!(
+        projected_for(&db, "claude", &entry.id),
+        Some(true),
+        "投影过一次，行就该在"
+    );
+
+    // 这一步**故意绕过上游的删除函数**：我们要证的正是"上游删它的卡时，不知道有
+    // 接线这回事"。走上游删除路径反而测不到（它有自己的 is_referenced 守卫）。
+    {
+        let conn = conn_of(&db);
+        let removed = conn
+            .execute(
+                "DELETE FROM providers WHERE id = ?1 AND app_type = ?2",
+                rusqlite::params![entry.id, "claude"],
+            )
+            .expect("simulate upstream's delete");
+        assert_eq!(removed, 1, "夹具没删到东西，后面断言无意义");
+    }
+    assert_eq!(
+        projected_for(&db, "claude", &entry.id),
+        Some(false),
+        "行没了、接线还在——这就是右栏必须说出口的那个不一致"
+    );
+
+    // 右栏那颗「重新投影」= 再走一次 assign（幂等：接线行 ON CONFLICT，行重新写出来）
+    service::apply_to_one_app(&state, &entry.id, "claude").expect("re-project");
+    assert_eq!(
+        projected_for(&db, "claude", &entry.id),
+        Some(true),
+        "重新投影应当把那一行写回来"
+    );
+}
+
+/// 接线在不在，逐条回答（`pool_providers_for_app` 的读法，剥掉 Tauri 外壳）。
+fn projected_for(db: &Database, app_id: &str, pool_id: &str) -> Option<bool> {
+    let conn = conn_of(db);
+    let alive: std::collections::HashSet<String> = dao::projected_ids_for_app(&conn, app_id)
+        .expect("projected ids")
+        .into_iter()
+        .collect();
+    dao::assignments_for_app(&conn, app_id)
+        .expect("assignments")
+        .into_iter()
+        .find(|assignment| assignment.pool_id == pool_id)
+        .map(|assignment| crate::downstream::commands::projected_flag(assignment, &alive).projected)
+}
+
+/// **没指派也要能打开编辑器**（D-11 / T-69）：新建条目只入池（FR-1），那时没有接线行，
+/// 而"添加到池之后立刻改一下"是最正常的动作。没有接线就用 [`Assignment::probe`]，
+/// 它是投影的一条假接线，**一次库都不写**——这条测试的后半段证的正是这个"不写"。
+#[test]
+#[serial]
+fn an_unassigned_entry_still_translates_into_the_agent_dialect() {
+    let _home = isolated_home();
+    let (db, _state) = test_state();
+    let entry = create(&db, input("pool-a", "Vendor A", OLD_URL, Wire::Anthropic));
+
+    {
+        let conn = conn_of(&db);
+        let out = crate::downstream::commands::translate_out(&conn, &AppType::Claude, &entry.id)
+            .expect("没有接线行也要能回填表单");
+        assert_eq!(
+            out["settingsConfig"]["env"]["ANTHROPIC_BASE_URL"],
+            Value::from(OLD_URL),
+            "回填里得带着地址，否则编辑=重写"
+        );
+        assert_eq!(out["name"], Value::from("Vendor A"));
+        assert_eq!(out["wire"], Value::from("anthropic"));
+
+        assert!(
+            dao::assignments_for_app(&conn, "claude")
+                .expect("assignments")
+                .is_empty(),
+            "翻译是读操作：探针不许变成一条真接线"
+        );
+        assert!(
+            dao::projected_ids_for_app(&conn, "claude")
+                .expect("projected ids")
+                .is_empty(),
+            "翻译不许顺手投影出一行来"
+        );
+    }
+}
+
+/// 说不出这个 agent 的方言时要**拒在理由码上**，不要给半张表单。
+///
+/// 前端因此有一段退路（`PoolEntryDialog` 的 `dialectApp`）：19 家里今天只有 3 家有
+/// 方言，其余窗口打开的是"老家人"的表单，并在上方那句话里说清楚。
+#[test]
+#[serial]
+fn translating_for_an_agent_without_a_dialect_refuses_with_a_reason_code() {
+    let _home = isolated_home();
+    let (db, _state) = test_state();
+    let entry = create(&db, input("pool-a", "Vendor A", OLD_URL, Wire::Anthropic));
+    let conn = conn_of(&db);
+    let err = crate::downstream::commands::translate_out(&conn, &AppType::Kimi, &entry.id)
+        .expect_err("kimi 的方言今天没有登记，必须拒");
+    assert!(
+        err.starts_with("CAPABILITY_UNKNOWN:"),
+        "拒绝码要在最前面：{err}"
+    );
+}

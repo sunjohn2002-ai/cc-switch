@@ -16,7 +16,12 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { poolApi } from "@/lib/api/pool";
-import type { PoolEntryInput, PoolWire } from "@/types/pool";
+import type {
+  PoolDraft,
+  PoolDraftRead,
+  PoolEntryInput,
+  PoolWire,
+} from "@/types/pool";
 
 /** query key 集中一处，失效时好对齐（照 `lib/query/proxy.ts` 的 `proxyKeys` 写法）。 */
 export const poolKeys = {
@@ -28,7 +33,31 @@ export const poolKeys = {
     [...poolKeys.all, "decide", appType, wire] as const,
   inventory: () => [...poolKeys.all, "inventory"] as const,
   scan: () => [...poolKeys.all, "scan"] as const,
+  draft: (appType: string, poolId: string) =>
+    [...poolKeys.all, "draft", appType, poolId] as const,
 };
+
+/** 上游那条 provider 列表查询的家（`["providers", appType]`，见 `lib/query/mutations.ts`）。 */
+const PROVIDERS_KEY = ["providers"];
+
+/**
+ * 投影行**就是** `providers` 表里的一行，所以凡是会动到那一行的写，都必须顺手
+ * 让上游那份列表查询过期（T-71）。
+ *
+ * 这条是**真机跑出来的**：指派之后右栏立刻变了、中栏那张卡却怎么都不出现，
+ * 切一次页才冒出来；收回更糟——卡还留在原地，看着像那个 agent 还在用它。
+ * 我们的 `["pool", ...]` 失效得很勤，漏的是别人家那一把 key。
+ *
+ * `appType` 省略 = 这次写扇出了多个 agent（编辑条目 / 删除条目），只能按前缀全覆盖。
+ */
+function invalidateAgentProviders(
+  queryClient: ReturnType<typeof useQueryClient>,
+  appType?: string,
+) {
+  queryClient.invalidateQueries({
+    queryKey: appType ? [...PROVIDERS_KEY, appType] : PROVIDERS_KEY,
+  });
+}
 
 /** 池的全部条目（右栏那一列）。 */
 export function usePoolEntries() {
@@ -91,7 +120,9 @@ export function useUpdatePoolEntry() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: poolKeys.entries() });
       // forApp 的 key 带 appType 后缀，用前缀失效才能一次覆盖所有 agent
-      queryClient.invalidateQueries({ queryKey: ["pool", "forApp"] });
+      queryClient.invalidateQueries({ queryKey: [...poolKeys.all, "forApp"] });
+      // 一次编辑 = 一次扇出：哪些 agent 的行被改了由后端决定，按前缀全覆盖
+      invalidateAgentProviders(queryClient);
     },
   });
 }
@@ -109,7 +140,48 @@ export function useDeletePoolEntry() {
     }) => poolApi.deleteEntry(poolId, unassignAll),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: poolKeys.all });
+      // 删除条目会先解除所有接线 = 每个持有者的投影行都要消失
+      invalidateAgentProviders(queryClient);
     },
+  });
+}
+
+/**
+ * 把某个池条目翻译成 `appType` 的方言，好回填上游那张表单（D-11 / T-69）。
+ * 只在对话框开着时问，且**每次打开都重新问**（`staleTime: 0`）：条目可能刚被别的
+ * 窗口改过，拿旧值填进编辑框就是拿过期数据盖用户的东西。
+ */
+export function usePoolDraft(
+  appType: string,
+  poolId: string | null,
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: poolKeys.draft(appType, poolId ?? ""),
+    queryFn: () => poolApi.translate(appType, poolId) as Promise<PoolDraft>,
+    enabled: enabled && !!appType && !!poolId,
+    staleTime: 0,
+  });
+}
+
+/**
+ * 提交前把表单写出的方言解回池字段。**是一次 mutation 而不是 query**：
+ * 它代表"用户按了保存"，失败要留在原地给用户看，不该被缓存成一份可复用结果。
+ */
+export function useDecodePoolDraft() {
+  return useMutation({
+    mutationFn: ({
+      appType,
+      settingsConfig,
+    }: {
+      appType: string;
+      settingsConfig: Record<string, unknown>;
+    }) =>
+      poolApi.translate(
+        appType,
+        null,
+        settingsConfig,
+      ) as Promise<PoolDraftRead>,
   });
 }
 
@@ -119,9 +191,11 @@ export function useAssignPoolEntry() {
   return useMutation({
     mutationFn: ({ poolId, appType }: { poolId: string; appType: string }) =>
       poolApi.assign(poolId, appType),
-    onSuccess: (_outcome, { poolId }) => {
+    onSuccess: (_outcome, { poolId, appType }) => {
       queryClient.invalidateQueries({ queryKey: ["pool", "forApp"] });
       queryClient.invalidateQueries({ queryKey: poolKeys.holders(poolId) });
+      // 指派会造出一张新卡片（T-71：不刷这条，中栏要切一次页才看得见）
+      invalidateAgentProviders(queryClient, appType);
     },
   });
 }
@@ -131,9 +205,11 @@ export function useUnassignPoolEntry() {
   return useMutation({
     mutationFn: ({ poolId, appType }: { poolId: string; appType: string }) =>
       poolApi.unassign(poolId, appType),
-    onSuccess: (_outcome, { poolId }) => {
+    onSuccess: (_outcome, { poolId, appType }) => {
       queryClient.invalidateQueries({ queryKey: ["pool", "forApp"] });
       queryClient.invalidateQueries({ queryKey: poolKeys.holders(poolId) });
+      // 收回会让那张卡消失（或被手改过而降成本地供应商）——两种都得立刻看见
+      invalidateAgentProviders(queryClient, appType);
     },
   });
 }

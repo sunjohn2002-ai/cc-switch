@@ -233,6 +233,25 @@ pub fn assignments_for_app(conn: &Connection, app_id: &str) -> Result<Vec<Assign
         .map_err(|e| AppError::Database(e.to_string()))
 }
 
+/// 这个 agent 的 `providers` 表里此刻有哪些 `pool-` 开头的行。
+///
+/// T-70 要的就是这一份：接线行在、投影行没了（上游那条删除只管自己那张卡，
+/// 我们的接线毫发无损地留在原地），读路径必须能认出这个不一致，右栏才不会继续
+/// 显示一个"已指派"却点开空白的条目。**只读**，且只按前缀过滤——我们不 owns `providers`。
+pub fn projected_ids_for_app(conn: &Connection, app_id: &str) -> Result<Vec<String>, AppError> {
+    let mut stmt = conn
+        .prepare("SELECT id FROM providers WHERE app_type = ?1 AND id LIKE ?2")
+        .map_err(|e| AppError::Database(e.to_string()))?;
+    let rows = stmt
+        .query_map(
+            params![app_id, format!("{}%", super::model::PROJECTED_ID_PREFIX)],
+            |row| row.get::<_, String>(0),
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| AppError::Database(e.to_string()))
+}
+
 /// 爆炸半径（FR-5）：这个条目当前影响哪些 agent。名字在 UI 侧解析，这里只给 id。
 pub fn blast_radius(conn: &Connection, pool_id: &str) -> Result<Vec<String>, AppError> {
     Ok(assignments_for_entry(conn, pool_id)?

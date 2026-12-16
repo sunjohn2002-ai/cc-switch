@@ -87,6 +87,24 @@ pub struct Assignment {
     pub projected_hash: Option<String>,
 }
 
+/// 一条**从未投影过**的接线：只为"把这个条目翻译成某个 agent 的方言"而存在
+/// （`pool_translate` 回填表单用，T-72 / D-11）。它**不入库**——库里那条真的接线
+/// 由 `dao::assign` 负责。没有它就得为了翻译而伪造一行 DB 记录，那是一次写。
+impl Assignment {
+    pub fn probe(pool_id: &str, app_id: &str) -> Self {
+        Self {
+            pool_id: pool_id.to_string(),
+            app_id: app_id.to_string(),
+            enabled: true,
+            is_current: false,
+            sort_index: None,
+            in_failover_queue: false,
+            override_json: serde_json::json!({}),
+            projected_hash: None,
+        }
+    }
+}
+
 /// 生成池条目 id。沿用仓库里既有的 uuid v4 用法（[dsh_config.rs:599](../dsh_config.rs)）。
 pub fn new_pool_id() -> String {
     format!("pool-{}", uuid::Uuid::new_v4().simple())

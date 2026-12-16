@@ -73,16 +73,53 @@ pub async fn pool_entry_holders(
     dao::blast_radius(&conn, &pool_id).map_err(err_text)
 }
 
+/// 接线 + 一句真话：**这一行此刻还在不在**。
+///
+/// `projected=false` 就是 T-70 那个不一致：接线还挂着，`providers` 里那行却不在了
+/// （上游的删除只管自己那张卡，不解除我们的接线）。右栏据此画"那一行被删掉了 ·
+/// 重新投影"，而不是继续画一个点得动却什么也没发生的"已指派"。
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssignmentView {
+    #[serde(flatten)]
+    pub assignment: Assignment,
+    pub projected: bool,
+}
+
 /// 某个 agent 现在挂着哪些池条目（右栏中间那一列的数据源）。
 #[tauri::command]
 pub async fn pool_providers_for_app(
     state: State<'_, AppState>,
     app_type: String,
-) -> Result<Vec<Assignment>, String> {
+) -> Result<Vec<AssignmentView>, String> {
     // 不认识这个 agent 就报错：右栏只会用认识的 id 来问，问到不认识的是调用方的 bug
     let app = AppType::from_str(&app_type).map_err(err_text)?;
-    let conn = ready(&state)?;
-    dao::assignments_for_app(&conn, app.spec().id).map_err(err_text)
+    let rows = {
+        let conn = ready(&state)?;
+        let alive: std::collections::HashSet<String> =
+            dao::projected_ids_for_app(&conn, app.spec().id)
+                .map_err(err_text)?
+                .into_iter()
+                .collect();
+        dao::assignments_for_app(&conn, app.spec().id)
+            .map_err(err_text)?
+            .into_iter()
+            .map(|assignment| projected_flag(assignment, &alive))
+            .collect::<Vec<_>>()
+    };
+    Ok(rows)
+}
+
+/// 把"行还在不在"这件事贴到接线上。分开成一个函数只为了让它可测（不需要 `AppState`）。
+pub(super) fn projected_flag(
+    assignment: Assignment,
+    alive: &std::collections::HashSet<String>,
+) -> AssignmentView {
+    let projected = alive.contains(&assignment.pool_id);
+    AssignmentView {
+        assignment,
+        projected,
+    }
 }
 
 /// 新建条目：**只入池，不指派**（FR-1）。指派是另一只手的事（[`pool_assign]`）。
@@ -149,6 +186,100 @@ pub async fn pool_decide(app_type: String, wire: String) -> Result<DecisionView,
     let app = AppType::from_str(&app_type).map_err(err_text)?;
     let wire = Wire::parse(&wire).ok_or_else(|| format!("不认识的协议 {wire:?}"))?;
     Ok(DecisionView::of(&app.spec(), wire))
+}
+
+/// 池条目 ⇄ 某一个 agent 的方言，**双向走同一条命令**。
+///
+/// 为什么要它（D-11 / T-69）：池的编辑器复用上游那张表单，而上游表单说的是
+/// `settings_config`——它自己的语言。要"回填"就得把池条目翻译过去（走 `project()`），
+/// 要"提交"就得翻回来（走 `codec::read()`）。两个方向放一条命令里，命令面就只 +1
+/// 而不是 +2，而且两边共用同一份 codec，不会出现两份方言知识（I-8 的同一句话）。
+///
+/// 方向由入参决定，互斥：给 `poolId` = 翻出去；给 `settingsConfig` = 翻回来。
+/// 两个都不给或都给，是调用方的 bug，直接拒。
+#[tauri::command]
+pub async fn pool_translate(
+    state: State<'_, AppState>,
+    app_type: String,
+    pool_id: Option<String>,
+    settings_config: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    let app = AppType::from_str(&app_type).map_err(err_text)?;
+    match (pool_id, settings_config) {
+        // 池条目 → 这个 agent 的方言（回填表单用；不写库，一次都不写）
+        (Some(pool_id), None) => {
+            let conn = ready(&state)?;
+            translate_out(&conn, &app, &pool_id)
+        }
+        // 这个 agent 的方言 → 池条目的字段（提交前解码；纯函数，不碰库）
+        (None, Some(settings_config)) => translate_in(&app, settings_config),
+        _ => Err("pool_translate needs exactly one of poolId / settingsConfig".to_string()),
+    }
+}
+
+/// 翻出去：池条目 → `app` 的方言。**一次数据库读，零次写。**
+///
+/// 拆成自由函数（而不是留在 `match` 里）只为了一件事：它能在集成测试里被直接调用
+/// （那里有 `&Connection`，没有 `State<'_, AppState>`）。命令本体因此只剩取锁。
+///
+/// 接线行可能根本不存在——新建还没指派、或已被收回，都要能打开编辑器。那种情况下
+/// 用 [`Assignment::probe`]（一条"探针"接线：不落库、不带 override），投影照走，
+/// 表单照填。真正的写仍然是保存那一下的事。
+pub(super) fn translate_out(
+    conn: &rusqlite::Connection,
+    app: &AppType,
+    pool_id: &str,
+) -> Result<serde_json::Value, String> {
+    let spec = app.spec();
+    let entry = dao::get_entry(conn, pool_id)
+        .map_err(err_text)?
+        .ok_or_else(|| format!("unknown pool entry {pool_id}"))?;
+    let assignment = dao::assignment(conn, pool_id, spec.id)
+        .map_err(err_text)?
+        .unwrap_or_else(|| super::model::Assignment::probe(pool_id, spec.id));
+    let outcome = super::decide::decide_entry(super::decide::EntryKind::Shared, &spec, entry.wire);
+    if outcome.outcome != super::decide::Outcome::Direct {
+        // 说得出理由码，前端就能翻成人话（`pool.reason.*`）。不降级成"半个表单"：
+        // 半填的表单比空的表单更坏，它会让人以为改到了东西。
+        return Err(format!(
+            "{}: 这个条目在这个 agent 上不能直连投影，换一个能直连的 agent 来编辑",
+            outcome
+                .reason
+                .map(super::decide::Reason::code)
+                .unwrap_or("CAPABILITY_UNKNOWN")
+        ));
+    }
+    let projected = super::project::project(&entry, &assignment, app).map_err(err_text)?;
+    Ok(serde_json::json!({
+        "settingsConfig": projected.provider.settings_config,
+        "name": entry.name,
+        "wire": entry.wire.as_str(),
+    }))
+}
+
+/// 翻回来：`app` 的方言 → 池字段。纯函数，**不碰库也不碰磁盘**。
+///
+/// 拒绝时把 [`super::codec::Refusal`] 的码放在最前面（`NO_STATIC_KEY: …`）——前端
+/// 按前缀分支翻文案，不解析句子（跟 `POOL_STILL_ASSIGNED:` 同一套做法）。
+pub(super) fn translate_in(
+    app: &AppType,
+    settings_config: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let row: crate::provider::Provider = serde_json::from_value(serde_json::json!({
+        "id": "pool-draft",
+        "name": "",
+        "settingsConfig": settings_config,
+    }))
+    .map_err(|e| format!("这份配置不是一个供应商行: {e}"))?;
+    match super::codec::read(app, &row) {
+        super::codec::Read::Parsed(draft) => {
+            serde_json::to_value(draft).map_err(|e| format!("draft serialization failed: {e}"))
+        }
+        super::codec::Read::Refused(refusal) => Err(format!(
+            "{}: 这份配置里读不出一个能进池的供应商",
+            refusal.code()
+        )),
+    }
 }
 
 /// [`pool_decide`] 的返回：判定 + 界面要的两样东西（点不点得动、说不清时用哪个 key）。
@@ -333,6 +464,145 @@ mod tests {
         assert!(!blocked.can_assign, "未登记的 agent 不能指派");
         assert_eq!(blocked.reason_code, Some("CAPABILITY_UNKNOWN"));
     }
+
+    // ─── pool_translate（T-72 / D-11）：编辑器复用上游表单的全部风险都在这三条 ───
+
+    const FAKE_KEY: &str = "sk-****fake-not-a-real-key";
+    const URL: &str = "https://192.0.2.10";
+
+    fn entry(wire: Wire) -> PoolEntry {
+        PoolEntry {
+            id: "pool-demo".to_string(),
+            name: "Demo Vendor".to_string(),
+            base_url: URL.to_string(),
+            api_key: FAKE_KEY.to_string(),
+            wire,
+            category: None,
+            icon: None,
+            icon_color: None,
+            notes: None,
+            website_url: None,
+            meta: serde_json::json!({}),
+            sort_index: None,
+            created_at: None,
+        }
+    }
+
+    /// **两个方向互为逆运算**，而且三家方言各自都成立——除了一个写在这里的例外。
+    ///
+    /// 这是 D-11 那笔复用欠的债：编辑器把池条目灌进上游表单，用户改完再解回来。
+    /// 中间任何一步"少带一样东西"，症状都是**保存之后地址或 Key 悄悄变了**——
+    /// 那是最难查的一类 bug，所以要一条测试把三家方言钉住（不只是"有一家在"）。
+    ///
+    /// 例外是 codex 的地址：投影会把纯 origin 补成 `…/v1`（上游的 `config.toml` 要带
+    /// 版本段，[super::project::normalize_codex_base_url]），回读因此带回来的是补过的
+    /// 那一份。这条测试**不掩盖它**：期望值按方言各写一遍，再证第二遍不再变——
+    /// "归一化"与"每次保存都漂一点"是两件不同的事，只有幂等那条能把它们分开。
+    #[test]
+    fn translating_out_and_back_loses_nothing_the_pool_cares_about() {
+        use crate::app_config::AppType;
+        // `want_url` 与 `want_lost` 按方言**各写一遍**，不取并集、不写"多半是空"：
+        // 这两列就是这个测试要证的的全部东西。
+        for (app_id, wire, want_url, want_lost) in [
+            ("claude", Wire::Anthropic, URL, 0usize),
+            ("codex", Wire::OpenAiResponses, "https://192.0.2.10/v1", 1),
+            ("gemini", Wire::GeminiNative, URL, 1),
+        ] {
+            let app = AppType::from_str(app_id).expect("known agent");
+            let out = translate_out_of(&entry(wire), &probe(&entry(wire), app_id), &app);
+            let back = translate_in(&app, out["settingsConfig"].clone())
+                .unwrap_or_else(|e| panic!("{app_id} 的方言解不回来：{e}"));
+            assert_eq!(
+                back["baseUrl"].as_str(),
+                Some(want_url),
+                "{app_id}: 地址在往返里变了"
+            );
+            assert_eq!(
+                back["apiKey"].as_str(),
+                Some(FAKE_KEY),
+                "{app_id}: Key 在往返里丢了"
+            );
+            assert_eq!(
+                back["wire"].as_str(),
+                Some(wire.as_str()),
+                "{app_id}: 协议被翻译改了"
+            );
+            // 装不进池的字段必须**被说出来**，不许静默丢（codec 那边同一句话）。
+            // 那两个 1 都是**我们自己的模板**写进去的：codex 的 `model_reasoning_effort`
+            // 与 gemini 的 `env.GEMINI_MODEL`（claude 的三个模型键反倒读得回来，因为
+            // `codec` 认得它们）。回读时池里没有对应的列，于是这两家每次编辑都会提醒一次
+            // "这几个字段留在 agent 侧"。听着烦，但比静默丢掉诚实——把它们接进
+            // `override_json`（或让 translate_out 标出"这是模板写的，不是用户留下的"）
+            // 是 T-73，不是把这条断言改成 0。
+            assert_eq!(
+                back["lost"].as_array().map(Vec::len),
+                Some(want_lost),
+                "{app_id}: 被留在 agent 侧却没被说出来的字段变了：{}",
+                back["lost"]
+            );
+
+            // 第二遍：拿读回来的地址再走一遍同样的路，值不许再变。
+            let mut round_two = entry(wire);
+            round_two.base_url = want_url.to_string();
+            let out2 = translate_out_of(&round_two, &probe(&round_two, app_id), &app);
+            let back2 = translate_in(&app, out2["settingsConfig"].clone()).expect("round two");
+            assert_eq!(
+                back2["baseUrl"], back["baseUrl"],
+                "{app_id}: 第二遍还在变 —— 那不是归一化，是每次保存都漂一点"
+            );
+        }
+    }
+
+    fn probe(entry: &PoolEntry, app_id: &str) -> super::super::model::Assignment {
+        super::super::model::Assignment::probe(&entry.id, app_id)
+    }
+
+    /// `project()` 的薄封装，只为让上面那条不必手搓 `AppType` 之外的东西。
+    fn translate_out_of(
+        entry: &PoolEntry,
+        assignment: &super::super::model::Assignment,
+        app: &crate::app_config::AppType,
+    ) -> serde_json::Value {
+        let projected =
+            super::super::project::project(entry, assignment, app).expect("project for the form");
+        serde_json::json!({
+            "settingsConfig": projected.provider.settings_config,
+            "name": entry.name,
+            "wire": entry.wire.as_str(),
+        })
+    }
+
+    /// 读不出静态 Key 时必须**报码**，不能返回一个 Key 为空的半成品草稿：
+    /// 那种草稿一旦保存，就把用户原有的 OAuth 凭据覆盖成空字符串。
+    #[test]
+    fn a_dialect_with_no_static_key_is_refused_with_its_code_first() {
+        use crate::app_config::AppType;
+        let app = AppType::from_str("claude").expect("claude");
+        let err = translate_in(
+            &app,
+            serde_json::json!({ "env": { "ANTHROPIC_BASE_URL": URL } }),
+        )
+        .expect_err("没有 Key 的方言不能进池");
+        assert!(
+            err.starts_with("NO_STATIC_KEY:"),
+            "拒绝码必须在最前面，前端按前缀分支：{err}"
+        );
+    }
+
+    /// 16 家没有读取器的 agent：同样拒，而且拒在 `NO_READER`——这是 D-11 里
+    /// 前端 `dialectApp` 那段退路的依据（那边不拦住的话，`ProviderForm` 会直接 throw）。
+    #[test]
+    fn an_agent_without_a_reader_is_refused_not_guessed() {
+        use crate::app_config::AppType;
+        let app = AppType::from_str("kimi").expect("kimi");
+        let err = translate_in(
+            &app,
+            serde_json::json!({ "env": { "ANTHROPIC_BASE_URL": URL } }),
+        )
+        .expect_err("没有读取器的 agent 不能解码");
+        assert!(err.starts_with("NO_READER:"), "应当拒在 NO_READER：{err}");
+    }
+
     /// 池没有开关 → 每条碰我们自己两张表的命令都必须先 `ready`（建表，幂等）。
     /// 漏一条的症状不是报错而是第一屏一个 `no such table: provider_pool`，
     /// 所以这条用源码核对，不靠"跑到了才发现"。
@@ -348,6 +618,8 @@ mod tests {
             "pub async fn pool_delete_entry",
             "pub async fn pool_assign",
             "pub async fn pool_unassign",
+            // 回填方向读 `provider_pool`（取条目），所以它也在这一列里
+            "pub async fn pool_translate",
             "pub async fn pool_scan_providers",
             "pub async fn pool_adopt_providers",
         ] {

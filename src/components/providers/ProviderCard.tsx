@@ -758,6 +758,9 @@ export function ProviderCard({
           </div>
           <ProviderCardActions
             providerName={provider.name}
+            // 下游分支（受控触点 9 / DEV-PLAN §4.1 第 9 条）：动作区要按"这是不是一张
+            // 池投影卡"换菜单项，而它手上原本只有名字。加性一行，默认行为不变。
+            providerId={provider.id}
             presentation={presentation}
             onEdit={() => onEdit(provider)}
             onDelete={() => onDelete(provider)}

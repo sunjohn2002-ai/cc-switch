@@ -34,6 +34,12 @@ export interface RailView {
   complement: PoolEntry[];
   /** 被判定为漂移的池条目 id（来自最近一次写侧报告，见 `driftIdsFromOutcomes`） */
   driftedIds: Set<string>;
+  /**
+   * 接线在、投影行已经没了的条目 id（T-70）。**刻意不是第五态**：四态说的是
+   * "这个 agent 与池的关系"，而这是"某一行的数据不一致"——它只影响那一行的说法，
+   * 不该把整栏的状态名换掉（四态另有截图与测试钉着，见 §13.14 / §4.6）。
+   */
+  missingIds: Set<string>;
 }
 
 /**
@@ -57,6 +63,12 @@ export function deriveRailView(input: {
   const driftedIds = new Set(
     [...(input.driftedIds ?? [])].filter((id) => known.has(id)),
   );
+  // 投影行没了但接线还在的那些（后端在 `pool_providers_for_app` 里逐条报）
+  const missingIds = new Set(
+    assignments
+      .filter((a) => a.projected === false && known.has(a.poolId))
+      .map((a) => a.poolId),
+  );
   const counts: RailCounts = {
     pooled: entries.length,
     assigned,
@@ -75,6 +87,7 @@ export function deriveRailView(input: {
     assignedIds,
     complement: entries.filter((entry) => !assignedIds.has(entry.id)),
     driftedIds,
+    missingIds,
   };
 }
 

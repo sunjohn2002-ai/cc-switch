@@ -101,13 +101,34 @@
     "assignGeneric": "Assign to this agent",
     "unassignGeneric": "Unassign — credential kept in pool",
     "add": "Add to pool",
+    "row": {
+      "edit": "Edit pool entry",
+      "missingRow": "That agent's copy was deleted",
+      "reproject": "Re-project"
+    },
+    "card": {
+      "unassign": "Unassign",
+      "unassignName": "Unassign",
+      "unassignHint": "the credential stays in the pool",
+      "unassignTitle": "Unassign — from {{app}}",
+      "unassignConfirm": "Un-hang {{name}} from {{app}}? The credential stays in the pool — this only removes this agent's copy.",
+      "unassigned": "Unassigned {{name}} from {{app}}",
+      "unassignFailed": "Could not unassign this entry"
+    },
     "form": {
-      "name": "Name",
-      "baseUrl": "Base URL",
-      "apiKey": "API key",
       "protocol": "Protocol",
       "submit": "Create entry",
-      "cancel": "Cancel"
+      "save": "Save",
+      "cancel": "Cancel",
+      "addTitle": "Add to pool",
+      "editTitle": "Edit pool entry",
+      "addHint": "Goes into the pool only — assigning it to an agent is a separate click.",
+      "editHint": "Saved through the same form as upstream's provider editor. Saving fans out to every agent that holds this entry.",
+      "dialectNote": "This agent has no dialect of its own yet, so the form speaks {{dialect}}'s. Only the address, key and model go into the pool.",
+      "dialectFailed": "This agent can't express the entry, so the form is empty: {{detail}}",
+      "decodeFailed": "Couldn't read a poolable provider from this form",
+      "badJson": "The config text isn't valid JSON",
+      "lost": "These fields don't fit in the pool and were left on the agent side: {{fields}}"
     }
   }
 }

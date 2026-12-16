@@ -316,6 +316,115 @@ describe("App integration with MSW", () => {
     expect(toastSuccessMock).toHaveBeenCalled();
   }, 10_000);
 
+  /**
+   * 中栏那张投影卡说的是池的话（D-10 / T-37b）。
+   *
+   * 用户在池里加了一条凭据、指派给 Claude 之后，中栏看到的是"一张供应商卡"。那张卡
+   * 原本的菜单底部是红色的「删除」——按下去会把 `providers` 里那行连同我们刚建立的
+   * 投影一起销毁，池里那条凭据却还在，右栏继续显示"已指派"。这里验的是分流本身：
+   * **同一次点击，池的行走 pool_unassign，别人的行才走 delete_provider**，
+   * 而且凭据所在的池条目一个字节都不动（FR-6 / I-7）。
+   */
+  it("routes a pooled card's delete to unassign and never touches delete_provider", async () => {
+    const POOL_ROW_ID = "pool-0f2b1c3d4e5f67890123456789abcdef";
+    const unassignCalls: Array<Record<string, unknown>> = [];
+    const deleteCalls: Array<Record<string, unknown>> = [];
+    server.use(
+      http.post("http://tauri.local/pool_unassign", async ({ request }) => {
+        unassignCalls.push((await request.json()) as Record<string, unknown>);
+        return HttpResponse.json({
+          appId: "claude",
+          state: "waitsUntilSwitch",
+          detail: null,
+        });
+      }),
+      http.post("http://tauri.local/delete_provider", async ({ request }) => {
+        deleteCalls.push((await request.json()) as Record<string, unknown>);
+        return HttpResponse.json(true);
+      }),
+    );
+    setProviders("claude", {
+      [POOL_ROW_ID]: {
+        id: POOL_ROW_ID,
+        name: "Pooled Relay",
+        settingsConfig: {},
+      } as never,
+    });
+
+    const { default: App } = await import("@/App");
+    renderApp(App);
+    await waitFor(() =>
+      expect(screen.getByTestId("provider-list").textContent).toContain(
+        "Pooled Relay",
+      ),
+    );
+
+    // ProviderList 的替身把 delete 按钮绑在列表第一条上，正是这张投影卡
+    fireEvent.click(screen.getByText("delete"));
+    // ConfirmDialog 在本文件是替身（只画 message 与两颗按钮），所以这里断言的是**那句话**：
+    // 池的行说的是"收回……凭据仍留在池里"，不是上游那句"删除供应商 X"。
+    // 标题与按钮文案（`pool.card.unassign*`）在真组件上由
+    // `tests/components/ProviderCardActions.test.tsx` 与 `PoolRail.test.tsx` 盯着。
+    const dialog = await screen.findByTestId("confirm-dialog");
+    // 两种语言各写一遍：这台机器的区域设置是中文，i18next 就按 zh 出话——
+    // 断言钉的是"说的是收回那句话，不是上游那句删除"，与语言无关。
+    expect(within(dialog).getByTestId("confirm-message").textContent).toMatch(
+      /Un-hang Pooled Relay from|把 Pooled Relay 从/,
+    );
+    expect(within(dialog).getByText("confirm-delete")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByText("confirm-delete"));
+
+    await waitFor(() => expect(unassignCalls).toHaveLength(1));
+    expect(unassignCalls[0]).toMatchObject({
+      poolId: POOL_ROW_ID,
+      appType: "claude",
+    });
+    expect(deleteCalls, "池的行不许走上游那条删除").toHaveLength(0);
+    expect(toastErrorMock).not.toHaveBeenCalled();
+  }, 15_000);
+
+  /**
+   * 反面那一条：一个 id 长得不像投影行的普通供应商，**不许**被顺手改道。
+   * 上游那条"正在使用中删不掉"的守卫（`services/provider/mod.rs` 的 `is_referenced`）
+   * 仍然由上游管——我们只做分流，不重做删除。
+   */
+  it("keeps an ordinary provider on upstream's delete path", async () => {
+    const deleteCalls: Array<Record<string, unknown>> = [];
+    const unassignCalls: Array<Record<string, unknown>> = [];
+    server.use(
+      http.post("http://tauri.local/delete_provider", async ({ request }) => {
+        deleteCalls.push((await request.json()) as Record<string, unknown>);
+        return HttpResponse.json(true);
+      }),
+      http.post("http://tauri.local/pool_unassign", async ({ request }) => {
+        unassignCalls.push((await request.json()) as Record<string, unknown>);
+        return HttpResponse.json({ appId: "claude", state: "appliedLive" });
+      }),
+    );
+    setProviders("claude", {
+      "claude-local": {
+        id: "claude-local",
+        name: "Local Hand Edit",
+        settingsConfig: {},
+      } as never,
+    });
+
+    const { default: App } = await import("@/App");
+    renderApp(App);
+    await waitFor(() =>
+      expect(screen.getByTestId("provider-list").textContent).toContain(
+        "Local Hand Edit",
+      ),
+    );
+
+    fireEvent.click(screen.getByText("delete"));
+    const confirm = await screen.findByRole("button", { name: /confirm/i });
+    fireEvent.click(confirm);
+
+    await waitFor(() => expect(deleteCalls.length).toBeGreaterThanOrEqual(1));
+    expect(unassignCalls).toHaveLength(0);
+  }, 15_000);
+
   it("opens the shared add-provider dialog from Qoder's standard header", async () => {
     const { default: App } = await import("@/App");
     renderApp(App);

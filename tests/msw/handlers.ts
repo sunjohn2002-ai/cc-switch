@@ -683,7 +683,7 @@ export const handlers = [
       domain: null,
     }),
   ),
-  // ---- downstream fork: Provider Pool (T-31). Twelve commands, answered inert. ----
+  // ---- downstream fork: Provider Pool (T-31). Thirteen commands, answered inert. ----
   // Default answers say "the pool exists and is empty", which is what a fresh install
   // looks like — the rail has no switch to turn it off (DEV-PLAN §11 D-9), so mounting
   // it must be as harmless as mounting the rest of the App. Pool-specific tests override

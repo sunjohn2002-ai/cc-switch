@@ -89,13 +89,34 @@
     "assignGeneric": "指派给这个 agent",
     "unassignGeneric": "收回——凭据仍留在池里",
     "add": "添加到池",
+    "row": {
+      "edit": "编辑池条目",
+      "missingRow": "这个 agent 那一份被删掉了",
+      "reproject": "重新投影"
+    },
+    "card": {
+      "unassign": "收回",
+      "unassignName": "收回",
+      "unassignHint": "凭据仍留在池里",
+      "unassignTitle": "收回 — 从 {{app}}",
+      "unassignConfirm": "把 {{name}} 从 {{app}} 收回？凭据仍留在池里，这里只去掉这个 agent 的那一份。",
+      "unassigned": "已从 {{app}} 收回 {{name}}",
+      "unassignFailed": "收回失败"
+    },
     "form": {
-      "name": "名称",
-      "baseUrl": "Base URL",
-      "apiKey": "API Key",
       "protocol": "协议",
       "submit": "创建条目",
-      "cancel": "取消"
+      "save": "保存",
+      "cancel": "取消",
+      "addTitle": "添加到池",
+      "editTitle": "编辑池条目",
+      "addHint": "只进池——指派给某个 agent 是另一次点击。",
+      "editHint": "用的是原版那张表单。保存会扇出到每一个持有这条目的 agent。",
+      "dialectNote": "这个 agent 今天还没有自己的方言，所以表单用的是{{dialect}}的说法。进池的只有地址、Key 与模型。",
+      "dialectFailed": "这个 agent 表达不了这条条目，表单是空的：{{detail}}",
+      "decodeFailed": "读不出一个能进池的供应商",
+      "badJson": "那段配置文本不是合法 JSON",
+      "lost": "这几个字段装不进池，被留在了 agent 这一侧：{{fields}}"
     }
   }
 }

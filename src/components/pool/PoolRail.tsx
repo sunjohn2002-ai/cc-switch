@@ -8,7 +8,9 @@
  * 2. **这一栏永远在**（DEV-PLAN §11 D-9）。顶上那颗"禁用 provider 池"的开关、它背后
  *   的 `pool_status` / `pool_set_enabled` 两条命令、以及五态里的 `off` 都在人的一句话
  *   之后删了：池就是这款产品本身，没有"关掉之后长得和上游一模一样"这个状态。
- * 3. **只做后端今天真支持的动作**：指派 / 收回 / 新建条目。归并向导（M4）与漂移的
+ *   ——同理，池条目的新增与编辑**复用上游那张表单**（`PoolEntryDialog`），
+ *   不另起一副面孔（DEV-PLAN §11 D-11）。
+ * 3. **只做后端今天真支持的动作**：指派 / 收回 / 新建 / 编辑条目。归并向导（M4）与漂移的
  *   两个出口（要一条 override 命令）在这里都**画成说明，不画成按钮**——
  *   一个点了没反应的按钮比一句"还没做"更坏。
  */
@@ -17,17 +19,16 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import {
   useAssignPoolEntry,
-  useCreatePoolEntry,
   usePoolEntries,
   usePoolDecide,
   usePoolInventory,
   usePoolProvidersForApp,
   useUnassignPoolEntry,
 } from "@/lib/query/pool";
-import type { PoolEntry, PoolWire } from "@/types/pool";
+import type { PoolEntry } from "@/types/pool";
+import { PoolEntryDialog } from "./PoolEntryDialog";
 import { PoolEntryRow } from "./PoolEntryRow";
 import { PoolImportDialog } from "./PoolImportDialog";
 import {
@@ -39,14 +40,6 @@ import { registerPoolBundle } from "@/i18n/pool";
 
 // 自有 bundle 在模块加载时挂上去：不碰上游 `src/i18n/index.ts`（I-5 零 diff）。
 registerPoolBundle();
-
-/** 协议选项。串必须与后端 `Wire::parse` 认得的四个一致，多一个都算不一致。 */
-const WIRES: PoolWire[] = [
-  "anthropic",
-  "openai_chat",
-  "openai_responses",
-  "gemini_native",
-];
 
 export interface PoolRailProps {
   /** 指派上下文 = 左栏当前 agent（DEV-PLAN §4.6） */
@@ -68,7 +61,8 @@ export function PoolRail({ appType, appName, onAddProvider }: PoolRailProps) {
 
   // 漂移只来自"刚刚发生的写"：读路径今天不返回漂移（见 poolState.ts 的注释）。
   const [recent, setRecent] = useState<RecentOutcome[]>([]);
-  const [adding, setAdding] = useState(false);
+  /** `null` = 关着；"new" = 新建；其余 = 编辑那个 id（T-69 / D-11） */
+  const [editing, setEditing] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   // 计数总览一次写入都没有，所以右栏一挂载就问它，不必等任何前置条件
   const { data: inventory } = usePoolInventory();
@@ -158,8 +152,9 @@ export function PoolRail({ appType, appName, onAddProvider }: PoolRailProps) {
           对话框——`data-tour="add-provider"` 也跟着搬了过来，新手引导指的就是这颗。
           我们不自造一颗"看起来像但功能小一号"的按钮。
 
-          下面那条次级链接是唯一真正写 `pool_create_entry` 的入口：先攒进池、暂不
-          指派。它必须留着一个界面调用点——上游守卫
+          下面那条次级链接是真正写 `pool_create_entry` 的入口：先攒进池、暂不指派，
+          点开的是 `PoolEntryDialog`——**里面就是上游那张表单**（D-11），不是我们
+          自造的五格小表单（那颗已删）。它必须留着一个界面调用点——上游守卫
           `tests/lib/registeredCommands.test.ts` 把"注册了却没人调的命令"当缺陷（§5.4）。 */}
       <div className="flex shrink-0 flex-col gap-1.5">
         {onAddProvider && (
@@ -174,23 +169,13 @@ export function PoolRail({ appType, appName, onAddProvider }: PoolRailProps) {
             {t("provider.addProvider")}
           </Button>
         )}
-        {adding ? (
-          <PoolAddForm
-            onCancel={() => setAdding(false)}
-            onCreated={() => {
-              setAdding(false);
-              void entries.refetch();
-            }}
-          />
-        ) : (
-          <button
-            type="button"
-            className="self-start text-xs text-fg-3 underline decoration-fg-3 decoration-dotted underline-offset-2"
-            onClick={() => setAdding(true)}
-          >
-            {t("pool.add")}
-          </button>
-        )}
+        <button
+          type="button"
+          className="self-start text-xs text-fg-3 underline decoration-fg-3 decoration-dotted underline-offset-2"
+          onClick={() => setEditing("new")}
+        >
+          {t("pool.add")}
+        </button>
         {/* 收拢的常驻入口，只在**池里已经有条目**时挂出来：池还空着的时候空态卡片
             自己就是那颗按钮，同一屏不该有两个入口。原版那边后来可能又添了几家，
             所以有了条目以后这条也得一直够得着。 */}
@@ -291,6 +276,15 @@ export function PoolRail({ appType, appName, onAddProvider }: PoolRailProps) {
         </div>
       )}
 
+      <PoolEntryDialog
+        open={editing !== null}
+        onOpenChange={(next) => !next && setEditing(null)}
+        appType={appType}
+        appName={label}
+        poolId={editing === "new" ? null : editing}
+        onSaved={() => void entries.refetch()}
+      />
+
       <PoolImportDialog
         open={importing}
         onOpenChange={setImporting}
@@ -311,8 +305,11 @@ export function PoolRail({ appType, appName, onAddProvider }: PoolRailProps) {
                 appName={label}
                 assigned={view.assignedIds.has(entry.id)}
                 drifted={view.driftedIds.has(entry.id)}
+                missing={view.missingIds.has(entry.id)}
                 pending={pending}
                 onToggle={() => toggle(entry, view.assignedIds.has(entry.id))}
+                onEdit={() => setEditing(entry.id)}
+                onReproject={() => toggle(entry, false)}
               />
             ))}
           </ul>
@@ -334,16 +331,22 @@ function PoolRailRow({
   appName,
   assigned,
   drifted,
+  missing,
   pending,
   onToggle,
+  onEdit,
+  onReproject,
 }: {
   entry: PoolEntry;
   appType: string;
   appName: string;
   assigned: boolean;
   drifted: boolean;
+  missing: boolean;
   pending: boolean;
   onToggle: () => void;
+  onEdit: () => void;
+  onReproject: () => void;
 }) {
   const { t } = useTranslation();
   const { data: decision } = usePoolDecide(appType, entry.wire);
@@ -355,84 +358,15 @@ function PoolRailRow({
       // 持有者名单要一次 `pool_entry_holders` 查询，等删除确认框（T-37）一起接：
       // 宁可不显示，也不写一个凑数的 "1 agents"（§4.6 的计数纪律）。
       drifted={drifted}
+      missing={missing}
       pending={pending}
       onToggle={onToggle}
+      onEdit={onEdit}
+      onReproject={onReproject}
       slotLabels={{
         assign: t("pool.assign", { app: appName }),
         unassign: t("pool.unassign", { app: appName }),
       }}
     />
-  );
-}
-
-/** 最小新建表单：三个必填/半必填字段，其余留给上游的供应商编辑器（T-32）。 */
-function PoolAddForm({
-  onCancel,
-  onCreated,
-}: {
-  onCancel: () => void;
-  onCreated: () => void;
-}) {
-  const { t } = useTranslation();
-  const create = useCreatePoolEntry();
-  const [name, setName] = useState("");
-  const [baseUrl, setBaseUrl] = useState("");
-  const [apiKey, setApiKey] = useState("");
-  const [wire, setWire] = useState<PoolWire>("anthropic");
-  const valid = name.trim().length > 0 && baseUrl.trim().length > 0;
-
-  return (
-    <form
-      className="flex flex-col gap-1.5 rounded-lg border border-border px-2.5 py-2"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (!valid) return;
-        create.mutate(
-          { name: name.trim(), baseUrl: baseUrl.trim(), apiKey, wire },
-          { onSuccess: onCreated },
-        );
-      }}
-    >
-      <Input
-        value={name}
-        onChange={(event) => setName(event.target.value)}
-        placeholder={t("pool.form.name")}
-        aria-label={t("pool.form.name")}
-      />
-      <Input
-        value={baseUrl}
-        onChange={(event) => setBaseUrl(event.target.value)}
-        // RFC 5737 的文档地址段：占位符也不能长得像一个真的能用的端点
-        placeholder="https://192.0.2.10"
-        aria-label={t("pool.form.baseUrl")}
-      />
-      <Input
-        type="password"
-        value={apiKey}
-        onChange={(event) => setApiKey(event.target.value)}
-        placeholder="sk-****"
-        aria-label={t("pool.form.apiKey")}
-      />
-      <select
-        value={wire}
-        onChange={(event) => setWire(event.target.value as PoolWire)}
-        aria-label={t("pool.form.protocol")}
-        className="rounded-md border border-border bg-transparent px-1.5 py-1 text-xs text-fg-2"
-      >
-        {WIRES.map((option) => (
-          <option key={option} value={option}>
-            {option}
-          </option>
-        ))}
-      </select>
-      <div className="flex gap-1.5">
-        <Button type="submit" size="sm" disabled={!valid || create.isPending}>
-          {t("pool.form.submit")}
-        </Button>
-        <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
-          {t("pool.form.cancel")}
-        </Button>
-      </div>
-    </form>
   );
 }

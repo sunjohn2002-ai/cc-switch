@@ -19,6 +19,8 @@ import type {
   FanoutReport,
   PoolAdoptReport,
   PoolAssignment,
+  PoolDraft,
+  PoolDraftRead,
   PoolEntry,
   PoolEntryInput,
   PoolInventory,
@@ -79,8 +81,23 @@ export const poolApi = {
   },
 
   /**
-   * 存量供应商计数总览。**不受 kill switch 影响、且一次写入都没有**，
-   * 所以那块关闭态的说明板才说得出"检测到 N 家原版供应商"（AC-18.1）。
+   * 池条目 ⇄ 某个 agent 的方言（D-11 / T-72）。池的编辑器复用上游那张表单，
+   * 而表单说的是 `settingsConfig`——回填用 `poolId`，提交前解码用 `settingsConfig`。
+   * 两个参数**恰好给一个**；两个都不给或都给是调用方的 bug，后端直接拒。
+   *
+   * 解码方向失败时错误文本以 `codec::Refusal` 的码开头（用 `translateRefusalCode()` 取）。
+   */
+  async translate(
+    appType: string,
+    poolId?: string | null,
+    settingsConfig?: Record<string, unknown> | null,
+  ): Promise<PoolDraft | PoolDraftRead> {
+    return invoke("pool_translate", { appType, poolId, settingsConfig });
+  },
+
+  /**
+   * 存量供应商计数总览。**一个字节都不写**，也是唯一"我们自己的表还不存在时
+   * 也成立"的命令，所以右栏一挂载就问它（AC-18.1）。
    * 返回里只有计数：没有名字、地址、Key。
    */
   async inventory(): Promise<PoolInventory> {
@@ -88,8 +105,8 @@ export const poolApi = {
   },
 
   /**
-   * 收拢候选清单。**受写闸门挡**（要把明文地址与 Key 指纹送到前端），
-   * 所以只在池开着之后调。候选里带的是 `keyMask` / `keyHash`，明文 Key 从不过界（A-5）。
+   * 收拢候选清单（要把明文地址与 Key 指纹送到前端）。
+   * 候选里带的是 `keyMask` / `keyHash`，明文 Key 从不过界（A-5）。
    */
   async scanProviders(): Promise<PoolScanReport> {
     return invoke("pool_scan_providers");

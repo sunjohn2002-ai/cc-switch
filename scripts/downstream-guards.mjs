@@ -22,20 +22,21 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-/** DEV-PLAN §4.1 登记的受控触点；再加第 7 个之前必须先改文档与 NFR-1。 */
+/** DEV-PLAN §4.1 登记的受控触点；再加一个之前必须先改文档与 NFR-1（预算已满）。 */
 export const CONTROLLED_TOUCHES = Object.freeze([
   "src-tauri/src/lib.rs", // 1 · mod + generate_handler（已用）
-  "src/App.tsx", // 2 · 挂载右栏 + 中栏包层（T-31，已用）
+  "src/App.tsx", // 2 · 挂载右栏 + 中栏包层 + 收回分流（T-31 / D-10，已用）
   "README.md", // 4 · fork 横幅（已用）
-  "src/components/providers/ProviderCardActions.tsx", // 5 · 隐藏池条目的 Delete（计划中，T-37）
+  "src/components/providers/ProviderCardActions.tsx", // 5 · 投影行的 Delete 换成「收回」（T-37b / D-10，已用）
+  "src/components/providers/ProviderCard.tsx", // 9 · 多传一行 providerId（T-37b / D-10，已用）
   "tests/config/localeParity.test.ts", // 6 · 让上游的"键都用得着"检查认我们的自有 bundle（已用）
   "tests/msw/handlers.ts", // 7 · 11 条 pool_* 的惰性默认答案（已用）
   "tests/integration/App.test.tsx", // 8 · 页头那颗「添加供应商」搬进池头后，去池头点它
-  // 7/7 满（2026-12-16）：NFR-1 依次 ≤5 → ≤6 → ≤7，两条理由都写在 DEV-PLAN §4.1。
-  // 这一格花的是**一条上游测试的点击坐标**——"添加供应商"从页头搬进右栏池头
-  // （§4.6）加上 Provider Pool 不再有可关闭态（§11 D-9）以后，那条测试在页头里
-  // 找的那颗按钮按设计不存在了。运行时代码一行没多碰。
-  // 再要第 8 格（比如 AppSpec 加位：前端 src/config/appSpecs.ts + 后端 app_config.rs）
+  // 8/8 满（2026-12-16）：NFR-1 依次 ≤5 → ≤6 → ≤7 → ≤8，三条理由分别写在 §4.1 第 6/7、8、9 条。
+  // 第 9 格买的是**一个字符串**——投影行菜单底部那条从「删除」变成「收回」。
+  // 值不值这一格可以争论，争论的落点是：把 TOUCH_BUDGET 改回 7，守卫立刻把那一行报成违规，
+  // 那时该改的是实现（回到"只分流、不改标签"），不是这条注释。
+  // 再要第 9 格（比如 AppSpec 加位：前端 src/config/appSpecs.ts + 后端 app_config.rs）
   // 仍然先在 §4.1 写理由再把数字改大，不要在这里偷偷加行。
 ]);
 
@@ -64,10 +65,11 @@ export const OWN_PATH_PATTERNS = Object.freeze([
 /**
  * NFR-1：最多几个上游文件被改。原本 ≤5；挂右栏那天被两个**测试替身/上游测试**
  * 文件顶到 6（`tests/msw/handlers.ts`、`tests/config/localeParity.test.ts`），
- * 按 §4.1 的书面流程显式提到 6——不是"超了就当成没超"：数字仍在这里算给你看，
- * 一行运行时代码也没多碰。理由与逐格账见 DEV-PLAN §4.1 第 7 条。
+ * 中栏收回分流 + 中栏计数条再到 7，投影行菜单改标签再到 8。每一次都是按 §4.1 的
+ * 书面流程先写理由再把数字改大——不是"超了就当成没超"：数字仍在这里算给你看，
+ * 逐格账与三条理由见 DEV-PLAN §4.1 第 6/7、8、9 条。
  */
-export const TOUCH_BUDGET = 7;
+export const TOUCH_BUDGET = 8;
 
 /** I-5：这八份文件由上游所有，我们一个字都不改（文案走我们自己的 bundle，T-34）。 */
 export const LOCALE_DIR = "src/i18n/locales/";

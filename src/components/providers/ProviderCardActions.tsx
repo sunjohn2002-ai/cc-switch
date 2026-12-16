@@ -1,5 +1,6 @@
 import type * as React from "react";
 import { useTranslation } from "react-i18next";
+import { isPoolRowId } from "@/types/pool";
 import {
   ArrowDown,
   ArrowUp,
@@ -66,6 +67,15 @@ const BUTTON_ICON: Record<string, LucideIcon> = {
 
 interface ProviderCardActionsProps {
   providerName: string;
+  /**
+   * 下游分支加的（受控触点 5 / DEV-PLAN §11 D-10）：`pool-` 前缀的行是 Provider Pool
+   * 投影出来的卡，菜单底部那条**不是删除**——上游那条删除只会把这一行抹掉、不解除
+   * 池的接线，于是右栏继续显示"已指派"而中栏空着。改成「收回」，点的动作由
+   * `App.tsx` 分流到 `pool_unassign`（凭据留在池里，FR-6）。
+   *
+   * 可选且默认无行为：非池卡（包括库里读不出来、只能删的那些行）一字不改。
+   */
+  providerId?: string;
   presentation: CardPresentation;
   onEdit: () => void;
   onDelete: () => void;
@@ -88,6 +98,7 @@ interface ProviderCardActionsProps {
  */
 export function ProviderCardActions({
   providerName,
+  providerId,
   presentation,
   onEdit,
   onDelete,
@@ -101,6 +112,7 @@ export function ProviderCardActions({
 }: ProviderCardActionsProps) {
   const { t } = useTranslation();
   const { status, buttons, move, menuItems = [] } = presentation;
+  const isPoolProjection = Boolean(providerId && isPoolRowId(providerId));
 
   return (
     <div className="flex shrink-0 items-center gap-2">
@@ -230,18 +242,36 @@ export function ProviderCardActions({
           {(onDuplicate || onTest || onConfigureUsage) && (
             <DropdownMenuSeparator />
           )}
-          <DropdownMenuItem
-            disabled={Boolean(presentation.deleteDisabledReason)}
-            onSelect={onDelete}
-            className="flex-col items-start gap-0.5 text-danger-text focus:text-danger-text"
-          >
-            {t("common.delete")}
-            {presentation.deleteDisabledReason && (
+          {isPoolProjection ? (
+            // 「收回」不是销毁：不用红色、不带"deleteDisabledReason"（那条是给
+            // "正在使用中的删不掉"用的，收回没有那个问题——见 provider/mod.rs 的
+            // is_referenced 守卫，它管的是上游那条删除）。
+            <DropdownMenuItem
+              onSelect={onDelete}
+              data-pool-unassign="true"
+              className="flex-col items-start gap-0.5"
+            >
+              {t("pool.card.unassignName", { defaultValue: "Unassign" })}
               <span className="text-caption text-fg-3">
-                {presentation.deleteDisabledReason}
+                {t("pool.card.unassignHint", {
+                  defaultValue: "the credential stays in the pool",
+                })}
               </span>
-            )}
-          </DropdownMenuItem>
+            </DropdownMenuItem>
+          ) : (
+            <DropdownMenuItem
+              disabled={Boolean(presentation.deleteDisabledReason)}
+              onSelect={onDelete}
+              className="flex-col items-start gap-0.5 text-danger-text focus:text-danger-text"
+            >
+              {t("common.delete")}
+              {presentation.deleteDisabledReason && (
+                <span className="text-caption text-fg-3">
+                  {presentation.deleteDisabledReason}
+                </span>
+              )}
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

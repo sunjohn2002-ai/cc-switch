@@ -1,20 +1,27 @@
 //! Provider Pool 的命令层（DEV-PLAN §4.1 受控触点 1 的另一半）。
 //!
-//! 这一层只做三件事：取状态、挡 kill switch、把 `AppError` 变成前端拿得到的字符串
-//! （仓库里所有命令都是 `Result<T, String>`，这里跟着上游走）。业务规则一律不在这里：
-//! 判定在 [`super::decide`]，写在库里在 [`super::dao`]，三层生效在 [`super::service`]。
+//! 这一层只做两件事：取库连接、把 `AppError` 变成前端拿得到的字符串（仓库里所有命令
+//! 都是 `Result<T, String>`，这里跟着上游走）。业务规则一律不在这里：判定在
+//! [`super::decide`]，写在库里在 [`super::dao`]，三层生效在 [`super::service`]。
 //!
 //! ## 建表发生在哪里
 //!
 //! **不在启动路径上。** 本模块没有 `setup` 钩子、不在 `lib.rs` 的启动序列里跑任何东西：
-//! 只有当某个 pool_* 命令真的被调用时，写侧才会 `schema::ensure`（幂等，只碰我们自己的
-//! 两张表与一个带前缀的 settings 键）。这样在右栏画出来之前、在用户没点"启用"之前，
-//! `~/.cc-switch/cc-switch.db` 一个字节都不会因为这条分支而改变。
+//! 只有当某个 pool_* 命令真的被调用时，才在命令体里 `schema::ensure`（幂等，只碰我们自己
+//! 的两张表与带命名空间的 settings 键）。读命令现在也 ensure——池没有开关、右栏一进来就
+//! 查条目，表必须先在那里，否则第一屏就是一个"no such table"。
 //!
-//! ## kill switch
+//! 唯一**不**ensure 的是 [`pool_inventory`]：它一次计数都不写，是整条路径上唯一
+//! "我们自己的表还不存在时也成立"的命令（`inventory_writes_nothing_and_only_scan_writes_the_salt`
+//! 那条测试钉着这件事）。
 //!
-//! [`crate::downstream::pool_enabled`] 关闭时：读命令返回空、写命令拒绝（NFR-4 / AC-10.1）。
-//! 打开它只有一个入口——[`pool_set_enabled`]，也就是将来右栏顶部那个开关。
+//! ## 没有写闸门
+//!
+//! 这里曾经有一个 kill switch：关闭时读命令返回空、写命令拒绝（NFR-4 / AC-10.1）。
+//! 那一整套（settings 键、`pool_status`、`pool_set_enabled`、`write_gate`）在人的一句话之后
+//! 整块删了——池是这款产品本身，不提供"关掉它"的按钮（DEV-PLAN §11 D-9 / 本模块文档）。
+//! 留在原地的纪律换成三条更具体的：**没被点就不写**、**只写我们自己的表**、
+//! **生效文件只走 I-3 那一个出口**。
 
 use std::str::FromStr;
 
@@ -26,19 +33,8 @@ use crate::store::AppState;
 use super::dao::{self, DeleteReport, PoolEntryInput};
 use super::inventory::{self, AdoptReport, Inventory, ScanReport};
 use super::model::{Assignment, PoolEntry, Wire};
+use super::schema;
 use super::service::{self, ApplyOutcome, FanoutReport};
-use super::{pool_enabled, schema, set_pool_enabled};
-
-/// 前端渲染右栏顶部要的一次读到的全部状态。
-#[derive(Debug, Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PoolStatus {
-    pub enabled: bool,
-    /// 我们自己的两张表装好了没（`settings.downstream_schema_version`）
-    pub schema_installed: Option<i32>,
-    /// 上游梯子当前值，只用于诊断展示。**我们永远不写它**（NFR-2）。
-    pub upstream_schema_version: i32,
-}
 
 fn err_text(err: impl std::fmt::Display) -> String {
     err.to_string()
@@ -53,70 +49,17 @@ fn conn_of<'a>(state: &'a AppState) -> std::sync::MutexGuard<'a, rusqlite::Conne
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// 读一下 kill switch。单独一个函数是为了让锁在返回前一定放开：
-/// 命令体里紧接着还要再取一次锁，`if !pool_enabled(&conn_of(..))` 那种写法把守卫
-/// 留在条件表达式里，将来改成 `if let` 或换 edition 就会自锁。
-fn enabled(state: &AppState) -> bool {
-    pool_enabled(&conn_of(state))
-}
-
-/// 状态读命令**不受 kill switch 影响**：顶部那个开关本身要能画出来，
-/// 就得先知道现在是开着还是关着。
-fn read_status(state: &AppState) -> PoolStatus {
+/// 我们自己的两张表在第一次用到时立起来（幂等）。读命令也要走它——池没有开关，
+/// 右栏一挂载就查条目，表不存在时第一屏会是"no such table"而不是空态。
+fn ready(state: &AppState) -> Result<std::sync::MutexGuard<'_, rusqlite::Connection>, String> {
     let conn = conn_of(state);
-    PoolStatus {
-        enabled: pool_enabled(&conn),
-        schema_installed: schema::installed_version(&conn),
-        upstream_schema_version: crate::database::SCHEMA_VERSION,
-    }
+    schema::ensure(&conn).map_err(err_text)?;
+    Ok(conn)
 }
-
-#[tauri::command]
-pub async fn pool_status(state: State<'_, AppState>) -> Result<PoolStatus, String> {
-    Ok(read_status(&state))
-}
-
-/// 开 / 关这个功能。开之前先把两张表建好（幂等），所以手工把 settings 键写成
-/// `true` 但表不存在的那种半吊子状态，在这里被一次性收拾干净。
-#[tauri::command]
-pub async fn pool_set_enabled(
-    state: State<'_, AppState>,
-    enabled: bool,
-) -> Result<PoolStatus, String> {
-    if enabled {
-        let conn = conn_of(&state);
-        schema::ensure(&conn).map_err(err_text)?;
-    }
-    {
-        let conn = conn_of(&state);
-        set_pool_enabled(&conn, enabled).map_err(err_text)?;
-    }
-    // 不 `pool_status(state).await`：在 async 命令里 await 另一个命令会让这把库锁
-    // 的存活期跨过快照点，编译器直接判定 future 不是 Send。读状态本来就是同步的。
-    Ok(read_status(&state))
-}
-
-/// 写侧闸门。关掉时任何写命令都被拒（NFR-4 / AC-10.1）。
-///
-/// 判据与"读"分开成一个纯函数，是为了让这条 AC 能脱开 `AppState` 测：
-/// 造一个 `AppState` 要碰真实的配置目录，而 NFR-7 不许测试碰 `~/.cc-switch/`。
-fn write_gate(enabled: bool) -> Result<(), String> {
-    if enabled {
-        Ok(())
-    } else {
-        Err("Provider Pool 未启用".to_string())
-    }
-}
-
-/// 关掉时读命令返回空列表而不是报错（见各读命令开头那句 `if !enabled(..)`）：
-/// 右栏在功能关闭时的正确样子就是"这一栏不存在"。
 
 #[tauri::command]
 pub async fn pool_list_entries(state: State<'_, AppState>) -> Result<Vec<PoolEntry>, String> {
-    if !enabled(&state) {
-        return Ok(Vec::new());
-    }
-    let conn = conn_of(&state);
+    let conn = ready(&state)?;
     dao::list_entries(&conn).map_err(err_text)
 }
 
@@ -126,10 +69,7 @@ pub async fn pool_entry_holders(
     state: State<'_, AppState>,
     pool_id: String,
 ) -> Result<Vec<String>, String> {
-    if !enabled(&state) {
-        return Ok(Vec::new());
-    }
-    let conn = conn_of(&state);
+    let conn = ready(&state)?;
     dao::blast_radius(&conn, &pool_id).map_err(err_text)
 }
 
@@ -139,12 +79,9 @@ pub async fn pool_providers_for_app(
     state: State<'_, AppState>,
     app_type: String,
 ) -> Result<Vec<Assignment>, String> {
-    if !enabled(&state) {
-        return Ok(Vec::new());
-    }
     // 不认识这个 agent 就报错：右栏只会用认识的 id 来问，问到不认识的是调用方的 bug
     let app = AppType::from_str(&app_type).map_err(err_text)?;
-    let conn = conn_of(&state);
+    let conn = ready(&state)?;
     dao::assignments_for_app(&conn, app.spec().id).map_err(err_text)
 }
 
@@ -154,9 +91,7 @@ pub async fn pool_create_entry(
     state: State<'_, AppState>,
     input: PoolEntryInput,
 ) -> Result<PoolEntry, String> {
-    write_gate(enabled(&state))?;
-    let conn = conn_of(&state);
-    schema::ensure(&conn).map_err(err_text)?;
+    let conn = ready(&state)?;
     dao::create_entry(&conn, input).map_err(err_text)
 }
 
@@ -167,10 +102,8 @@ pub async fn pool_update_entry(
     state: State<'_, AppState>,
     input: PoolEntryInput,
 ) -> Result<FanoutReport, String> {
-    write_gate(enabled(&state))?;
     let entry = {
-        let conn = conn_of(&state);
-        schema::ensure(&conn).map_err(err_text)?;
+        let conn = ready(&state)?;
         dao::update_entry(&conn, input).map_err(err_text)?
     };
     service::apply_entry_with_live(&state, &entry).map_err(err_text)
@@ -184,8 +117,7 @@ pub async fn pool_delete_entry(
     pool_id: String,
     unassign_all: Option<bool>,
 ) -> Result<DeleteReport, String> {
-    write_gate(enabled(&state))?;
-    let conn = conn_of(&state);
+    let conn = ready(&state)?;
     dao::delete_entry(&conn, &pool_id, unassign_all.unwrap_or(false)).map_err(err_text)
 }
 
@@ -196,11 +128,9 @@ pub async fn pool_assign(
     pool_id: String,
     app_type: String,
 ) -> Result<ApplyOutcome, String> {
-    write_gate(enabled(&state))?;
     let app = AppType::from_str(&app_type).map_err(err_text)?;
     {
-        let conn = conn_of(&state);
-        schema::ensure(&conn).map_err(err_text)?;
+        let conn = ready(&state)?;
         dao::assign(&conn, &pool_id, app.spec().id).map_err(err_text)?;
     }
     service::apply_to_one_app(&state, &pool_id, app.spec().id).map_err(err_text)
@@ -209,8 +139,8 @@ pub async fn pool_assign(
 /// 能不能指派：右栏画 `＋` / `🔒` 之前问一次，不要自己抄一份判定表（I-8）。
 ///
 /// 参数是 `(app_type, wire)` 而不是 `(app_type, pool_id)`，为的是**完全不碰库**：
-/// 新建条目还没入库时也要能先问"这家能不能给 Codex 用"，而且 kill switch 关闭、
-/// 我们自己的表还没建起来时这条命令依然成立。判定本身是纯函数（[`super::decide`]）。
+/// 新建条目还没入库时也要能先问"这家能不能给 Codex 用"，而且在我们自己的表还没
+/// 立起来的第一次调用里它照样成立。判定本身是纯函数（[`super::decide`]）。
 ///
 /// 返回里 `canAssign` 决定 `＋` 是否点得动，`i18nKey` 是不匹配时的 tooltip 文案键——
 /// 前端因此完全不需要知道 `Wire` 与 `AppSpec` 的存在。
@@ -252,16 +182,18 @@ pub async fn pool_unassign(
     pool_id: String,
     app_type: String,
 ) -> Result<ApplyOutcome, String> {
-    write_gate(enabled(&state))?;
     let app = AppType::from_str(&app_type).map_err(err_text)?;
+    // 收回要读我们自己的表（投影行、漂移），所以先把表立起来；锁在这一句末尾就放回，
+    // service::unassign 自己会再取一次——同一把 std::sync::Mutex 不可重入。
+    drop(ready(&state)?);
     service::unassign(&state, &pool_id, app.spec().id).map_err(err_text)
 }
 
 // ─── 存量收拢（DEV-PLAN §4.11 / §4.13）─────────────────────────────────────
 
-/// 存量供应商的**计数**总览。**不受 kill switch 挡，而且一个字节都不写**
-/// （AC-18.1）。理由与 `pool_status` 不受挡是同一条：右栏那块关闭态的说明板要能
-/// 说出"检测到 N 家原版供应商"，用户才谈得上点"启用并收拢"。
+/// 存量供应商的**计数**总览，而且**一个字节都不写**（AC-18.1）。它是整条路径上唯一
+/// "我们自己的表还不存在时也成立"的命令：右栏第一次挂载时它和 `pool_list_entries`
+/// 同时发出去，谁先回来都不影响对方，也不会顺手建表。
 ///
 /// 返回里**没有任何名字、地址、Key**——只有计数。第一句人话因此不会先泄露什么。
 #[tauri::command]
@@ -270,16 +202,14 @@ pub async fn pool_inventory(state: State<'_, AppState>) -> Result<Inventory, Str
     inventory::inventory(&conn).map_err(err_text)
 }
 
-/// 收拢候选清单（带掩码 Key、来源、会丢什么）。**受写闸门挡**：这一份要把明文
-/// 地址与 Key 指纹送到前端，就得先承认这个功能是开着的。
+/// 收拢候选清单（带掩码 Key、来源、会丢什么）。
 ///
-/// 第一次调用会写一把 Key 指纹用的盐（`settings.pool.key_salt`），这是它必须在
-/// 闸门后面的另一个理由。
+/// 第一次调用会写一把 Key 指纹用的盐（`settings.pool.key_salt`）——这是它要 `ready`
+/// （建表 + 幂等）而 `pool_inventory` 不要的原因。明文 Key 从来不出 Rust 侧：出门的
+/// 只有尾四位掩码与加盐摘要（A-5）。
 #[tauri::command]
 pub async fn pool_scan_providers(state: State<'_, AppState>) -> Result<ScanReport, String> {
-    write_gate(enabled(&state))?;
-    let conn = conn_of(&state);
-    schema::ensure(&conn).map_err(err_text)?;
+    let conn = ready(&state)?;
     inventory::scan(&conn).map_err(err_text)
 }
 
@@ -294,7 +224,6 @@ pub async fn pool_adopt_providers(
     state: State<'_, AppState>,
     source_keys: Vec<String>,
 ) -> Result<AdoptReport, String> {
-    write_gate(enabled(&state))?;
     let db = state.db.clone();
     let backup = tauri::async_runtime::spawn_blocking(move || db.backup_database_file())
         .await
@@ -305,8 +234,7 @@ pub async fn pool_adopt_providers(
         return Err("数据库文件不存在，未做备份，收拢取消".to_string());
     }
 
-    let conn = conn_of(&state);
-    schema::ensure(&conn).map_err(err_text)?;
+    let conn = ready(&state)?;
     let at = chrono::Utc::now().timestamp_millis();
     let report = inventory::adopt(&conn, &source_keys, at).map_err(err_text)?;
     if !source_keys.is_empty() {
@@ -347,13 +275,23 @@ mod tests {
         }
     }
 
-    /// AC-10.1 的写侧一半：功能关闭时每个写命令都被拒。
-    /// 判据是纯函数，所以这条测试不碰 `AppState`、也就不会碰 `~/.cc-switch/`（NFR-7）。
+    /// 那个 kill switch 是**人决定删掉的**（DEV-PLAN §11 D-9）。这条测试钉的是"别再回来"：
+    /// 一次上游合并、一次好心的兜底，都可能把 `pool_enabled` / `write_gate` 悄悄带回来，
+    /// 而带回它就等于带回一个界面上已经没有出口的功能。
     #[test]
-    fn write_gate_refuses_when_the_switch_is_off() {
-        let err = write_gate(false).expect_err("关闭时必须拒写");
-        assert!(err.contains("未启用"), "文案要能看懂是没启用：{err}");
-        assert!(write_gate(true).is_ok());
+    fn the_kill_switch_stayed_deleted() {
+        let body = production_src();
+        for gone in [
+            "write_gate",
+            "pool_enabled",
+            "pool_status",
+            "POOL_ENABLED_KEY",
+        ] {
+            assert!(
+                !body.contains(gone),
+                "总开关已经按人的决定删掉了，命令层不该再出现 {gone:?}"
+            );
+        }
     }
 
     /// 命令命名空间：前端 `src/lib/pool/api.ts` 按 `pool_*` 一对一 invoke。
@@ -395,35 +333,50 @@ mod tests {
         assert!(!blocked.can_assign, "未登记的 agent 不能指派");
         assert_eq!(blocked.reason_code, Some("CAPABILITY_UNKNOWN"));
     }
-    /// 读命令必须在关闭状态下也能被调用（顶部那个开关与首次运行那张卡都要先画得出来）。
-    /// 用源码核对：这两个命令的函数体里都不许有写闸门。
+    /// 池没有开关 → 每条碰我们自己两张表的命令都必须先 `ready`（建表，幂等）。
+    /// 漏一条的症状不是报错而是第一屏一个 `no such table: provider_pool`，
+    /// 所以这条用源码核对，不靠"跑到了才发现"。
     #[test]
-    fn the_ungated_read_commands_stay_ungated() {
-        let body = production_src();
-        for name in ["pub async fn pool_status", "pub async fn pool_inventory"] {
-            let start = body.find(name).expect("命令存在");
-            let rest = &body[start..];
-            let end = rest.find("\n}").expect("函数结束");
-            let fn_body = &rest[..end];
-            assert!(!fn_body.contains("write_gate"), "{name} 自己不能被开关挡住");
-        }
-    }
-
-    /// 反向那半：**送明文地址与 Key 指纹出去的命令必须在闸门后面**（A-5 / NFR-4）。
-    #[test]
-    fn the_commands_that_reach_for_credentials_are_gated() {
+    fn every_command_touching_our_tables_goes_through_ready() {
         let body = production_src();
         for name in [
+            "pub async fn pool_list_entries",
+            "pub async fn pool_entry_holders",
+            "pub async fn pool_providers_for_app",
+            "pub async fn pool_create_entry",
+            "pub async fn pool_update_entry",
+            "pub async fn pool_delete_entry",
+            "pub async fn pool_assign",
+            "pub async fn pool_unassign",
             "pub async fn pool_scan_providers",
             "pub async fn pool_adopt_providers",
         ] {
-            let start = body.find(name).expect("命令存在");
-            let rest = &body[start..];
-            let end = rest.find("\n}").expect("函数结束");
+            let fn_body = command_body(&body, name);
+            assert!(fn_body.contains("ready("), "{name} 碰我们自己的表却没建表");
+        }
+    }
+
+    /// 反向那一半：`pool_inventory` 是整条路径上唯一**一个字节都不写**的命令，
+    /// 它不许顺手建表——建表就是写。它也是唯一"自有表还不存在时也成立"的命令，
+    /// 所以右栏第一次挂载时它可以和别的查询同时发，谁先回来都一样。
+    #[test]
+    fn the_write_free_overview_never_touches_our_tables() {
+        let fn_body = command_body(&production_src(), "pub async fn pool_inventory");
+        for probe in ["ready(", "schema::", "ensure"] {
             assert!(
-                rest[..end].contains("write_gate"),
-                "{name} 会把凭据相关信息送到前端，必须有写闸门"
+                !fn_body.contains(probe),
+                "pool_inventory 应当一个字节都不写，函数体里却有 {probe:?}"
             );
         }
+    }
+
+    /// 取某个命令的函数体（到第一个独占一行的 `}` 为止）。测试都用它，避免六份
+    /// 一样的 `find(..)+find("\n}")`。返回**自有字符串**：调用点常常直接传
+    /// `production_src()` 这个临时值，借用的话就得每个调用点先绑一个 `let`。
+    fn command_body(src: &str, name: &str) -> String {
+        let start = src.find(name).expect("命令存在");
+        let rest = &src[start..];
+        let end = rest.find("\n}").expect("函数结束");
+        rest[..end].to_string()
     }
 }

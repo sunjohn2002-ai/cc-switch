@@ -683,27 +683,11 @@ export const handlers = [
       domain: null,
     }),
   ),
-  // ---- downstream fork: Provider Pool (T-31). Fourteen commands, answered inert. ----
-  // Default answers say "feature off, pool empty", which is what a real install looks
-  // like before anyone enables it — so mounting the rail does not change what the
-  // existing App tests see (NFR-4 / AC-10.1). Pool-specific tests override these with
-  // server.use(...), the same way the rest of this file is used.
-  http.post(`${TAURI_ENDPOINT}/pool_status`, () =>
-    success({
-      enabled: false,
-      schemaInstalled: null,
-      upstreamSchemaVersion: 31,
-    }),
-  ),
-  http.post(`${TAURI_ENDPOINT}/pool_set_enabled`, ({ request }) =>
-    request.json().then((body: any) =>
-      success({
-        enabled: Boolean(body?.enabled),
-        schemaInstalled: body?.enabled ? 1 : null,
-        upstreamSchemaVersion: 31,
-      }),
-    ),
-  ),
+  // ---- downstream fork: Provider Pool (T-31). Twelve commands, answered inert. ----
+  // Default answers say "the pool exists and is empty", which is what a fresh install
+  // looks like — the rail has no switch to turn it off (DEV-PLAN §11 D-9), so mounting
+  // it must be as harmless as mounting the rest of the App. Pool-specific tests override
+  // these with server.use(...), the same way the rest of this file is used.
   http.post(`${TAURI_ENDPOINT}/pool_list_entries`, () => success([])),
   http.post(`${TAURI_ENDPOINT}/pool_entry_holders`, () => success([])),
   http.post(`${TAURI_ENDPOINT}/pool_providers_for_app`, () => success([])),

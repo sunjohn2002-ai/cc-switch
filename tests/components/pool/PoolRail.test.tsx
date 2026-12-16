@@ -6,8 +6,6 @@ import type { ReactNode } from "react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const apiMocks = vi.hoisted(() => ({
-  status: vi.fn(),
-  setEnabled: vi.fn(),
   listEntries: vi.fn(),
   entryHolders: vi.fn(),
   providersForApp: vi.fn(),
@@ -36,7 +34,6 @@ import type {
   PoolAssignment,
   PoolEntry,
   PoolInventory,
-  PoolStatus,
 } from "@/types/pool";
 
 /**
@@ -44,8 +41,10 @@ import type {
  *
  * 两件事是这些测试的存在理由：
  *
- * 1. **五态各画各的**（DEV-PLAN §4.6）。状态算错最直接的症状是把"池关闭"画成
- *    "池是空的"——用户会以为自己删了东西。
+ * 1. **四态各画各的**（DEV-PLAN §4.6）。状态算错最直接的症状是把"还没读出来"画成
+ *    "池是空的"——用户会以为自己删了东西。以前这里还有第五态 `off`，它连着顶上那颗
+ *    "禁用 provider 池"的开关一起被划掉了（DEV-PLAN §11 D-9），所以"关闭"这一态与
+ *    "关闭时不许查询"那两条用例一起没了对象。
  * 2. **界面问的每个文案键都必须在我们自己的 bundle 里**（I-5：上游八份 locale
  *    零 diff）。i18next 找不到键时把键本身画出来，所以每条断言都顺手检查
  *    "画面上没有 `pool.` 开头的裸键"——这一条比断言具体句子更耐改文案。
@@ -71,17 +70,6 @@ beforeAll(async () => {
     interpolation: { escapeValue: false },
   });
 });
-
-const STATUS_ON: PoolStatus = {
-  enabled: true,
-  schemaInstalled: 1,
-  upstreamSchemaVersion: 31,
-};
-const STATUS_OFF: PoolStatus = {
-  enabled: false,
-  schemaInstalled: null,
-  upstreamSchemaVersion: 31,
-};
 
 const INVENTORY_NONE: PoolInventory = {
   onboardedAt: null,
@@ -164,42 +152,23 @@ function expectNoRawKeys(container: HTMLElement) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  apiMocks.status.mockResolvedValue(STATUS_ON);
   apiMocks.decide.mockResolvedValue(DIRECT);
   apiMocks.assign.mockResolvedValue(outcome("waitsUntilSwitch"));
   apiMocks.unassign.mockResolvedValue(outcome("waitsUntilSwitch"));
-  // 默认"这台机器没有存量可收拢"：首次运行那张卡因此不出现，五态的既有断言不受影响
+  // 默认"这台机器没有存量可收拢"：空态卡片里那段"检测到 N 家"因此不出现，
+  // 四态的既有断言不受它干扰
   apiMocks.inventory.mockResolvedValue(INVENTORY_NONE);
 });
 
-describe("PoolRail 的五态", () => {
-  it("关闭时只画一块说明板，并且把开启的开关交出去", async () => {
-    apiMocks.status.mockResolvedValue(STATUS_OFF);
-    const { container } = render(
-      <PoolRail appType="claude" appName="Claude Code" />,
-      {
-        wrapper: setup().wrapper,
-      },
-    );
-
-    expect(await screen.findByText("Provider Pool is off")).toBeInTheDocument();
-    // 关闭时读路径不该被查询（后端也会挡，但别去问）
-    expect(apiMocks.listEntries).not.toHaveBeenCalled();
-    // 开关本身必须够得着——这是唯一的启用入口
-    fireEvent.click(screen.getByRole("switch"));
-    await waitFor(() => expect(apiMocks.setEnabled).toHaveBeenCalledWith(true));
-    expectNoRawKeys(container);
-  });
-
+describe("PoolRail 的四态", () => {
   /**
-   * 首次运行的那张卡（AC-18.1）。这块单独值得一条测试：它是**唯一一处**在池关闭时
-   * 还要去读后端的地方，而且那次读不许写任何字节——所以它骑在一条不受开关挡的
-   * 只读命令上。开关一按下去就该直接进预览，不该再让用户找第二下。
+   * 第一次打开就说得出的一句人话（AC-18.1）：池还空着，但原版那边已经填过 N 家。
+   *
+   * 单独值得一条测试的是那次读的性质：它**一个字节都不写**，所以我们自己的表还没
+   * 立起来时它也已经能说话，点一下直接进预览——中间没有"启用"那一步可点（D-9）。
    */
-  it("关闭态也能报出「检测到家数」，一键启用并进预览", async () => {
-    apiMocks.status.mockResolvedValue(STATUS_OFF);
+  it("空池也报得出「检测到家数」，点一下直接进预览", async () => {
     apiMocks.inventory.mockResolvedValue(INVENTORY_WITH_ROWS);
-    apiMocks.setEnabled.mockResolvedValue(STATUS_ON);
     apiMocks.listEntries.mockResolvedValue([]);
     apiMocks.providersForApp.mockResolvedValue([]);
     apiMocks.scanProviders.mockResolvedValue({ groups: [], skipped: [] });
@@ -211,14 +180,14 @@ describe("PoolRail 的五态", () => {
 
     expect(await screen.findByText(/Found 4 providers/)).toBeInTheDocument();
     expect(screen.getByText(/1 group shares an address/)).toBeInTheDocument();
-    expect(screen.getByText(/3 official subscription cards excluded/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/3 official subscription cards excluded/),
+    ).toBeInTheDocument();
     expect(screen.getByText(/cannot read yet/)).toBeInTheDocument();
-    // 计数这一次读不许惊动任何写侧或池内读路径
-    expect(apiMocks.listEntries).not.toHaveBeenCalled();
+    // 界面上没有第二颗入口按钮：预览的候选清单要点一下才发
     expect(apiMocks.scanProviders).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: /Enable and consolidate/ }));
-    await waitFor(() => expect(apiMocks.setEnabled).toHaveBeenCalledWith(true));
+    fireEvent.click(screen.getByRole("button", { name: "Import…" }));
     await waitFor(() => expect(apiMocks.scanProviders).toHaveBeenCalled());
     expectNoRawKeys(container);
   });
@@ -361,8 +330,11 @@ describe("PoolRail 的五态", () => {
 });
 
 describe("PoolAssignedView 的中栏包层", () => {
-  it("池关闭时不插入任何 DOM，一个子节点都不包", async () => {
-    apiMocks.status.mockResolvedValue(STATUS_OFF);
+  it("总是包这一层：计数条在那里，上游那列原样在里面", async () => {
+    // 以前这条断言的反面（池关着时零插入 DOM，一个元素都不许多）。那一态没了以后，
+    // 值得钉住的是另一半：包层不许把上游那列包住、替换掉或改成只读。
+    apiMocks.listEntries.mockResolvedValue([]);
+    apiMocks.providersForApp.mockResolvedValue([]);
     const { container } = render(
       <PoolAssignedView appType="claude" appName="Claude Code">
         <div data-testid="upstream-list">cards</div>
@@ -371,9 +343,7 @@ describe("PoolAssignedView 的中栏包层", () => {
     );
 
     expect(await screen.findByTestId("upstream-list")).toBeInTheDocument();
-    // 包层若插了 div，容器里就会多一个元素
-    expect(container.children).toHaveLength(1);
-    expect(container.querySelector("[data-pool-count-strip]")).toBeNull();
+    expect(container.querySelector("[data-pool-count-strip]")).not.toBeNull();
   });
 
   it("计数条给分子与分母，补集默认不画，展开后只承载「指派」这一个动作", async () => {
@@ -415,9 +385,10 @@ describe("PoolAssignedView 的中栏包层", () => {
  * 「添加」只在池头（FR-7 / §4.6），而且**用的是上游那颗**。
  *
  * 这条存在理由是用户看着真窗口说的：右栏不该自造一颗"看起来像但功能小一号"的按钮。
- * 于是池头那颗与页头那颗是同一个 `variant="solid"`、同一个文案键
- * （`provider.addProvider`，上游的键，不另造一句）、点开同一个 `AddProviderDialog`；
- * 页头那颗在池开着时让位（`App.tsx`）。真正写 `pool_create_entry` 的那条降级成池头
+ * 于是池头那颗就是上游那颗的同一份形状：同一个 `variant="solid"`、同一个文案键
+ * （`provider.addProvider`，上游的键，不另造一句）、点开同一个 `AddProviderDialog`，
+ * 连 `data-tour="add-provider"`（新手引导的锚点）也一起搬了过来；页头那颗随之从
+ * `App.tsx` 里删掉了。真正写 `pool_create_entry` 的那条降级成池头
  * 下面的一句次级链接——它必须留在界面上，上游守卫
  * `tests/lib/registeredCommands.test.ts` 把"注册了却没人调的命令"当缺陷（§5.4）。
  */

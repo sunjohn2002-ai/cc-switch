@@ -103,7 +103,6 @@ pub fn looks_projected(provider_id: &str) -> bool {
     provider_id.starts_with(PROJECTED_ID_PREFIX)
 }
 
-/// `pool_enabled` 之外的公共默认值：读不到就是关闭。
 /// 把 `meta` / `override_json` 列解析成 JSON；空串或坏 JSON 退化成 `{}`。
 ///
 /// 这里**故意不报错**：这两个列不影响凭据正确性，坏值不该让整条列表打不开。

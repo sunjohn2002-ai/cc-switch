@@ -16,7 +16,6 @@ import {
   ExternalLink,
   KeyRound,
   MoreHorizontal,
-  Plus,
   Search,
 } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -98,10 +97,9 @@ import {
 import { WindowControls } from "@/components/shell/WindowControls";
 import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
 // 下游分支自有：Provider Pool 的右栏与中栏包层（DEV-PLAN T-30/T-35，受控触点 2）。
-// 两者在 kill switch 关闭时都不渲染任何内容 / 不插入任何 DOM（NFR-4）。
+// 两者**总是**渲染：池没有可关的状态（DEV-PLAN §11 D-9），所以这里没有开关要读。
 import { PoolRail } from "@/components/pool/PoolRail";
 import { PoolAssignedView } from "@/components/pool/PoolAssignedView";
-import { usePoolStatus } from "@/lib/query/pool";
 import { ProfileSwitcher } from "@/components/profiles/ProfileSwitcher";
 import { ProviderList } from "@/components/providers/ProviderList";
 import {
@@ -311,12 +309,9 @@ function App() {
 
   const { data: settingsData } = useSettingsQuery();
   useCopilotVscodeSyncNotifications(settingsData?.copilotVscode);
-  // 下游分支自有：池开着的时候，页头那颗「添加供应商」搬进右栏池头（DEV-PLAN §4.6
-  // 「添加只在池头发生」），点开的还是同一个 `AddProviderDialog`——不是另造一颗小按钮，
-  // 对话框也留在 App 这边。读的是右栏同一个查询缓存。池关闭时（默认，也是任何真实
-  // 安装的状态）页头与上游一模一样（NFR-4 / AC-10.1）。
-  const { data: poolStatus } = usePoolStatus();
-  const poolEnabled = poolStatus?.enabled ?? false;
+  // 下游分支自有：页头那颗「添加供应商」搬进右栏池头（DEV-PLAN §4.6「添加只在池头
+  // 发生」），点开的还是同一个 `AddProviderDialog`，`data-tour="add-provider"` 也跟着
+  // 搬过去了。对话框的状态仍留在 App 这边，右栏只把入口接过去，不复制一份对话框。
   // Windows 一律去掉系统标题栏，用页头里的应用内窗口按钮；Linux 由设置决定
   const useAppWindowControls =
     isWindows() || (isLinux() && (settingsData?.useAppWindowControls ?? false));
@@ -1618,18 +1613,6 @@ function App() {
                 </Button>
               </HoverTip>
             )}
-          {/* 池开着时这颗让位给右栏池头的「添加到池」（受控触点 2 之内的一处条件） */}
-          {currentView === "providers" && !poolEnabled && (
-            <Button
-              variant="solid"
-              size="regular"
-              data-tour="add-provider"
-              onClick={() => openAddProvider(currentModeView)}
-            >
-              <Plus className="h-4 w-4" />
-              {t("provider.addProvider")}
-            </Button>
-          )}
           {currentView === "hermesMemory" && (
             <Suspense fallback={null}>
               <HermesMemorySaveButton />
@@ -1857,7 +1840,14 @@ function App() {
           <PoolRail
             appType={activeApp}
             appName={APP_DISPLAY_NAME[activeApp] ?? activeApp}
-            onAddProvider={() => openAddProvider(currentModeView)}
+            // 「添加供应商」只在 providers 这一段给，条件和上游页头那颗原本的一模一样
+            // （`currentView === "providers"`）：池常驻以后右栏在 agent 的每一段都在，
+            // 别处冒出一颗原版没有的按钮就是加戏。
+            onAddProvider={
+              currentView === "providers"
+                ? () => openAddProvider(currentModeView)
+                : undefined
+            }
           />
         </div>
       </>

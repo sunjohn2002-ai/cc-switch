@@ -1,13 +1,13 @@
 /**
- * 右栏 Provider Pool（T-30 骨架 + 五态，DEV-PLAN §4.6）。
+ * 右栏 Provider Pool（T-30 骨架 + 四态，DEV-PLAN §4.6）。
  *
  * 三条实现纪律值得写在前头：
  *
- * 1. **一切计数与五态都出自 `poolState.deriveRailView`**，组件自己不算数——
+ * 1. **一切计数与四态都出自 `poolState.deriveRailView`**，组件自己不算数——
  *   "N of M" 与 "Show not assigned (M-N)" 必须来自同一份数据（§4.6）。
- * 2. **kill switch 关闭时这里只剩一块小板**（五态里的 `off`），而中栏那层包装
- *   （`PoolAssignedView`）直接不插 DOM。后端也有同一道闸：关闭时读命令返回空、
- *   写命令拒绝，所以这里就算被误渲染也写不进任何东西（NFR-4 / AC-10.1）。
+ * 2. **这一栏永远在**（DEV-PLAN §11 D-9）。顶上那颗"禁用 provider 池"的开关、它背后
+ *   的 `pool_status` / `pool_set_enabled` 两条命令、以及五态里的 `off` 都在人的一句话
+ *   之后删了：池就是这款产品本身，没有"关掉之后长得和上游一模一样"这个状态。
  * 3. **只做后端今天真支持的动作**：指派 / 收回 / 新建条目。归并向导（M4）与漂移的
  *   两个出口（要一条 override 命令）在这里都**画成说明，不画成按钮**——
  *   一个点了没反应的按钮比一句"还没做"更坏。
@@ -17,9 +17,7 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { HoverTip } from "@/components/ui/hover-tip";
 import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
 import {
   useAssignPoolEntry,
   useCreatePoolEntry,
@@ -27,8 +25,6 @@ import {
   usePoolDecide,
   usePoolInventory,
   usePoolProvidersForApp,
-  usePoolStatus,
-  useSetPoolEnabled,
   useUnassignPoolEntry,
 } from "@/lib/query/pool";
 import type { PoolEntry, PoolWire } from "@/types/pool";
@@ -67,28 +63,24 @@ export interface PoolRailProps {
 
 export function PoolRail({ appType, appName, onAddProvider }: PoolRailProps) {
   const { t } = useTranslation();
-  const { data: status } = usePoolStatus();
-  const enabled = status?.enabled ?? false;
-  const entries = usePoolEntries(enabled);
-  const forApp = usePoolProvidersForApp(appType, enabled);
-  const setEnabled = useSetPoolEnabled();
+  const entries = usePoolEntries();
+  const forApp = usePoolProvidersForApp(appType);
 
   // 漂移只来自"刚刚发生的写"：读路径今天不返回漂移（见 poolState.ts 的注释）。
   const [recent, setRecent] = useState<RecentOutcome[]>([]);
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
-  // 故意不按 enabled 传：关闭态那张卡要靠它说话（见 usePoolInventory 的注释）
+  // 计数总览一次写入都没有，所以右栏一挂载就问它，不必等任何前置条件
   const { data: inventory } = usePoolInventory();
 
   const view = useMemo(
     () =>
       deriveRailView({
-        enabled,
         entries: entries.data ?? [],
         assignments: forApp.data ?? [],
         driftedIds: driftedPoolIds(recent),
       }),
-    [enabled, entries.data, forApp.data, recent],
+    [entries.data, forApp.data, recent],
   );
 
   const assign = useAssignPoolEntry();
@@ -152,134 +144,75 @@ export function PoolRail({ appType, appName, onAddProvider }: PoolRailProps) {
           <h2 className="truncate text-sm font-semibold text-fg-1">
             {t("pool.title")}
           </h2>
-          {enabled && (
-            <p className="truncate text-xs text-fg-3">
-              {t("pool.assigningTo", { app: label })}
-            </p>
-          )}
+          <p className="truncate text-xs text-fg-3">
+            {t("pool.assigningTo", { app: label })}
+          </p>
         </div>
-        <HoverTip
-          content={enabled ? t("pool.disable") : t("pool.enable")}
-          side="bottom"
-        >
-          <Switch
-            checked={enabled}
-            disabled={setEnabled.isPending}
-            onCheckedChange={(next) => setEnabled.mutate(next)}
-            aria-label={enabled ? t("pool.disable") : t("pool.enable")}
-          />
-        </HoverTip>
+        {/* 顶上原来是一颗「禁用 provider 池」的开关。它、它背后那两条命令
+            （`pool_status` / `pool_set_enabled`）与五态里的 `off` 一起在
+            DEV-PLAN §11 D-9 里被划掉了：池没有"关着"的样子。 */}
       </header>
 
       {/* 「添加」只在池头发生（FR-7 / §4.6），而且**就是上游那颗按钮**：同一个
           `variant="solid"`、同一句 `t("provider.addProvider")`、点开同一个上游新增
-          对话框——开池前后用户看到的是同一个动作，只是从页头搬进了池头（页头那颗
-          因此让位，见 `App.tsx`）。我们不自造一颗"看起来像但功能小一号"的按钮。
+          对话框——`data-tour="add-provider"` 也跟着搬了过来，新手引导指的就是这颗。
+          我们不自造一颗"看起来像但功能小一号"的按钮。
 
           下面那条次级链接是唯一真正写 `pool_create_entry` 的入口：先攒进池、暂不
           指派。它必须留着一个界面调用点——上游守卫
           `tests/lib/registeredCommands.test.ts` 把"注册了却没人调的命令"当缺陷（§5.4）。 */}
-      {enabled && (
-        <div className="flex shrink-0 flex-col gap-1.5">
-          {onAddProvider && (
-            <Button
-              variant="solid"
-              size="regular"
-              className="w-full justify-center gap-1"
-              onClick={onAddProvider}
-            >
-              <Plus aria-hidden className="h-4 w-4" />
-              {t("provider.addProvider")}
-            </Button>
-          )}
-          {adding ? (
-            <PoolAddForm
-              onCancel={() => setAdding(false)}
-              onCreated={() => {
-                setAdding(false);
-                void entries.refetch();
-              }}
-            />
-          ) : (
-            <button
-              type="button"
-              className="self-start text-xs text-fg-3 underline decoration-fg-3 decoration-dotted underline-offset-2"
-              onClick={() => setAdding(true)}
-            >
-              {t("pool.add")}
-            </button>
-          )}
-        </div>
-      )}
+      <div className="flex shrink-0 flex-col gap-1.5">
+        {onAddProvider && (
+          <Button
+            variant="solid"
+            size="regular"
+            className="w-full justify-center gap-1"
+            data-tour="add-provider"
+            onClick={onAddProvider}
+          >
+            <Plus aria-hidden className="h-4 w-4" />
+            {t("provider.addProvider")}
+          </Button>
+        )}
+        {adding ? (
+          <PoolAddForm
+            onCancel={() => setAdding(false)}
+            onCreated={() => {
+              setAdding(false);
+              void entries.refetch();
+            }}
+          />
+        ) : (
+          <button
+            type="button"
+            className="self-start text-xs text-fg-3 underline decoration-fg-3 decoration-dotted underline-offset-2"
+            onClick={() => setAdding(true)}
+          >
+            {t("pool.add")}
+          </button>
+        )}
+        {/* 收拢的常驻入口，只在**池里已经有条目**时挂出来：池还空着的时候空态卡片
+            自己就是那颗按钮，同一屏不该有两个入口。原版那边后来可能又添了几家，
+            所以有了条目以后这条也得一直够得着。 */}
+        {inventory &&
+          inventory.readableRows > 0 &&
+          (entries.data?.length ?? 0) > 0 && (
+          <button
+            type="button"
+            className="self-start text-xs text-fg-3 underline decoration-fg-3 decoration-dotted underline-offset-2"
+            onClick={() => setImporting(true)}
+          >
+            {t("pool.empty.importFromUpstream", {
+              count: inventory.readableRows,
+              defaultValue: `从 CC Switch 已有的 ${inventory.readableRows} 家里收拢…`,
+            })}
+          </button>
+        )}
+      </div>
 
-      {!enabled && (
-        <div className="rounded-lg border border-border px-3 py-3 text-xs text-fg-3">
-          <p className="text-sm font-medium text-fg-1">{t("pool.off.title")}</p>
-          <p className="mt-1">{t("pool.off.body")}</p>
-          {/* 首次运行的落地页（§4.13-C）：计数来自一条**不受开关挡、也不写任何字节**的
-              读命令，所以这句"检测到 N 家"在池还没启用、我们自己的表还没建起来时就能说。
-              点一下 = 启用 + 打开预览，两步都在用户手上，没有启动路径上的自动行为。 */}
-          {inventory && inventory.readableRows > 0 && (
-            <div className="mt-2 flex flex-col gap-1.5">
-              <p>
-                {t("pool.off.detected", {
-                  count: inventory.readableRows,
-                  defaultValue: `检测到 ${inventory.readableRows} 家原版填过的供应商`,
-                })}
-                {inventory.sameAddressGroups > 0 && (
-                  <span className="text-fg-4">
-                    {" · "}
-                    {t("pool.off.detectedGroups", {
-                      // count 决定复数形式（i18next 认的是 count，不是任意变量名），
-                      // groups 留给文案本身插值用——少传一个就会静默退回 defaultValue
-                      count: inventory.sameAddressGroups,
-                      groups: inventory.sameAddressGroups,
-                      defaultValue: `${inventory.sameAddressGroups} 组同地址（是不是同一家由你确认）`,
-                    })}
-                  </span>
-                )}
-              </p>
-              {inventory.officialRows > 0 && (
-                <p className="text-fg-4">
-                  {t("pool.off.officialSkipped", {
-                    count: inventory.officialRows,
-                    defaultValue: `已排除 ${inventory.officialRows} 张官方订阅卡（不入池）`,
-                  })}
-                </p>
-              )}
-              {inventory.unreadableRows > 0 && (
-                <p className="text-fg-4">
-                  {t("pool.off.unreadable", {
-                    count: inventory.unreadableRows,
-                    defaultValue: `另有 ${inventory.unreadableRows} 行我们的读取器还不认（不会猜）`,
-                  })}
-                </p>
-              )}
-              <Button
-                size="sm"
-                variant="solid"
-                className="w-full justify-center"
-                disabled={setEnabled.isPending}
-                onClick={() =>
-                  setEnabled.mutate(true, {
-                    onSuccess: () => setImporting(true),
-                  })
-                }
-              >
-                {t("pool.off.enableAndImport", {
-                  defaultValue: "启用并收拢…",
-                })}
-              </Button>
-            </div>
-          )}
-        </div>
-      )}
+      {entries.isPending && <p className="text-xs text-fg-3">{t("pool.loading")}</p>}
 
-      {enabled && entries.isPending && (
-        <p className="text-xs text-fg-3">{t("pool.loading")}</p>
-      )}
-
-      {enabled && (entries.isError || forApp.isError) && (
+      {(entries.isError || forApp.isError) && (
         <div className="text-xs text-fg-3">
           <p>{t("pool.error")}</p>
           <Button
@@ -295,25 +228,60 @@ export function PoolRail({ appType, appName, onAddProvider }: PoolRailProps) {
         </div>
       )}
 
-      {enabled && entries.data?.length === 0 && !entries.isPending && (
+      {entries.data?.length === 0 && !entries.isPending && (
         <div className="rounded-lg border border-dashed border-border px-3 py-3 text-xs text-fg-3">
-          <p className="text-sm font-medium text-fg-1">
-            {t("pool.empty.title")}
-          </p>
+          <p className="text-sm font-medium text-fg-1">{t("pool.empty.title")}</p>
           <p className="mt-1">{t("pool.empty.body")}</p>
-          {/* 空池有两条路：手工建一条，或者把原版填过的收拢进来。两个入口都给，
-              但都不自动动用户的数据——收拢永远是一次点出来的动作（FR-8）。 */}
+          {/* 第一次打开就说得出口的一句人话：池里还空着，但原版那边已经填过 N 家。
+              计数来自一条**一个字节都不写**的读命令，所以我们自己的表还不存在时
+              它也已经能说话。两个入口都给，但都不自动动用户的数据（FR-8）。 */}
           {inventory && inventory.readableRows > 0 && (
-            <button
-              type="button"
-              className="mt-2 block self-start text-xs text-fg-3 underline decoration-fg-3 decoration-dotted underline-offset-2"
-              onClick={() => setImporting(true)}
-            >
-              {t("pool.empty.importFromUpstream", {
-                count: inventory.readableRows,
-                defaultValue: `从 CC Switch 已有的 ${inventory.readableRows} 家里收拢…`,
-              })}
-            </button>
+            <div className="mt-2 flex flex-col gap-1.5">
+              <p>
+                {t("pool.empty.detected", {
+                  count: inventory.readableRows,
+                  defaultValue: `检测到 ${inventory.readableRows} 家原版填过的供应商`,
+                })}
+                {inventory.sameAddressGroups > 0 && (
+                  <span className="text-fg-4">
+                    {" · "}
+                    {t("pool.empty.detectedGroups", {
+                      // count 决定复数形式（i18next 认的是 count，不是任意变量名），
+                      // groups 留给文案本身插值用——少传一个就会静默退回 defaultValue
+                      count: inventory.sameAddressGroups,
+                      groups: inventory.sameAddressGroups,
+                      defaultValue: `${inventory.sameAddressGroups} 组同地址（是不是同一家由你确认）`,
+                    })}
+                  </span>
+                )}
+              </p>
+              {inventory.officialRows > 0 && (
+                <p className="text-fg-4">
+                  {t("pool.empty.officialSkipped", {
+                    count: inventory.officialRows,
+                    defaultValue: `已排除 ${inventory.officialRows} 张官方订阅卡（不入池）`,
+                  })}
+                </p>
+              )}
+              {inventory.unreadableRows > 0 && (
+                <p className="text-fg-4">
+                  {t("pool.empty.unreadable", {
+                    count: inventory.unreadableRows,
+                    defaultValue: `另有 ${inventory.unreadableRows} 行我们的读取器还不认（不会猜）`,
+                  })}
+                </p>
+              )}
+              <Button
+                size="sm"
+                variant="solid"
+                className="w-full justify-center"
+                onClick={() => setImporting(true)}
+              >
+                {t("pool.empty.importNow", {
+                  defaultValue: "收拢…",
+                })}
+              </Button>
+            </div>
           )}
           <p className="mt-2">{t("pool.empty.consolidatePending")}</p>
         </div>
@@ -327,28 +295,25 @@ export function PoolRail({ appType, appName, onAddProvider }: PoolRailProps) {
         }}
       />
 
-      {enabled &&
-        view.state !== "off" &&
-        entries.data &&
-        entries.data.length > 0 && (
-          <>
-            <p className="text-xs text-fg-3">{stateLine()}</p>
-            <ul className="flex flex-col gap-1.5">
-              {entries.data.map((entry) => (
-                <PoolRailRow
-                  key={entry.id}
-                  entry={entry}
-                  appType={appType}
-                  appName={label}
-                  assigned={view.assignedIds.has(entry.id)}
-                  drifted={view.driftedIds.has(entry.id)}
-                  pending={pending}
-                  onToggle={() => toggle(entry, view.assignedIds.has(entry.id))}
-                />
-              ))}
-            </ul>
-          </>
-        )}
+      {view.state !== "empty" && entries.data && entries.data.length > 0 && (
+        <>
+          <p className="text-xs text-fg-3">{stateLine()}</p>
+          <ul className="flex flex-col gap-1.5">
+            {entries.data.map((entry) => (
+              <PoolRailRow
+                key={entry.id}
+                entry={entry}
+                appType={appType}
+                appName={label}
+                assigned={view.assignedIds.has(entry.id)}
+                drifted={view.driftedIds.has(entry.id)}
+                pending={pending}
+                onToggle={() => toggle(entry, view.assignedIds.has(entry.id))}
+              />
+            ))}
+          </ul>
+        </>
+      )}
     </aside>
   );
 }

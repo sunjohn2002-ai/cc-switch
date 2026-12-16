@@ -4,8 +4,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const apiMocks = vi.hoisted(() => ({
-  status: vi.fn(),
-  setEnabled: vi.fn(),
   listEntries: vi.fn(),
   entryHolders: vi.fn(),
   providersForApp: vi.fn(),
@@ -23,7 +21,6 @@ const apiMocks = vi.hoisted(() => ({
 vi.mock("@/lib/api/pool", () => ({ poolApi: apiMocks }));
 
 import {
-  poolKeys,
   useAssignPoolEntry,
   useCreatePoolEntry,
   useDeletePoolEntry,
@@ -34,17 +31,18 @@ import {
   usePoolInventory,
   usePoolProvidersForApp,
   usePoolScan,
-  usePoolStatus,
-  useSetPoolEnabled,
   useUnassignPoolEntry,
   useUpdatePoolEntry,
 } from "@/lib/query/pool";
-import type { PoolStatus } from "@/types/pool";
 
 /**
- * 池数据层的三条规矩（DEV-PLAN §4.6 / §13.1）：
- * **关闭时不查**、**开关联动缓存**、**写完要失效**。
+ * 池数据层要守的三件事（DEV-PLAN §4.6 / §13.1）：**一挂载就查且参数对上**、
+ * **带 `active` 参数的那几条在界面没活着时不发**、**写完要失效**。
  * 六态报告怎么渲染是组件的事，这里只保证报告原样送到组件手上。
+ *
+ * 第一条以前叫"关闭时不查"：那一整套 kill switch（`usePoolStatus` /
+ * `useSetPoolEnabled` / `poolKeys.status`）随 DEV-PLAN §11 D-9 整块删了，
+ * 池没有"关着"这个状态，也就没有"关了不该发"的用例。
  */
 function setup() {
   const queryClient = new QueryClient({
@@ -56,38 +54,28 @@ function setup() {
   return { queryClient, wrapper };
 }
 
-const OFF_STATUS: PoolStatus = {
-  enabled: false,
-  schemaInstalled: null,
-  upstreamSchemaVersion: 31,
-};
-
-describe("池查询的开关闸门", () => {
+describe("池查询怎么发出去", () => {
   beforeEach(() => {
     Object.values(apiMocks).forEach((fn) => fn.mockReset());
   });
 
-  it("kill switch 关闭时一个池查询都不发", async () => {
+  it("还挂着但 active=false 的判定查询不会偷跑", async () => {
     const { wrapper } = setup();
-    renderHook(() => usePoolEntries(false), { wrapper });
-    renderHook(() => usePoolProvidersForApp("claude", false), { wrapper });
     renderHook(() => usePoolDecide("claude", "anthropic", false), { wrapper });
 
-    // 给 React 一帧时间；若闸门漏了，这里就会看见调用
+    // 给 React 一帧时间；若 active 那道闸漏了，这里就会看见调用
     await Promise.resolve();
-    expect(apiMocks.listEntries).not.toHaveBeenCalled();
-    expect(apiMocks.providersForApp).not.toHaveBeenCalled();
     expect(apiMocks.decide).not.toHaveBeenCalled();
   });
 
-  it("打开后才查，参数就是 appType / (appType, wire)", async () => {
+  it("一挂载就查，参数就是 appType / (appType, wire)", async () => {
     const { wrapper } = setup();
     apiMocks.listEntries.mockResolvedValue([]);
     apiMocks.providersForApp.mockResolvedValue([]);
     apiMocks.decide.mockResolvedValue({ outcome: "direct", canAssign: true });
 
-    renderHook(() => usePoolEntries(true), { wrapper });
-    renderHook(() => usePoolProvidersForApp("claude", true), { wrapper });
+    renderHook(() => usePoolEntries(), { wrapper });
+    renderHook(() => usePoolProvidersForApp("claude"), { wrapper });
     const decide = renderHook(() => usePoolDecide("codex", "anthropic"), {
       wrapper,
     });
@@ -128,33 +116,15 @@ describe("池写命令的缓存联动", () => {
     Object.values(apiMocks).forEach((fn) => fn.mockReset());
   });
 
-  it("开关的返回值直接写回 status 缓存，不再多跑一次读", async () => {
-    const { queryClient, wrapper } = setup();
-    apiMocks.setEnabled.mockResolvedValue({
-      ...OFF_STATUS,
-      enabled: true,
-      schemaInstalled: 1,
-    });
-
-    const hook = renderHook(() => useSetPoolEnabled(), { wrapper });
-    await hook.result.current.mutateAsync(true);
-
-    expect(queryClient.getQueryData(poolKeys.status())).toMatchObject({
-      enabled: true,
-      schemaInstalled: 1,
-    });
-    expect(apiMocks.status).not.toHaveBeenCalled();
-  });
-
   it("编辑条目后，条目列表与各 agent 的投影状态一起被刷", async () => {
     const { wrapper } = setup();
     apiMocks.providersForApp.mockResolvedValue([]);
     apiMocks.listEntries.mockResolvedValue([]);
 
-    const list = renderHook(() => usePoolProvidersForApp("claude", true), {
+    const list = renderHook(() => usePoolProvidersForApp("claude"), {
       wrapper,
     });
-    const entries = renderHook(() => usePoolEntries(true), { wrapper });
+    const entries = renderHook(() => usePoolEntries(), { wrapper });
     await waitFor(() => expect(list.result.current.isSuccess).toBe(true));
     await waitFor(() => expect(entries.result.current.isSuccess).toBe(true));
 
@@ -179,10 +149,10 @@ describe("池写命令的缓存联动", () => {
     apiMocks.providersForApp.mockResolvedValue([]);
     apiMocks.entryHolders.mockResolvedValue(["claude"]);
 
-    const list = renderHook(() => usePoolProvidersForApp("claude", true), {
+    const list = renderHook(() => usePoolProvidersForApp("claude"), {
       wrapper,
     });
-    const holders = renderHook(() => usePoolHolders("pool-demo", true), {
+    const holders = renderHook(() => usePoolHolders("pool-demo"), {
       wrapper,
     });
     await waitFor(() => expect(list.result.current.isSuccess).toBe(true));
@@ -210,22 +180,11 @@ describe("其余四个 hook", () => {
     Object.values(apiMocks).forEach((fn) => fn.mockReset());
   });
 
-  it("status 读一次就够，不轮询", async () => {
-    const { wrapper } = setup();
-    apiMocks.status.mockResolvedValue(OFF_STATUS);
-
-    const hook = renderHook(() => usePoolStatus(), { wrapper });
-    await waitFor(() => expect(hook.result.current.isSuccess).toBe(true));
-
-    expect(apiMocks.status).toHaveBeenCalledTimes(1);
-    expect(hook.result.current.data?.enabled).toBe(false);
-  });
-
   it("新建条目只入池，并刷条目列表", async () => {
     const { wrapper } = setup();
     apiMocks.listEntries.mockResolvedValue([]);
 
-    const entries = renderHook(() => usePoolEntries(true), { wrapper });
+    const entries = renderHook(() => usePoolEntries(), { wrapper });
     await waitFor(() => expect(entries.result.current.isSuccess).toBe(true));
 
     apiMocks.createEntry.mockResolvedValue({ id: "pool-new", name: "Demo" });
@@ -268,10 +227,10 @@ describe("其余四个 hook", () => {
     apiMocks.providersForApp.mockResolvedValue([]);
     apiMocks.entryHolders.mockResolvedValue(["claude"]);
 
-    const list = renderHook(() => usePoolProvidersForApp("claude", true), {
+    const list = renderHook(() => usePoolProvidersForApp("claude"), {
       wrapper,
     });
-    const holders = renderHook(() => usePoolHolders("pool-demo", true), {
+    const holders = renderHook(() => usePoolHolders("pool-demo"), {
       wrapper,
     });
     await waitFor(() => expect(list.result.current.isSuccess).toBe(true));
@@ -295,11 +254,11 @@ describe("其余四个 hook", () => {
   });
 
   /**
-   * 首次运行那张卡的数据来源（AC-18.1）。它**故意不跟 kill switch 联动**：
-   * 池还关着的时候就要能问"这台机器上有几家原版填过的供应商"，否则那个
-   * "启用并收拢"的按钮没有话可说。这条测试钉的就是别哪天顺手把它改成 `enabled` 挡掉。
+   * 空态那句"检测到 N 家"的数据来源（AC-18.1）。这条读命令**一个字节都不写**，
+   * 所以我们自己的表还没立起来时它也已经能说话；候选清单不一样——它要读
+   * `provider_pool.source_key`，也正因为这样它只在对话框真的打开时才发。
    */
-  it("池关着也能读到存量计数，而候选清单要等池打开", async () => {
+  it("计数一挂载就能读到，候选清单要等对话框打开", async () => {
     apiMocks.inventory.mockResolvedValue({
       onboardedAt: null,
       totalRows: 9,
@@ -311,12 +270,14 @@ describe("其余四个 hook", () => {
       perApp: [],
     });
 
-    const off = renderHook(() => usePoolInventory(), { wrapper: setup().wrapper });
-    await waitFor(() => expect(off.result.current.isSuccess).toBe(true));
-    expect(off.result.current.data?.readableRows).toBe(4);
+    const count = renderHook(() => usePoolInventory(), {
+      wrapper: setup().wrapper,
+    });
+    await waitFor(() => expect(count.result.current.isSuccess).toBe(true));
+    expect(count.result.current.data?.readableRows).toBe(4);
     expect(apiMocks.inventory).toHaveBeenCalledTimes(1);
 
-    // 候选清单受写闸门挡：没启用之前组件压根不会调它（enabled=false）
+    // 对话框没打开（active=false）时候选清单一次都不发：它会写那把 Key 指纹的盐
     const scan = renderHook(() => usePoolScan(false), { wrapper: setup().wrapper });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(apiMocks.scanProviders).not.toHaveBeenCalled();

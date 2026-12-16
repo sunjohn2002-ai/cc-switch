@@ -107,9 +107,13 @@ AC-8.1  Given 库中存在同一 URL+Key 在 3 个 agent 下的 3 行 providers
         When   运行收拢向导
         Then   默认全不勾选；用户只勾其中 2 行 → 生成 1 池条目 + 2 指派，未勾选行原样保留
 
-AC-10.1 Given 任意时刻 pool 功能被关闭（kill switch）
-        When   启动应用
-        Then   providers 表仍是完整可用状态，19 个 editor 与切换功能行为与今天一致
+AC-10.1 【2026-12-16 作废 · 见 §11 D-9】这条的前提是"池可以被关掉"。人定了池常驻，
+        开关与它背后的两条命令（`pool_status` / `pool_set_enabled`）已整块删除。
+        取代它的三条判据，条条可测：① 没被点的动作不写——启动路径零自动行为（§13.5）；
+        ② 只写我们自己的两张表与三个带命名空间的 settings 键，`providers` 行永不被我们
+        直接改（收拢是拷贝，§4.11 规矩 1）；③ 生效文件永远走 I-3 那一个出口。
+        "19 个 editor 与切换行为不变"仍然要成立，但证明它的是上游自己的测试套件与
+        AC-19.1 / AC-19.2 的同形断言，不再是一颗开关。
 
 AC-11.1 Given P 已指派给 A（P 是 A 的当前项）、B（P 不是 B 的当前项）、C（C 的投影行已漂移）
         When   在池中把 P.apiKey 由 K 改为 K' 并保存（一次 Save）
@@ -156,10 +160,10 @@ AC-15.1 Given 外来 cc-switch.db 的 user_version 高于本程序的 SCHEMA_VER
 
 AC-18.1 Given 一台装着原版的机器：claude 2 行 + codex 1 行 + gemini 1 行同 URL 同 Key，
         │     另有 1 行同域不同协议，另有 3 张官方种子/订阅卡
-        When   首次启动 fork（池未启用、我们的表还不存在）
-        Then   关闭态的右栏说明板就报"4 家供应商 · 1 组疑似重复"，官方那 3 张被扣掉且不计数
-        And    这一次读取不写任何字节（无建表、无 settings 写入、无备份）
-        When   用户点［启用并收拢］
+        When   首次启动 fork（池常驻，我们的表还不存在）
+        Then   右栏空态就说得出"4 家供应商 · 1 组疑似重复"，官方那 3 张被扣掉且不计数
+        And    这一次读取不写任何字节（`pool_inventory` 不建表、不写 settings、不备份）
+        When   用户点［收拢…］（D-9 之后没有"启用"那一步可点）
         Then   先 create_db_backup，再进预览；确认后才建 provider_pool 行
         And    那 3 行合并成 1 条池条目（headers 来自 claude 行、reasoningEffort 来自 codex 行、备用地址来自 provider_endpoints）
         And    providers 全部行前后逐字节不变；再点一次"重新扫描"不产生第二批（幂等）
@@ -187,10 +191,10 @@ AC-19.2 Given 一个累加式 agent（AppSpec.additive = true）
 
 | ID | 要求 | 判据 |
 | ----- | ------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| NFR-1 | 上游可合并性 | 自有代码 ≥90% 落在新增文件；触碰上游文件 ≤6 个且均为加性（M1 出口核算；原 ≤5，挂右栏那天按本节第 7 条的书面流程提到 ≤6） |
+| NFR-1 | 上游可合并性 | 自有代码 ≥90% 落在新增文件；触碰上游文件 ≤7 个且均为加性（M1 出口核算；原 ≤5 → 挂右栏那天 ≤6 → 2026-12-16"添加供应商"从页头搬进池头、要改一条上游集成测试的点击坐标，按本节第 8 条的同一套书面流程提到 ≤7） |
 | NFR-2 | 崩溃安全 | 指派/撤销必须复用既有 live 写锁与写前意图日志，不自造写路径 |
 | NFR-3 | 投影幂等 | `project()` 同一输入重复执行产生字节级相同的 `providers` 集合（属性测试） |
-| NFR-4 | 可回滚 | kill switch 关闭后系统行为等于未部署本功能（AC-10.1） |
+| NFR-4 | 可回滚 | 【2026-12-16 由 D-9 改写】不再有"关掉等于没部署"。回滚 = 换回上游版本：我们的两张表与三个带命名空间的 settings 键都是加性的，删掉应用不在用户配置里留半成品。写侧那半条判据不变——**没被点就不写**、**只写自己的表**，加上 NFR-6 的字节级备份 |
 | NFR-5 | 交互时延 | 指派/撤销为纯本地操作（不含网络），目标 P95 < 300 ms；超出即视为缺陷 |
 | NFR-6 | 零数据丢失 | 升级后既有配置可逐字节回退（既有 `create_db_backup`） |
 | NFR-7 | 测试可隔离 | 全部集成测试在临时 HOME 下运行，不读写 `~/.cc-switch/` |
@@ -225,7 +229,7 @@ The five Given/When/Then scenarios above (AC-2.1, AC-4.1, AC-6.1, AC-8.1, AC-10.
 | I-6 | 自有代码 ≥90% 落在新增文件 | M1 出口按 LOC 核算 |
 | I-7 | 删除池条目不得级联影响任何 agent 的既有 live 配置 | 集成测试：删池后客户端文件字节不变 |
 | I-8 | 前端 `APP_SPECS` 与后端 `AppType::spec()` 一致性测试必须为绿 | 复用上游既有 `frontend_parity_tests.rs` + `tests/config/appSpecs.json` |
-| I-9 | Pool 关闭 / 数据损坏时，既有配置仍可正常切换 | AC-10.1 |
+| I-9 | 我们的库读不出来时（数据损坏 / 被外来整库镜像覆盖，§13.17），既有配置仍可正常切换 | AC-10.1 作废后改由这条承担：读不到我们的表 ≠ 动过用户的表 |
 
 **English**
 
@@ -269,6 +273,7 @@ src-tauri/src/commands/pool.rs  Tauri 命令
 5. **`ProviderCardActions.tsx` 隐藏池条目的 Delete**（FR-13）：实测该文件窗口内改动 **0/800**（全历史 14 次），是全仓库最冷的高价值触点；对比 `presentation.ts` 12/800、`ProviderCard.tsx` 29/800，选它冲突面最小。上游把 Delete 放在这个文件的 `⋯` 菜单里（[ProviderCardActions.tsx:229-240](../src/components/providers/ProviderCardActions.tsx#L229-L240)），且它已支持 `deleteDisabledReason`（禁用 + 理由）——我们选择**整行不渲染**，因为要求是"中栏不得出现删除标记"，而不是"出现但灰着"；指路信息由行上的 `◈ pool · N agents` 徽章承担
 6. **`tests/config/localeParity.test.ts` 得认识我们自有的 bundle**（T-34 带出来的，**今天已用**）：上游那条检查把整个 `src/` 递归扫一遍，要求"代码里每一个字面量 `t("a.b")` 都在 `en.json` 里有定义"。右栏的 38 个键住在 `src/i18n/pool/en.json`，按现状就会被报成"缺文案"。改法只有一处：给这条检查的 `exists()` 补一支"也查我们那份 bundle"（+13 行，纯加性）。**刻意没把我们的键并进 `reference`**——`reference` 同时喂着上面那组"每个英文键都必须在其余七份里存在"的用例，把 `pool.*` 塞进去等于要求另外七语去翻译一份它们根本不发的 bundle，一条加性改动会立刻炸出 7×38 条红；我们自己那份 bundle 的 en/zh 对齐由 `tests/components/pool/poolBundle.test.ts` 盯。另一条路（把键写进上游 `en.json`）否决：那要动的是八份 locale 文件本身，I-5 直接作废，还要搭进 7 份机翻
 7. **`tests/msw/handlers.ts` 得回答我们自己的命令**（T-31 带出来的，**今天已用**）：上游的 `tests/setupTests.ts` 把"没有 handler 的 Tauri 命令"直接判失败——这是条好守卫（组件悄悄走了错误分支比报错更糟），所以我们每问一次后端，假后端就得有一条相应对策。右栏在每个 agent 页读一次 `pool_status`，于是 24 条 App 集成用例一起红。加进去的是 11 条 `pool_*` 的**惰性默认答案**（状态=未启用、列表=空）——正是真实安装"没人开过这个功能"时的样子，所以已有断言看见的界面与昨天一致。错误信息本身就是上游写的"add one to tests/msw/handlers.ts"，我们用的是它留的那个口子
+8. **上游的一条集成测试点的是"那颗按钮在页头"这件事**（2026-12-16，**已用**）：`tests/integration/App.test.tsx` 有一条用例证明 Qoder 用的是通用页头 + 共用新增对话框，它的点法是 `within(document.querySelector("#content-area header")).getByRole("button", {name: /添加供应商/})`。我们把那颗按钮搬进右栏池头（§4.6）时它还活着——因为池默认关着，页头那颗就还在；池常驻（D-9）以后那个条件恒假，这条测试**真的红了**（不是疑似，报错原文是 `Unable to find an element with the role "button"`）。三个选择里人挑了"按钮留在池头"，于是这条测试改成去池头点（`[data-pool-rail]`），代价是一格受控触点：**NFR-1 由 ≤6 提到 ≤7**，理由就是这一条。教训比这一格值钱：**搬一颗按钮的位置，在这个仓库里等于改一条上游测试**，写文案的那天没人记下这件事——所以从现在起，凡"把上游的东西换个地方摆"的改动，落笔时就要问"上游有没有测试钉着这个位置"。
 
 **第 6、7 两条把 NFR-1 从 ≤5 顶到了 ≤6，这是一次显式的规约变更，按本节自己定的规矩走**：多出来的两格都是**上游测试与测试替身**（一份 parity 检查、一份 MSW 假后端），**没有一行运行时代码多碰**，两处 diff 共 ~45 行、纯加性、合并冲突面接近零（这两个文件上游改的时候通常是在末尾追加）。要否决这条变更也很容易：把 `TOUCH_BUDGET` 改回 5，守卫立刻把这两处 diff 报成违规——那时该改的是实现（比如让右栏别在关着的时候问后端），不是这条注释。数字仍然每天算给你看，这是它和"超了就当没超"的全部区别
 
@@ -398,7 +403,7 @@ struct DeleteReport { removed: PoolEntryId, outcomes: Vec<ApplyOutcome> }
 - 折叠态 56px 图标列，展开态 320–400px；状态存 `settings`，不进 localStorage。折叠后仍显示条目数、`＋ Add`、以及按当前 agent 汇总的 `✓` 已分派 / `＋` 可分派 / `!` 漂移
 - 指派上下文 = 左栏当前 agent；rail 顶部显示 `Assigning to: <agent> · <mode>`
 - 拖拽复用现有 `@dnd-kit`
-- 关键状态：空态（含 `Consolidate existing…`）/ 全部已分派 / 部分分派 / DRIFT（两出口：Absorb into override 或 Discard local edit，不猜意图）/ Pool 关闭 —— 五态各有文案
+- 关键状态：空态（含"检测到 N 家原版填过的供应商 · M 组同地址 →［收拢…］"）/ 全部已分派 / 部分分派 / DRIFT（两出口：Absorb into override 或 Discard local edit，不猜意图）—— **四态**各有文案，且每种语言里两两不同（§13.14 那条守卫）。原先的第五态 `Pool 关闭` 随开关一起删了（D-9）
 - 例外入口降级：`Add agent-local entry (not pooled)…` 只作为中栏底部的次级链接存在。**v0.1 中栏那个「＋ 添加供应商」二分按钮取消** —— 添加只在池头发生，"入不入池"这个分支就不再存在
 - 破坏性确认：FR-5 的扇出确认必须显示**具体 agent 名清单**，不接受"确定吗"式泛化文案；收回对话框默认勾选且灰显 `Credential kept in pool — no key is deleted`
 - **指派与收回是符号，且符号只出现在固定槽位（FR-12）**：每个池行右端恒有一枚**动作槽**，语义由 rail 顶部的指派上下文决定 —— 未指派给当前 agent 显示 `⊕`（点一下即指派，无对话框），已指派显示 `⊖`（点一下即收回）。**位置不变、语义翻转**。中栏补集行右端是同一枚 `⊕`，旁边带判定徽章；已指派卡片用 `⊖` 取代文字按钮。
@@ -420,7 +425,7 @@ struct DeleteReport { removed: PoolEntryId, outcomes: Vec<ApplyOutcome> }
   - 为什么不进 `ProviderList.tsx`：近 800 次提交内 `App.tsx` 27 次、`ProviderList.tsx` 14 次、`AddProviderDialog.tsx` 10 次 —— 中栏卡片是高频演化区，把补集逻辑塞进去等于把"计数条"挂到冲突面上；而包一层只增加已有的受控触点（T-31 已经改 `App.tsx`，不新增上游文件）
     - **测量方法（写死在此，避免下一次自己踩）**：`BASE=$(git rev-list --max-count=800 HEAD | tail -1)`，再 `git rev-list --count $BASE..HEAD -- <path>`。窗口随上游新提交滑动，所以这些数会 ±1 动。反例：`git log --oneline -800 -- <path>` 的 `-800` 限制的是**输出条数**而不是窗口，用它测出来的是"该文件全历史被改次数（上限 800）"——本仓库会给出 `App.tsx 307 / ProviderList.tsx 92`，比真值大一个数量级；本文档 2026-12-14 复核时就是这样错了一次，改回窗口法
   - 代价与边界：包一层意味着补集区块的灰显行由我们自绘（不与上游卡片同构），因此补集行**只承载"指派"这一个动作**，不复制配额页脚、故障转移徽标等上游卡片细节 —— 那些只在真卡片（已指派项）上出现，由上游自己维护
-  - kill switch 关闭时该包装层直接渲染 `<ProviderList>`，不插入任何 DOM（NFR-4 / AC-10.1）
+  - 这一层**总是**插入（D-9：池没有关闭态）。以前它挡在 `if (!enabled) return <>{children}</>` 后面，为的是 AC-10.1"没开就等于没部署"；现在钉的是另一半——包层不许把上游那列包住或替换掉，`ProviderList` 原样在包里
 
 ### 4.7 安全规格
 
@@ -460,7 +465,7 @@ struct DeleteReport { removed: PoolEntryId, outcomes: Vec<ApplyOutcome> }
 | 属性 | NFR-3 投影幂等：随机 pool/assignment 重放两次比对 | quickcheck 风格属性测试 |
 | 集成 | 指派→`sync_current_to_live`→临时 HOME 下客户端文件断言；I-7 删池字节不变 | Rust + 临时 HOME（NFR-7） |
 | 契约 | I-8 AppSpec 前后端一致 | 复用 `frontend_parity_tests.rs` + 重新生成 `tests/config/appSpecs.json` |
-| 前端 | rail 五态、三档指派（含纯键盘路径与 `⊕/⊖` 动作槽）、拖放合法性、扇出结局呈现与收回确认 | vitest + Testing Library + msw |
+| 前端 | rail 四态、三档指派（含纯键盘路径与 `⊕/⊖` 动作槽）、拖放合法性、扇出结局呈现与收回确认 | vitest + Testing Library + msw |
 | 守卫 | I-4 / I-5（locale 零 diff、schema 梯零 diff） | 自有 CI job |
 | 手工 | AC-2.1 / 4.1 / 6.1 / 8.1 / 10.1 / **11.1 / 11.2** | 真机清单，M 出口逐条签核 |
 
@@ -507,7 +512,7 @@ Collapsed 56px icon column / expanded 320–400px, persisted in `settings`; coll
 
 **4.7 Safety — T-03 resolved, and it overturns the original assumption.** The blast-radius confirm lists names and counts. The export path is `export_config_to_file` → `db.export_sql()` → `export_sql_string()` → `dump_sql(&snapshot, &[])`: a **full SQL dump with zero redaction** ([backup.rs:201-221](../src-tauri/src/database/backup.rs)); its only protection today is the `0600` file mode from `atomic_write_private` (tested by `export_sql_sets_private_0600_permissions`) — it protects the file mode, not the contents. Sync and backup carry keys too: WebDAV and S3 share `build_local_snapshot` ([sync_protocol.rs:384-394](../src-tauri/src/services/sync_protocol.rs)) → `export_sql_string_for_sync()` → `dump_sql(_, SYNC_SKIP_TABLES)`, and that skip list covers only seven local-state tables (logs / health / rollups / dedup, [backup.rs:145-153](../src-tauri/src/database/backup.rs)) — `providers` and `settings` are inside the sync payload; `create_db_backup` copies the `.db` file outright. **Not redacting sync is correct design**: without credentials a new device cannot restore, which is the whole point of those paths. Therefore (a) keep `provider_pool` / `provider_assignment` **inside** the sync scope — cross-device vendor sync is the requirement; (b) FR-9 **extends `dump_sql`'s existing `skip_tables` mechanism to value-level substitution** (rewrite `api_key` to a placeholder in the in-memory snapshot) rather than building a second export path, which may shrink T-42 below 2d; (c) encryption is existing but **optional** — `encrypt_artifact_for_upload` uploads **in plaintext when `settings.encryption_key` is empty** ([sync_protocol.rs:161-173](../src-tauri/src/services/sync_protocol.rs)). That is upstream's status quo, not something this feature introduces, but the Pool concentrates credentials, so enabling the Pool with an empty `encryption_key` must prompt the user to set a sync encryption key first. Precedent: `UniversalProvider.apiKey` already leaves via the sync path inside the `settings` blob today — pooling is not the first instance, only a larger one. Fixtures use hand-written fake keys, never data pulled from `~/.cc-switch/cc-switch.db`.
 
-**4.8 Migration & rollback** — kill switch `settings.pool_enabled`; first launch creates tables **disabled**, no silent enablement; rollback is switch-off plus dropping two tables, and since `providers` was never re-shaped there is no reverse migration; retire `UniversalProvider` in strict order (Pool passes AC → remove its entry at `AddProviderDialog.tsx:672` → keep its data and struct for at least one major version); consolidation is a separate opt-in wizard, mirroring upstream's existing `import_*_providers_from_live` reverse-import pattern.
+**4.8 Migration & rollback** — no kill switch (D-9, 2026-12-16: the pool is the product, there is no "off" state to roll back to); nothing runs on the startup path, and our two tables appear the first time any `pool_*` command actually needs them — reads included, since the rail queries them the moment it mounts; rollback is dropping two tables plus three namespaced `settings` keys, and since `providers` was never re-shaped there is no reverse migration; retire `UniversalProvider` in strict order (Pool passes AC → remove its entry at `AddProviderDialog.tsx:672` → keep its data and struct for at least one major version); consolidation is a separate opt-in wizard, mirroring upstream's existing `import_*_providers_from_live` reverse-import pattern.
 
 **4.10 Edit propagation (fan-out)** — the requirement is "when a pooled entry is edited, every agent that already holds it must get the update in real time", and **"real time" has to be split into three layers or the promise cannot be kept**. **L1, the DB projection**: every assigned `providers` row takes the new key/URL/protocol in the same transaction, for *all* assigned agents — guaranteed. **L2, the local config file**: rewritten through the existing `sync_current_to_live` under the existing write lock, but **only for agents whose current provider this entry is** — also guaranteed, within the same save. **L3, the running process**: whether the agent app re-reads its config is the agent's own behaviour — **not ours to guarantee**; we mark `◐ relaunch pending` and never say "applied".
 
@@ -639,7 +644,7 @@ pool_scan_external(path)   -> Vec<ReadRow>    // S3，依赖 D-5
 
 **漂移指纹改挂 Projection**：`projected_hash = sha256(canonical_json(Projection::of(row)))`。§4.3 第 3 条的要求不变（指纹要恰好覆盖"我们会覆盖的那些字段"），但实现换底座——"我们拥有哪些键"的定义权在 `live::floor.rs`，把它请进来，指纹就和所有权同一个定义，不再是我们自己猜的一份字段清单。
 
-**统一 ≠ 最小公分母**：池编辑器一份，编辑 IR；已知的 per-agent 差异走 `override_json`（模型档位那一类）；不认识的键走上游已有的原生键编辑器（`*ConfigEditor` 那一族）作第三级逃生口。**IR 不落地成第三种文件格式**：它只活在我们自己的表里，`providers.settings_config` 仍是那一族的方言原文——非池条目、上游的 UI、AC-10.1 的"关掉就等于没部署"因此全都不变。
+**统一 ≠ 最小公分母**：池编辑器一份，编辑 IR；已知的 per-agent 差异走 `override_json`（模型档位那一类）；不认识的键走上游已有的原生键编辑器（`*ConfigEditor` 那一族）作第三级逃生口。**IR 不落地成第三种文件格式**：它只活在我们自己的表里，`providers.settings_config` 仍是那一族的方言原文——非池条目与上游的 UI 因此全都不变（原先这里还挂着一句"AC-10.1 的关掉就等于没部署"，那条已随开关作废，见 D-9）。
 
 **落地顺序（不搞大爆炸）**：
 
@@ -688,8 +693,8 @@ pool_scan_external(path)   -> Vec<ReadRow>    // S3，依赖 D-5
 
 §13.5 那条"建表不在启动路径上"要保住，所以不新增 `setup` 钩子、`lib.rs` 一行不加：
 
-1. 新增一条**不受 kill switch 挡的只读计数**命令 `pool_inventory`：只回"每家多少行、几组疑似重复、扣掉几个官方卡"，**不含任何 Key / URL 明文**。理由与 `pool_status` 不受挡同一条：**开关要画得出来，就得先有东西可问**。
-2. 右栏**关闭态那块说明板**就是首次运行的落地页：`检测到 N 家原版供应商 · M 组疑似重复 →［启用并收拢］`。一次点击 = `pool_set_enabled(true)` + `pool_scan_providers()` → 预览。
+1. 新增一条**一个字节都不写**的只读计数命令 `pool_inventory`：只回"每家多少行、几组疑似重复、扣掉几个官方卡"，**不含任何 Key / URL 明文**。写下时它"不受 kill switch 挡"的理由随开关一起没了（D-9），留下来的理由是更硬的那条：**它是我们自己的表还不存在时也成立的唯一一条读命令**，所以右栏第一次挂载就能问它。
+2. 右栏**空态那张卡**就是首次运行的落地页：`检测到 N 家原版供应商 · M 组同地址 →［收拢…］`。点一下 = `pool_scan_providers()` → 预览（D-9 之前这里是两步：先 `pool_set_enabled(true)` 再扫）。池里已经有条目以后，收拢的入口降级成池头那条常驻次级链接——原版那边后来可能又添了几家。
 3. 幂等标记写 `settings` 自有命名空间的 `pool.onboarded_at`（落地时的真名，与 `pool_enabled` / `pool.key_salt` 同一族；不占上游梯子）。两点与写下时想的不一样，就地记：**它是 UPSERT 覆盖，所以读作"最近一次收拢于"而不是"首次"**（要的是"这台机器见过存量"这个事实，不是首次时刻）；而且它**写进库、也随 `pool_inventory` 回给前端，但界面今天不据它决定任何东西**——首次运行那张卡判的是"当下还有没有可读的行"（`readableRows > 0`），所以收拢完又新填了几家，卡片会再出现。幂等不靠这个标记，靠 `provider_pool.source_key`：重复收拢只补差额。
 4. 写之前 `create_db_backup`（FR-8）；**只建 `provider_pool` 行，`providers` 一行都不动**（§4.11 规矩 1）。
 
@@ -731,7 +736,7 @@ pool_scan_external(path)   -> Vec<ReadRow>    // S3，依赖 D-5
 | T-01 | 建 `downstream/` 骨架与本文件族入库 | — | 新增 | S | 0.5d | 文件存在，上游文件零 diff |
 | T-02 | 自有 CI：I-4/I-5 守卫 + `typecheck`/`test:unit`/`knip`/`cargo test` | — | 新增 | S | 1d | 故意改一个 locale 文件 → CI 红 |
 | T-03 | 核实 T-1：三条同步/导出路径是否脱敏 | — | 读码 | S | 0.5d | 结论回填 §4.7，附证据行号 |
-| T-04 | kill switch `pool_enabled` 贯穿读写两端 | — | 新增 | S | 1d | AC-10.1 通过 |
+| ~~T-04~~ | ~~kill switch `pool_enabled` 贯穿读写两端~~ **作废（D-9，2026-12-16）**：落地过、也真跑通过 AC-10.1，然后人决定池不该有关闭态；删掉的是 settings 键 + 2 条命令 + 1 个开关 + 五态里的 `off` | — | 新增 | S | 1d | 由"没被点就不写 + 只写自己的表 + 生效文件只走 I-3"三条接手 |
 | **M1** | **P0 数据层** | | | | | |
 | T-10 | `downstream_schema.rs` 建两张表 + 自有版本键 | T-04 | 新增 | S | 1d | 二次启动幂等；不触发上游迁移梯 |
 | T-11 | `pool` DAO 全套 CRUD | T-10 | 新增 | M | 2d | 单测覆盖 CRUD + 约束 |
@@ -746,7 +751,7 @@ pool_scan_external(path)   -> Vec<ReadRow>    // S3，依赖 D-5
 | T-23 | 协议不匹配挂路由 | T-21 | 新增 | M | 2.5d | AC-4.1 + Routed 路径真机通 |
 | **T-24** | **编辑扇出：L1 同事务 + L2 逐 agent 写 + 四态结局 + `pool_retry_apply`** | T-21,T-22 | 新增 | L | 3d | **AC-11.1 / AC-11.2**；漂移项字节不变；失败项不回滚成功项 |
 | **M3** | **P2 右栏 UI**（受 D-1 门） | | | | | |
-| T-30 | `ProviderPoolRail` 骨架 + 五态 | T-21 | 新增 | M | 2d | 五态截图入 PR |
+| T-30 | `ProviderPoolRail` 骨架 + 四态（原五态，`off` 随 D-9 删） | T-21 | 新增 | M | 2d | 四态截图入 PR（§13.14 那五张里有一张拍出的缺陷仍然算数） |
 | T-31 | `App.tsx` 挂载 rail 与 `PoolAssignedView`（受控触点 2） | T-30,T-35 | **改1处** | S | 0.5d | 折叠态不遮挡现有布局；Pool 关闭时零插入 DOM |
 | T-32 | 指派三档（chip 开关 / 拾取-点选 / 拖放）＋ **`⊕/⊖` 固定动作槽** ＋ agent 弹层 | T-30 | 新增 | L | 3d | 三档均可纯键盘完成；动作槽不依赖 hover 可见；非法目标显示理由码 |
 | **T-36** | **扇出呈现：保存预览 / 逐 agent 结局 / 行内 `↻`** | T-24,T-30 | 新增 | M | 1.5d | `Save · ⌁ apply to N` 与实际结局一致；`⌁+◌+⚠+✗` 之和 = 指派数 |
@@ -787,7 +792,7 @@ pool_scan_external(path)   -> Vec<ReadRow>    // S3，依赖 D-5
 
 Estimates are **rough human-days excluding review and upstream-sync overhead**; S/M/L/XL are relative sizes. The "layer" column is what reviewers read first — it marks whether a task touches an upstream-tracked file at all.
 
-M0 lays the guardrails before any feature code: CI guards for I-4/I-5 (T-02 must go red when someone edits a locale file), the T-1 verification of redaction on the sync/export paths (T-03), and the kill switch threaded through both read and write (T-04 → AC-10.1). M1 is the pure-function core — schema (idempotent on second launch), DAOs, `decide()` with all five reason codes covered, `project()` with the I-2 property test, drift fingerprinting, and a temporary-HOME integration harness (NFR-7). M2 exposes fourteen commands, wires assignment through `sync_current_to_live` under the I-3 assertion, and lands the edit fan-out (T-24) so a single Save updates every assigned row and reports per-agent outcomes. M3 (gated on D-1) builds the rail, wraps the agent page in `PoolAssignedView` (count strip plus greyed complement, with `ProviderList.tsx` left byte-identical), adds the three assignment tiers with the `⊕/⊖` action slot, the fan-out presentation (save preview, per-agent outcomes, inline retry) and our own i18n bundle. M4 does duplicate detection with false-positive fixtures, the opt-in consolidation wizard, export redaction, and finally retires `UniversalProviderPanel`'s entry point while keeping its data and struct for at least one major version. Reading the pre-existing providers into the pool (T-44..T-46, §4.11) sits in the same milestone and **costs zero controlled touches** — the reader lives in a new `downstream/read.rs` and imports upstream's `extract_*` helpers instead of mirroring them, the preview/adopt pair gets its entry point as a secondary link in the pool head, and provenance goes into our own `provider_pool.meta`. T-47 (a foreign `cc-switch.db`) stays behind D-5, since it only matters if the fork moves to its own data directory. M5 (§4.12) is the canonical-dialect layer — an IR plus one codec per agent, with `parse` doubling as the reader above and `render` handing values to upstream's own projection and patch engines — and it is also entirely new files: **the whole layer costs no controlled touches**, which is the point of putting it above upstream's projection layer instead of beside it.
+M0 lays the guardrails before any feature code: CI guards for I-4/I-5 (T-02 must go red when someone edits a locale file), the T-1 verification of redaction on the sync/export paths (T-03), and the kill switch threaded through both read and write (T-04 → AC-10.1). M1 is the pure-function core — schema (idempotent on second launch), DAOs, `decide()` with all five reason codes covered, `project()` with the I-2 property test, drift fingerprinting, and a temporary-HOME integration harness (NFR-7). M2 exposes twelve commands, wires assignment through `sync_current_to_live` under the I-3 assertion, and lands the edit fan-out (T-24) so a single Save updates every assigned row and reports per-agent outcomes. M3 (gated on D-1) builds the rail, wraps the agent page in `PoolAssignedView` (count strip plus greyed complement, with `ProviderList.tsx` left byte-identical), adds the three assignment tiers with the `⊕/⊖` action slot, the fan-out presentation (save preview, per-agent outcomes, inline retry) and our own i18n bundle. M4 does duplicate detection with false-positive fixtures, the opt-in consolidation wizard, export redaction, and finally retires `UniversalProviderPanel`'s entry point while keeping its data and struct for at least one major version. Reading the pre-existing providers into the pool (T-44..T-46, §4.11) sits in the same milestone and **costs zero controlled touches** — the reader lives in a new `downstream/read.rs` and imports upstream's `extract_*` helpers instead of mirroring them, the preview/adopt pair gets its entry point as a secondary link in the pool head, and provenance goes into our own `provider_pool.meta`. T-47 (a foreign `cc-switch.db`) stays behind D-5, since it only matters if the fork moves to its own data directory. M5 (§4.12) is the canonical-dialect layer — an IR plus one codec per agent, with `parse` doubling as the reader above and `render` handing values to upstream's own projection and patch engines — and it is also entirely new files: **the whole layer costs no controlled touches**, which is the point of putting it above upstream's projection layer instead of beside it.
 
 Only five tasks touch upstream files at all: T-20 (`lib.rs`), T-31 (`App.tsx`), T-42 (export path), T-43 (`AddProviderDialog.tsx`), plus conditional `AppSpec` appends — which is how NFR-1 and I-6 are held. T-34 and T-31 have since added two more upstream paths, both test-side — `tests/config/localeParity.test.ts` (§4.1 item 6) and `tests/msw/handlers.ts` (item 7) — because our own bundle and our own queries make upstream test harnesses need to know they exist. NFR-1 was raised from ≤5 to ≤6 through the written process this section defines; the registry is full at 6/6 and `AppSpec` appends no longer have a slot (§13.13). No runtime file beyond `lib.rs` and `App.tsx` was touched.
 
@@ -804,7 +809,7 @@ Only five tasks touch upstream files at all: T-20 (`lib.rs`), T-31 (`App.tsx`), 
 | **M0 前置** | 骨架、守卫、核实、开关 | T-02 守卫能变红；T-03 结论回填；AC-10.1 通过 | — |
 | **M1 数据层** | P0 | `project()` 属性测试绿；临时 HOME 集成测试绿；**NFR-1 首次核算：新增文件 LOC 占比 ≥90%**；I-5 守卫绿 | — |
 | **M2 服务层** | P1 | AC-2.1、AC-4.1 通过；**AC-11.1 / AC-11.2 通过（一次 Save 的三层生效与逐 agent 结局）**；I-3 断言测试绿；T-1 结论已落实 | T-03 若发现同步路径不脱敏 → 先修再继续 |
-| **M3 右栏 UI** | P2 | AC-6.1 通过；rail 五态齐备；`⊕/⊖` 动作槽纯键盘可用（FR-12）；**中栏对池条目无任何删除入口（AC-13.1）**；扇出呈现与 T-24 返回一致；NFR-5 实测 P95 < 300 ms（含最坏 19 个 agent 的扇出） | **D-1 未定则 M3 不启动** |
+| **M3 右栏 UI** | P2 | AC-6.1 通过；rail 四态齐备；`⊕/⊖` 动作槽纯键盘可用（FR-12）；**中栏对池条目无任何删除入口（AC-13.1）**；扇出呈现与 T-24 返回一致；NFR-5 实测 P95 < 300 ms（含最坏 19 个 agent 的扇出） | **D-1 未定则 M3 不启动** |
 | **M4 收拢与安全** | P3 | AC-8.1 通过；导出默认脱敏有测试；`UniversalProvider` 入口退役但数据保留 | AC 未全绿不得退役 |
 | **M5 统一方言层** | P3+ | 三家（claude / codex / gemini）codec 双判据绿；`owns ⊆ floor` 守卫绿；`decide` / `project` / 读取器 / 损失清单四者读同一张 codec 表（各自旧守卫仍在）；`provider_dialect` 自有版本 = 2 且 `PRAGMA user_version` 未动 | 任一家的 `Loses` 字段清单未经真库核实前，该家不登记（沿用"未核实就显式 `Unsupported`"） |
 | **M5b 首次收拢与同形** | P3+ | AC-18.1 / AC-18.2 / AC-19.1 / AC-19.2 全绿；首次运行入口不新增任何启动路径代码；`project.rs` 内无字面默认值；官方卡过滤用的是 import 进来的常量 | 有未决冲突（同字段两个值）的组若能被提交，即视为未完成 |
@@ -813,7 +818,7 @@ Only five tasks touch upstream files at all: T-20 (`lib.rs`), T-31 (`App.tsx`), 
 
 **English**
 
-M0 exits when the guards can actually go red, T-03's verdict is written back, and AC-10.1 holds. M1 exits when the `project()` property test and temporary-HOME integration tests pass, **NFR-1 is measured for the first time (≥90% of new LOC in new files)** and the I-5 guard is green. M2 exits on AC-2.1, AC-4.1 **and AC-11.1 / AC-11.2** (one Save, three layers of effect, per-agent outcomes) plus the I-3 assertion — and if T-03 found that sync paths do not redact, that fix blocks M2 completion. M3 exits on AC-6.1, all five rail states, a keyboard-usable `⊕/⊖` action slot (FR-12), fan-out UI that matches T-24's report, and measured P95 < 300 ms including the worst-case 19-agent fan-out; **M3 does not start while D-1 is undecided**. M4 exits on AC-8.1 with a tested default-redacted export; retiring `UniversalProviderPanel` requires every AC green beforehand.
+M0 exits when the guards can actually go red, T-03's verdict is written back, and AC-10.1 holds. M1 exits when the `project()` property test and temporary-HOME integration tests pass, **NFR-1 is measured for the first time (≥90% of new LOC in new files)** and the I-5 guard is green. M2 exits on AC-2.1, AC-4.1 **and AC-11.1 / AC-11.2** (one Save, three layers of effect, per-agent outcomes) plus the I-3 assertion — and if T-03 found that sync paths do not redact, that fix blocks M2 completion. M3 exits on AC-6.1, all four rail states, a keyboard-usable `⊕/⊖` action slot (FR-12), fan-out UI that matches T-24's report, and measured P95 < 300 ms including the worst-case 19-agent fan-out; **M3 does not start while D-1 is undecided**. M4 exits on AC-8.1 with a tested default-redacted export; retiring `UniversalProviderPanel` requires every AC green beforehand.
 
 Standing exit criteria for every milestone: `cargo check`, `cargo test`, `pnpm typecheck`, `pnpm test:unit` all green; one upstream sync completed with `downstream.merged-upstream` recorded; invariants I-1…I-9 checked off individually.
 
@@ -936,6 +941,7 @@ Changes to this document go through a PR whose body names the affected FR and in
 | **D-6** | 统一方言层（§4.12 的 IR + codec）要不要**反向输出给上游**——提 PR，或至少把 codec 做成上游能直接采纳的形状 | 决定 codec 的写法约束（要不要守上游的命名与结构约定）、要不要为上游再写一份文档，也决定我们能否少维护一层私有方言表 | 未决。现假设**否**（N-1 / NFR-1 不改上游），但 codec 一律写成"一家一文件 + 一张登记表"的形状，将来要提 PR 不必重写 |
 | **D-7** | **要不要把「与原版同形」登记为不变量 I-10**（投影行与生效文件的字节形态 = 原版自己写出来的形态；见 §4.13-E） | 它一旦被接受就约束此后每一条投影：**不许手抄默认值、不许自造文件写法、不许绕过 `sync_current_to_live`**。冲突暴露估算 ≈ 零新增（我们本来就只经那一个出口落盘）；代价是"原版侧的用户手改/删除"从此是我们的常态输入而不是异常。新增不变量按 §10 需书面理由 | 未登记，但已在 §4.13 与 AC-19.1 / AC-19.2 里先行生效。**我的建议是接受**——它就是"这个 fork 能与原版共存"的全部前提 |
 | **D-8** | **fork 与原版要不要共用同一个 bundle identifier 与 `ccswitch://` 协议**（今天 `tauri.conf.json` 写的还是 `com.ccswitch.desktop`，scheme 也是 `ccswitch`） | 装在同一台机器上的两份 app 现在**共用同一把单实例锁**（`tauri_plugin_single_instance` 按 identifier 建锁）：后启动的那一份会把 URL 转交给**先启动的那一份**，于是用户点了 fork 的深链接，弹出来的是原版窗口；Windows 的协议注册表项也是后装者赢。§4.13 的收拢让这件事从"边角不便"变成"日常会撞"——首次运行就要人点按钮，而两份 app 都读得懂那份库。改动很便宜（换 identifier + 换 scheme + `tauri.conf.json` 的 updater endpoints 那一栏），**贵的是后果**：换 identifier 之后单实例锁、协议注册、`%APPDATA%` 里的安装元数据全部分家，而**数据目录今天仍然共用**（那就是 D-5），所以要一起答"两份同时写一份 WAL 库怎么办" | 未决。**我的建议：换 identifier 与 scheme（例如 `com.ccswitch.downstream` / `ccswitchd://`），数据目录维持共用直到 D-5 有结论**；换之前先在本文钉住"两份同时开着时谁赢"的行为，别让它靠安装顺序决定 |
+| **D-9** | **Provider Pool 要不要提供"关掉它"的开关**（人已于 2026-12-16 定：**不提供**，池常驻） | 删掉的东西是一整套：settings 键 `pool.downstream_enabled`、`pool_enabled` / `set_pool_enabled`、命令 `pool_status` / `pool_set_enabled`（命令面 14 → 12）、写闸门 `write_gate`、前端 `usePoolStatus` / `useSetPoolEnabled` / 顶上那颗开关、五态里的 `off` 与那块关闭态说明板、`pool.enable` / `pool.disable` / `pool.off.*` 文案。AC-10.1 与 NFR-4 那句"关掉等于未部署"随之作废，接手的是三条更具体的：没被点的动作不写、只写我们自己的两张表与带命名空间的键、生效文件只走 I-3。**代价两条，都要记账**：① 建表时机从"第一次真写"变成"第一次用到"——读命令现在也 `schema::ensure`，所以用户第一次打开应用，库里就会多出我们自己的两张表（写侧仍不启动、仍不自动）；② 少了一个"出了事先关掉再说"的现场止血阀，剩下的止血手段是换回上游版本（我们的东西全是加性的，删应用不留半成品）。细节见 §13.21 | **已决（人定，2026-12-16）**：池就是这款产品本身，界面始终有它。今天 6/7 格受控触点里的第 7 格就是这一条带出来的（§4.1 第 8 条） |
 
 **当前假设（若与后续事实冲突，按本文变更控制更新）**
 
@@ -1040,9 +1046,9 @@ Glossary: **Pool entry** — a vendor credential record independent of any agent
 
 §4.8 原写"首次启动建表（关闭状态）"。实现改成**第一次真正调用 `pool_*` 写命令时** `schema::ensure`（幂等，只碰我们两张表 + 一个带前缀的 settings 键）。可见效果相同，但把"这条分支改动了用户的 `~/.cc-switch/cc-switch.db`"推迟到右栏真的可用为止 —— 在右栏画出来之前，本分支对那个库零写入。回滚口径不变（关开关 + 删两张表）。
 
-### 13.6 命令面：设计 14 条 + 存量收拢 3 条，落地 14 条
+### 13.6 命令面：设计 14 条 + 存量收拢 3 条，落地 12 条（原 14，D-9 删 2）
 
-已落地（14 条，`lib.rs` 里逐条注册）：`pool_status / pool_set_enabled / pool_list_entries / pool_entry_holders / pool_providers_for_app / pool_create_entry / pool_update_entry / pool_delete_entry / pool_assign / pool_unassign / pool_decide` + 存量收拢那三条 `pool_inventory / pool_scan_providers / pool_adopt_providers`（§4.11 / §4.13；前两条不受 kill switch 挡、第三条受挡并有写前备份）。守卫 `tests/lib/registeredCommands.test.ts` 双向盯着：注册了没人调算缺陷，调了没注册也算。
+已落地（**12 条**，`lib.rs` 里逐条注册；2026-12-16 之前是 14 条，`pool_status` 与 `pool_set_enabled` 随总开关删除，见 §11 D-9 与 §13.21）：`pool_list_entries / pool_entry_holders / pool_providers_for_app / pool_create_entry / pool_update_entry / pool_delete_entry / pool_assign / pool_unassign / pool_decide` + 存量收拢那三条 `pool_inventory / pool_scan_providers / pool_adopt_providers`（§4.11 / §4.13；`pool_inventory` 是唯一不写任何字节的读命令，`pool_adopt_providers` 有写前备份）。守卫 `tests/lib/registeredCommands.test.ts` 双向盯着：注册了没人调算缺陷，调了没注册也算。
 
 `pool_decide(app_type, wire)` 取代 §4.5 里"按 `pool_id` 问判定"的写法：判定是纯函数，参数给协议串而不是库里的条目，于是**还没入库的新条目也能先问"这家能不能给 Codex 用"**，而且 kill switch 关闭、我们自己的表还没建时它照样能用。返回 `{outcome, canAssign, reasonCode, i18nKey}`，前端因此完全不需要知道 `Wire` 与 `AppSpec` 的存在。
 
@@ -1084,7 +1090,7 @@ Glossary: **Pool entry** — a vendor credential record independent of any agent
 
 1. **只有一份实现**。测试 `import` 的就是 CI 执行的脚本，不是平行复刻——抄上游 `tests/config/ciWorkflow.test.ts`（它解析 `ci.yml` 后执行 workflow 里的脚本）。测试文件因为仓库 `tsconfig.json` 未开 `allowJs` 而对那份 JS 用本地 interface + `@ts-expect-error`（这条抑制会在上游开了 `allowJs` 时自己报警）；改 `tsconfig.json` 或 `knip.json` 都是动上游文件，为一条守卫脚本花掉 5 个触点之一不值。
 2. **拿不到基线就 exit 2，不静默跳过**。§12 里原来那条 `git diff --quiet -- src-tauri/src/database/schema.rs` 指着一个**不存在的文件**，永远返回 0——一条永远绿的守卫比没有守卫更糟，因为它把"没人检查"伪装成"检查过了"。基线候选也刻意**不含 `origin/downstream`**：它的 merge-base 就是自己，只能看到最近几个提交，会把触点预算算少。
-3. **I-4 有两种形式，都要**。硬的：`src-tauri/src/database/mod.rs` 整份不许出现在 diff 里（我们只需要读 `SCHEMA_VERSION`，`pool_status` 就是这么报 `upstream_schema_version` 的）。软的：上游侧任何增删行出现 `SCHEMA_VERSION` / `user_version` 即红；**我们自己的目录跳过**——第一版没跳过，把 `downstream/schema.rs` 里"不占上游梯子"的注释和那条证明上游没被动过的断言测试也算成违规，一次误报 7 条。
+3. **I-4 有两种形式，都要**。硬的：`src-tauri/src/database/mod.rs` 整份不许出现在 diff 里（我们只需要读 `SCHEMA_VERSION`；原先 `pool_status` 会把它报给前端做诊断，那条命令随开关删了，硬规则本身不变）。软的：上游侧任何增删行出现 `SCHEMA_VERSION` / `user_version` 即红；**我们自己的目录跳过**——第一版没跳过，把 `downstream/schema.rs` 里"不占上游梯子"的注释和那条证明上游没被动过的断言测试也算成违规，一次误报 7 条。
 4. **I-6 现在就能量**，不等 M1 出口那天临时想办法：脚本按新增行算自有占比。今天实测（基线 `upstream/main`，merge-base `f89bd58e6`）：改动 23 个文件 = 自有 21 + 触点 2（`README.md`、`src-tauri/src/lib.rs`）；新增行自有 6769、上游 29，**自有占比 99.6%**，门槛 ≥90%。
 
 ### 13.10 M1 出口四项凑齐：把证据搬到磁盘上
@@ -1178,7 +1184,7 @@ TestingLibraryElementError: Unable to find role="button" and name "Relay A"
 
 一句总结：**"加一个右栏"在纸面上是 19 行 `App.tsx`，实际账单是 1 个 i18n 单例取法、1 次初始化时机、11 条假 handler、1 个上游测试文件。** 全部四条都在**全量**前端里才看得见——单跑我们的 `tests/components/pool` 三次全绿。这就是 [§13.8](#138-上游的两个调用点守卫在我们自己的提交上红了) 那条"fork 的 workflow 必须跑全量"的又一次兑现，也是为什么 M3 的出口不能只写"组件测试绿"。
 
-今天的账：受控触点用掉 **5/6**（`lib.rs` / `README.md` / `src/App.tsx` / `tests/config/localeParity.test.ts` / `tests/msw/handlers.ts`），登记表 6/6 满，NFR-1 也从 ≤5 显式提到 ≤6（[§4.1 第 7 条](#41-分层) 里那条书面理由）——**AppSpec 加位已经没有格子了**，T-37 那一格是仅剩的预留。右栏今天交到"五态 +  ⊕/⊖ 动作槽 + 自有文案 bundle + 中栏包层"，见 [§4.6](#46-右栏-rail-的视觉规约) 与 T-30..T-35 的状态。
+今天的账：受控触点用掉 **5/6**（**这一行是 T-31 那晚的账；2026-12-16 之后是 6/7，多出来的一格与它的书面理由见上面第 8 条与 §13.21**）（`lib.rs` / `README.md` / `src/App.tsx` / `tests/config/localeParity.test.ts` / `tests/msw/handlers.ts`），登记表 6/6 满，NFR-1 也从 ≤5 显式提到 ≤6（[§4.1 第 7 条](#41-分层) 里那条书面理由）——**AppSpec 加位已经没有格子了**，T-37 那一格是仅剩的预留。右栏今天交到"五态 +  ⊕/⊖ 动作槽 + 自有文案 bundle + 中栏包层"，见 [§4.6](#46-右栏-rail-的视觉规约) 与 T-30..T-35 的状态。
 
 ### 13.14 真机跑一遍，才看见中文里五态塌成了三态
 
@@ -1215,8 +1221,11 @@ This section corrects the rest of the document against code that has already lan
 连同"相应的页面功能"。池头那颗现在是同一个 `variant="solid"`、同一个
 `t("provider.addProvider")`（**上游的键**，不另造一句），点开同一个 `AddProviderDialog`
 ——对话框仍归 `App.tsx` 管，右栏只接一个 `onAddProvider` 回调，不复制一份表单，
-也不接管它的状态。页头那颗在池开着时让位，池关闭时（默认，也是任何真实安装的状态）
-一模一样留在页头（NFR-4）。
+也不接管它的状态。**页头那颗已从 `App.tsx` 删除**（2026-12-16）：以前它"池开着时让位、
+池关闭时一模一样留在页头"，池没有关闭态以后那个条件恒假，留着就是一颗永不渲染的按钮，
+所以把它删了，连新手引导的 `data-tour="add-provider"` 锚点一起搬进池头。代价是一格受控
+触点——上游那条集成测试在页头里找这颗按钮（`tests/integration/App.test.tsx`），账记在
+§4.1 第 8 条与 §13.21。
 
 原来那颗 `size="sm" variant="outline"` + 三字段小表单没有消失，降级成池头下面一条
 次级链接：它是界面里唯一真正写 `pool_create_entry` 的入口。**它必须留在界面上**——
@@ -1336,9 +1345,9 @@ python -I -c "import sqlite3,os;c=sqlite3.connect('file:'+os.path.expanduser('~/
 | --- | --- | --- |
 | **原版**（镜像里没有我们那两张表） | 两张表**和 `settings` 里我们的键一起消失** → 池回到"关闭 + 空"，界面上只是右栏变回说明板，**看不出用户自己的条目是被这次导入换掉的** | 这条最可能发生：一个同时装着原版与 fork、又用同一个 WebDAV 桶的人，从原版同步一次就够 |
 | **本 fork**（表与键都在镜像里） | 池**跟着镜像一起回来**（同步导出是全表 dump，备份 API 是整张拷贝）——顺带回答了"怎么把这套东西搬到测试机"：**拷 `cc-switch.db` 就连池一起搬** | 这是好消息，值得写下来 |
-| 键在、表不在（手工把 `pool_enabled` 写成 true；将来改表名；被裁剪过的 SQL） | `enabled = true` + 两张空表 → 界面显示"池开着但一条没有"，看起来像我们把它清空了 | 边角，但**今天就能检测**（下一段） |
+| 键在、表不在（手工把 `downstream_schema_version` 留着而表被裁掉；将来改表名；被裁剪过的 SQL） | 版本键在、两张表没了 → 第一次读就报 `no such table`，看起来像我们把它清空了 | 边角，但**现在反而更好检测**（下一段）：那个签名不再需要一个开关来暴露 |
 
-**第三种状态不用新代码就能检测**：`pool_status` 已经同时回了 `enabled` 与 `schemaInstalled`，而 `schema::ensure` 只在写命令时跑，所以 **`enabled == true && schemaInstalled == null` 就是"键在表不在"的签名**。要补的只有两样：右栏据此画一条说明（文案，不是功能），加一条钉住它的测试。第一种状态检测不出来——它和"这台机器从来没人开过池"长得一模一样。要治得靠**备份**：§4.11 的入池动作写前 `create_db_backup`（FR-8）已经把这条挡住了，所以本 fork 自己写池之前一定留了恢复点。另外**别自动重建、别自动导入**——那是 §4.11 入池规矩第 1 条同一个理由：静默替用户决定库该长什么样，正是我们不在上游 `SCHEMA_VERSION` 梯子上记账的原因。
+**第三种状态不用新代码就能检测**（D-9 之后换了签名）：以前是 `pool_status` 同时回 `enabled` 与 `schemaInstalled`，`enabled == true && schemaInstalled == null` 就是"键在表不在"。现在开关没了，签名更直接：**`settings.downstream_schema_version` 在、两张表不在**。而且读命令现在也 `schema::ensure`（幂等、只碰我们自己的表），所以这张表一旦丢了会在第一次读时自己补回来——真正的坏消息只剩"表里的内容被镜像换掉了"，那正是这一节写警告文案的原因。要补的只有两样：右栏据此画一条说明（文案，不是功能），加一条钉住它的测试。第一种状态检测不出来——它和"这台机器从来没人开过池"长得一模一样。要治得靠**备份**：§4.11 的入池动作写前 `create_db_backup`（FR-8）已经把这条挡住了，所以本 fork 自己写池之前一定留了恢复点。另外**别自动重建、别自动导入**——那是 §4.11 入池规矩第 1 条同一个理由：静默替用户决定库该长什么样，正是我们不在上游 `SCHEMA_VERSION` 梯子上记账的原因。
 
 **两条修法的价不同，摆在这里选**：**(a) 零触点**——只做检测 + 文案 + 测试，风险仍在（下次整库导入照样换掉池），但用户看得见发生了什么；**(b) 一格触点**——把我们两张表登记进上游的 `SYNC_PRESERVE_TABLES`（[backup.rs:157-164](../src-tauri/src/database/backup.rs#L157-L164)），同步导入时从活库里保住它们，但**只覆盖同步那一支**（文件导入传的是 `preserve_tables = &[]`，恢复备份走 Backup API，两个列表都不适用），而且要花掉留给 T-37 的最后一格受控触点（NFR-1 预算 6/6 已满，§4.1）。所以默认走 (a)；(b) 等 D-5 决定"要不要跟原版共用一份库"之后再说——那一步定了，这几条路还剩几条活着才有意义。
 
@@ -1447,7 +1456,54 @@ PROGRESS §3 早先写着"fmt 干净"。原因是我跑的那条命令不带 `--
 
 **English:** the symptom was a green suite and an app that does not build. `cargo test --lib`, `cargo clippy --all-targets` and `cargo nextest --lib` were all green, our own workflow's two backend steps were green, and `cargo clippy --lib` (without tests) failed with `E0432: no is_official_account_card_id in database` — i.e. `cargo build` could not build the application. The reason: upstream gates that re-export behind `#[cfg(test)]` in `database/mod.rs`, `dao` itself is private, and our production `inventory.rs` imported it anyway. Why nothing caught it: every gate we have — before and after — compiles with `cfg(test)` on, so **not one step ever built the lib the way `cargo build` does**. The lesson is worth more than the bug: any time we import an upstream symbol, `cargo check --lib` is the check that proves the symbol exists outside tests. Both fixes landed — a `cargo check --lib` step wedged between Format check and Clippy (plain `check`, not `-D warnings`, because this step polices "does not compile", not upstream's lint output), and `cargo clippy --lib` before `--all-targets` in the local routine. The predicate itself is now rebuilt from two *exported* pieces (the account-card infix plus the `AppType::all()` registry, with the 16-hex-digit suffix constraint) rather than a hand-typed name list, accepting that we are slightly wider than upstream in the safe direction (excluding more). One correction of the same family while we are here: `cargo fmt --all -- --check` reported diffs in our own `commands.rs`, `model.rs` and `schema.rs`, meaning those three were committed unformatted while PROGRESS §3 claimed formatting was clean — because the command I ran had no `--all`. "I ran a check" and "the check the gate runs" are not the same sentence, which is the same disease in a second place.
 
+### 13.21 把开关拆了：一句"这个开关不需要"删掉一整套东西
+
+人看着右栏顶上那颗开关说：**"禁用 provider 池这个开关不需要，要始终保持有 provider 池的状态。"**
+这不是删一个 `<Switch>`——那个开关是一把总闸，前后端有一整串东西是为它存在的，
+所以这一节的用处是把账列全（将来谁想"再加个开关吧"，先照这张单子往回加）：
+
+| 拆掉的 | 在哪 | 原来为什么在 |
+| --- | --- | --- |
+| `pool.downstream_enabled` 键 + `pool_enabled` / `set_pool_enabled` | `downstream/mod.rs` | kill switch 的本体，缺键即关闭 |
+| `pool_status` / `pool_set_enabled` | `commands.rs` + `lib.rs` 注册 | 开关自己要先画得出来，所以状态读不受闸；写是唯一的启用入口。**命令面 14 → 12** |
+| `write_gate` 与各命令头上的 `enabled(&state)` | `commands.rs` | 关闭时读返回空、写拒绝（AC-10.1） |
+| `usePoolStatus` / `useSetPoolEnabled` / `poolKeys.status` / `PoolStatus` 类型 / `api.status` / `api.setEnabled` / 各查询头上的 `enabled` 参数 | 前端数据层 | 同上；`enabled` 参数曾遍布每个 hook |
+| 顶上那颗 `Switch` + `HoverTip`、`off` 那一态、关闭态说明板 | `PoolRail.tsx` / `poolState.ts` | 五态 → **四态** |
+| `pool.enable` / `pool.disable` / `pool.off.*` 文案 | `i18n/pool/{en,zh}.json` | 开关与说明板的话。`off.detected` 那四条没删，**搬进 `empty.*`**（首次运行那句人话仍要说），en 的动词顺手统一成 Import（zh 一直是"收拢"） |
+| 两条 msw 惰性默认答案 | `tests/msw/handlers.ts` | 假后端也得跟着改口：十四 → **十二条**，默认从"功能未启用"改成"池存在且为空" |
+
+**接手 NFR-4 的三条**（条条可测，不是口号）：① 没被点的动作不写——启动路径零自动行为；
+② 只写我们自己的两张表 + 三个带命名空间的 settings 键，`providers` 行永不直接改；
+③ 生效文件只走 I-3 那一个出口。**代价也要说明白**：少了一个"出事先关掉"的现场止血阀，
+剩下的止血手段是换回上游版本；而且**建表时机提前了**——读命令现在也 `schema::ensure`
+（右栏一挂载就查条目，表不在就是第一屏一个 `no such table`），所以"用户没点过任何开关之前
+库里一个字节都不变"这句话换成了"第一次打开应用会建出我们自己的两张表"。写侧仍然不在
+启动路径上、仍然不自动跑任何东西。
+
+**收获一：`cargo clippy --lib` 第二次上场就抓到东西。** `schema::installed_version` 的唯一
+生产读者是刚被删掉的 `pool_status`，于是它在**生产构建里成了死码**，而 `cargo test --lib` /
+`--all-targets` 全都看不见（测试还在用它）。标成 `#[cfg(test)]` 并写明"只有测试在用"这件事
+要在不带 `--tests` 的构建里可见——§13.20 那条规矩第一次兑现。同一条规矩还顺手澄清了一处：
+`integration_tests` 里那条"新库里没有我们的表"的用例改名为 `..._until_we_use_them`，
+因为"用到"现在包含读。
+
+**收获二：搬一颗按钮的位置，在这个仓库里等于改一条上游测试。** "添加供应商"从页头搬进
+池头是上次按人的话做的（§13.18），当时页头那颗留着一个恒假条件（池开着时让位）；
+开关一拆，恒假变成永真不存在，上游那条 `App.test.tsx` 集成用例就在页头里找不到按钮了。
+三个走法（放回页头 / 留在池头并改那条测试 / 两处都给）里人挑了**留在池头**，于是
+NFR-1 从 ≤6 提到 ≤7，理由写在 §4.1 第 8 条。真正值钱的那句是流程里的：**凡"把上游的
+东西换个地方摆"，落笔那天就要问"上游有没有测试钉着这个位置"**——这次隔了一天，靠测试
+变红才发现，而它红的时候已经是一次提交在即的改动了。
+
+**顺带修一处假话**：`pool.onboarded_at` 的注释写着"存在与否决定首次运行那张卡画不画"，
+而界面从来不看它（空态判的是 `readableRows > 0`）。注释改回真话。键留着，理由也写进去了。
+
+今天的账：受控触点 **6/7**（`README.md` / `lib.rs` / `App.tsx` / `localeParity.test.ts` /
+`msw/handlers.ts` / `App.test.tsx`）；自有占比仍 98.7%；`cargo test --lib downstream::`
+**118 passed**（121 条里删了 **7** 条开关用例——`commands.rs` 三条、`mod.rs` 四条；补上 **4** 条：1 条自有键命名空间钉 + 3 条源码核对「哪些命令必须先建表 / 哪一条绝不建表 / 那个开关别再回来」）；前端 pool 那一圈 **6 文件 58** 条、pool+config **56 文件 1522** 条，再加上 `integration/App` 是 **57 文件 1552** 条（那 30 条全绿）。
+
+**English:** the ask was one sentence — "the disable-pool switch is not needed, the pool should always be there" — and it deleted a whole subsystem, so this section is the inventory in case anyone ever wants the switch back: the `pool.downstream_enabled` key plus `pool_enabled`/`set_pool_enabled`; the `pool_status` and `pool_set_enabled` commands (the command surface went 14 → 12); `write_gate` and every `if !enabled` in the read paths; the frontend's `usePoolStatus`, `useSetPoolEnabled`, `poolKeys.status`, the `PoolStatus` type and the `enabled` argument on nearly every hook; the `Switch` and its tooltip, the `off` rail state and the explanation card (five states → four); the `pool.enable`/`pool.disable`/`pool.off.*` copy (four of those strings survived, moved under `empty.*`, because the first-run sentence still has to be sayable — and English now says *Import* where it used to mix Import and Consolidate); and the two MSW defaults (fourteen commands → twelve, "feature off" → "pool exists and is empty"). Three testable rules replace the "off means not deployed" clause: nothing writes unless a hand clicked it, we write only our own two tables plus three namespaced settings keys, and live files still have exactly one author (I-3). The cost is stated in the same breath: there is no on-the-spot kill switch any more (the fallback is reverting to upstream — everything we add is additive), and **table creation moved earlier**, because reads now `schema::ensure` too (a rail that mounts and queries entries against a missing table shows `no such table` on the first screen). "Nothing in the database until someone enables it" became "opening the app the first time creates our two tables"; the write side is still off the startup path. Payoff one: `cargo clippy --lib` — added a day ago for the §13.20 hole — caught `schema::installed_version` as dead code in the *production* build, its only non-test reader having just been deleted; every `--tests`-flavoured gate was blind to it. Payoff two, and the one worth keeping: **moving a button costs a controlled touch.** The yellow "Add provider" had been relocated into the pool head on the human's earlier instruction, with the page-header one left behind a condition that was always false while the pool defaulted to off; delete the switch and the condition is gone, and upstream's `App.test.tsx` — which clicks that button *inside `#content-area header`* — genuinely went red (`Unable to find an element with the role "button"`). Given three ways out, the human chose "keep it in the pool head", so NFR-1 goes 6 → 7 with the reason written up in §4.1 item 8. The lesson is procedural: **any change that relocates something upstream owns has to ask the same day whether an upstream test pins that location** — this one found out a day late, via a red suite with a commit half-written. One lie also got fixed: `pool.onboarded_at`'s comment claimed the first-run card branches on it; the UI never reads it (the empty state looks at `readableRows`). Today's tally: touches 6/7, own-code share still 98.7%, `cargo test --lib downstream::` 118 green (seven switch tests went away — three in `commands.rs`, four in `mod.rs` — and four took their place: one pinning that our settings keys carry our namespace, plus three source-scan tests for "every command touching our tables must build them first", "the one write-free command must never build them", and "the kill switch stays deleted"), 6 files / 58 pool frontend tests, 56 files / 1522 across pool+config, and 57 files / 1552 once `integration/App` (30/30) joins.
 
 ---
 
-*本文与 PLAN.md 同处 `downstream/`，上游永不创建该路径 → 零合并冲突。文档中的状态陈述截至 2026-12-16：`downstream/` 文档、`src-tauri/src/downstream/` 后端（含本批新增的 `codec.rs` 与 `inventory.rs`）、前端数据层与右栏、M0 的守卫三件套（T-02）、M3 的右栏与真机截图都在本地分支 `downstream` 上提交。远端 fork 停在 `9b7bdc799`（那 4 个文档提交是人点头推的，A-10 一次授权只管一次）；今晚这一串四个提交（`6597513c9` 代码 · `9703d2db7` 文档 · `5b0607f3d` 修构建洞与新拒绝码 · 加本次文档）都在本地，等一句话再推。自有 workflow 此前已真跑过一次（§13.16：三 job，两红）。§13 是最近一次实现回写（§13.16 = CI 首跑，§13.17 = 存量 provider 读真库，§13.18 = 存量收拢落地，§13.19 = 真库覆盖率实测，§13.20 = 不带 cfg(test) 的构建洞）。逐日进度见 [PROGRESS.md](PROGRESS.md)。*
+*本文与 PLAN.md 同处 `downstream/`，上游永不创建该路径 → 零合并冲突。文档中的状态陈述截至 2026-12-16：`downstream/` 文档、`src-tauri/src/downstream/` 后端（含本批新增的 `codec.rs` 与 `inventory.rs`）、前端数据层与右栏、M0 的守卫三件套（T-02）、M3 的右栏与真机截图都在本地分支 `downstream` 上提交。远端 fork 停在 `9b7bdc799`（那 4 个文档提交是人点头推的，A-10 一次授权只管一次）；之后这一串提交（代码 `6597513c9` · 文档 `9703d2db7` · 修构建洞 `5b0607f3d` · 实测与脚本 `69a35ff2c`，再加今天拆开关这一批）**都在本地，等一句话再推**。自有 workflow 此前已真跑过一次（§13.16：三 job，两红）。§13 是最近一次实现回写（§13.16 = CI 首跑，§13.17 = 存量 provider 读真库，§13.18 = 存量收拢落地，§13.19 = 真库覆盖率实测，§13.20 = 不带 cfg(test) 的构建洞，§13.21 = 拆掉那个总开关（D-9））。逐日进度见 [PROGRESS.md](PROGRESS.md)。*

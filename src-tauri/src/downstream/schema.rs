@@ -98,6 +98,12 @@ pub fn ensure(conn: &Connection) -> Result<(), AppError> {
 }
 
 /// 已安装的自有 schema 版本；从未建过表时为 `None`。
+///
+/// 生产侧今天没人读它——原先唯一的读者是 `pool_status` 那个诊断字段，随总开关一起删了
+/// （DEV-PLAN §11 D-9）。留着是因为本模块与 `integration_tests` 都要拿它断言；标成
+/// `#[cfg(test)]` 而不是删掉或留着当死码：**"只有测试在用"在生产构建里就该看得见**，
+/// 这正是 `cargo clippy --lib`（不带 `--tests`）在场的原因（§13.20）。
+#[cfg(test)]
 pub fn installed_version(conn: &Connection) -> Option<i32> {
     conn.query_row(
         "SELECT value FROM settings WHERE key = ?1",

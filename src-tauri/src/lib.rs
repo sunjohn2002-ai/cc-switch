@@ -2065,8 +2065,8 @@ pub fn run() {
             // ─── 下游分支自有功能：Provider Pool ───
             // 受控触点 1 的另一半（`mod downstream;` 在本文件顶部）。加性、末尾追加，
             // 上游的命令一个都没动；见 downstream/DEV-PLAN.md §4.1 的受控触点登记表。
-            downstream::commands::pool_status,
-            downstream::commands::pool_set_enabled,
+            // 十二条。原来排在前面的 pool_status / pool_set_enabled 随总开关一起删了
+            // （池没有"关掉"这个状态，DEV-PLAN §11 D-9）。
             downstream::commands::pool_list_entries,
             downstream::commands::pool_entry_holders,
             downstream::commands::pool_providers_for_app,

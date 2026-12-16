@@ -308,12 +308,16 @@ fn deleting_a_pool_entry_leaves_every_live_file_byte_identical() {
     }
 }
 
-/// kill switch 的默认值必须是"关"，而且关着的时候**两张表都不必存在**：
-/// 建表发生在第一次真写（§13.5），所以刚装上、从没开过开关的用户库里根本没有我们的表。
-/// 这条测的是"这条分支对真实库做了什么"——答案是：在开关打开之前什么都没做。
+/// 上游自己建库时**不会**顺手建出我们的两张表：建表发生在第一次真的用到它们的时候
+/// （§13.5 的懒建表）。这条测的是"这条分支对真实库做了什么"——答案是：启动路径上
+/// 什么都没做，表是我们第一条 pool_* 命令被调用时才出现的。
+///
+/// 读命令现在也算"用到"（池没有开关，右栏一挂载就查条目）。钉住那一半的不是这条
+/// ——是 `commands.rs` 里 `every_command_touching_our_tables_goes_through_ready`
+/// 与 `the_write_free_overview_never_touches_our_tables` 那一对源码核对。
 #[test]
 #[serial]
-fn a_fresh_database_has_our_tables_nowhere_until_the_first_write() {
+fn a_fresh_database_has_our_tables_nowhere_until_we_use_them() {
     let _home = isolated_home();
     let db = Database::memory().expect("in-memory database");
     {
@@ -334,7 +338,7 @@ fn a_fresh_database_has_our_tables_nowhere_until_the_first_write() {
         assert_eq!(
             schema::installed_version(&conn),
             None,
-            "我们的版本键不该在第一次写之前就存在"
+            "我们的版本键不该在第一次用到之前就存在"
         );
     }
 }

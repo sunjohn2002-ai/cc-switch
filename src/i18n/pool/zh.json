@@ -2,23 +2,17 @@
   "pool": {
     "title": "Provider 池",
     "assigningTo": "正在指派给 {{app}}",
-    "enable": "启用 Provider 池",
-    "disable": "禁用 Provider 池",
-    "off": {
-      "title": "Provider 池已关闭",
-      "body": "现在没有任何东西入池，也不会写任何配置文件。启用只会新建我们自己的两张表，你已有的 Provider 一个字节都不动。",
-      "detected_other": "检测到 {{count}} 家 CC Switch 填过的供应商",
-      "detectedGroups_other": "{{groups}} 组同地址（是不是同一家由你确认）",
-      "officialSkipped_other": "已排除 {{count}} 张官方订阅卡（它们不进池）",
-      "unreadable_other": "另有 {{count}} 行我们的读取器还不认——不会猜它们的方言",
-      "enableAndImport": "启用并收拢…"
-    },
     "empty": {
       "title": "池里还没有条目",
       "body": "凭据存一次，然后指派给每一个能说它那种协议的 agent。",
       "consolidate": "归并已有配置…",
       "consolidatePending": "重复检测与归并向导在 M4 落地——在那之前，这里不会自己改任何东西。",
-      "importFromUpstream_other": "从 CC Switch 已有的 {{count}} 家里收拢…"
+      "importFromUpstream_other": "从 CC Switch 已有的 {{count}} 家里收拢…",
+      "detected_other": "检测到 {{count}} 家 CC Switch 填过的供应商",
+      "detectedGroups_other": "{{groups}} 组同地址（是不是同一家由你确认）",
+      "officialSkipped_other": "已排除 {{count}} 张官方订阅卡（它们不进池）",
+      "unreadable_other": "另有 {{count}} 行我们的读取器还不认——不会猜它们的方言",
+      "importNow": "收拢…"
     },
     "import": {
       "title": "收拢原版填过的供应商",

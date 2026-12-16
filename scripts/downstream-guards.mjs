@@ -30,10 +30,13 @@ export const CONTROLLED_TOUCHES = Object.freeze([
   "src/components/providers/ProviderCardActions.tsx", // 5 · 隐藏池条目的 Delete（计划中，T-37）
   "tests/config/localeParity.test.ts", // 6 · 让上游的"键都用得着"检查认我们的自有 bundle（已用）
   "tests/msw/handlers.ts", // 7 · 11 条 pool_* 的惰性默认答案（已用）
-  // 6/6 满：NFR-1 已从 ≤5 显式提到 ≤6，理由写在 DEV-PLAN §4.1 第 7 条——
-  // 多出来的两格都是**测试替身与上游测试**，一行运行时代码都没多碰。
-  // AppSpec 加位（前端 src/config/appSpecs.ts + 后端 app_config.rs）仍然没有格子：
-  // 真要用，先在 §4.1 写理由再把数字改大。
+  "tests/integration/App.test.tsx", // 8 · 页头那颗「添加供应商」搬进池头后，去池头点它
+  // 7/7 满（2026-12-16）：NFR-1 依次 ≤5 → ≤6 → ≤7，两条理由都写在 DEV-PLAN §4.1。
+  // 这一格花的是**一条上游测试的点击坐标**——"添加供应商"从页头搬进右栏池头
+  // （§4.6）加上 Provider Pool 不再有可关闭态（§11 D-9）以后，那条测试在页头里
+  // 找的那颗按钮按设计不存在了。运行时代码一行没多碰。
+  // 再要第 8 格（比如 AppSpec 加位：前端 src/config/appSpecs.ts + 后端 app_config.rs）
+  // 仍然先在 §4.1 写理由再把数字改大，不要在这里偷偷加行。
 ]);
 
 /**
@@ -64,7 +67,7 @@ export const OWN_PATH_PATTERNS = Object.freeze([
  * 按 §4.1 的书面流程显式提到 6——不是"超了就当成没超"：数字仍在这里算给你看，
  * 一行运行时代码也没多碰。理由与逐格账见 DEV-PLAN §4.1 第 7 条。
  */
-export const TOUCH_BUDGET = 6;
+export const TOUCH_BUDGET = 7;
 
 /** I-5：这八份文件由上游所有，我们一个字都不改（文案走我们自己的 bundle，T-34）。 */
 export const LOCALE_DIR = "src/i18n/locales/";

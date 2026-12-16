@@ -40,9 +40,6 @@ describe("poolApi 的命令契约", () => {
   });
 
   it("读命令一对一映射到 pool_*，参数用 camelCase", async () => {
-    await poolApi.status();
-    expect(lastCall()).toEqual(["pool_status", undefined]);
-
     await poolApi.listEntries();
     expect(lastCall()).toEqual(["pool_list_entries", undefined]);
 
@@ -93,7 +90,7 @@ describe("poolApi 的命令契约", () => {
     ]);
   });
 
-  it("指派与收回都带 appType；开关带 enabled", async () => {
+  it("指派与收回都带 appType", async () => {
     await poolApi.assign("pool-demo", "claude");
     expect(lastCall()).toEqual([
       "pool_assign",
@@ -105,9 +102,6 @@ describe("poolApi 的命令契约", () => {
       "pool_unassign",
       { poolId: "pool-demo", appType: "claude" },
     ]);
-
-    await poolApi.setEnabled(true);
-    expect(lastCall()).toEqual(["pool_set_enabled", { enabled: true }]);
   });
 });
 
@@ -119,7 +113,7 @@ describe("删除被拒与扇出计数的纯函数", () => {
     ]);
     expect(stillAssignedTo("POOL_STILL_ASSIGNED:")).toEqual([]);
     // 别的错误一律返回 null，让调用方原样显示服务端文本
-    expect(stillAssignedTo("Provider Pool 未启用")).toBeNull();
+    expect(stillAssignedTo("数据库文件不存在，未做备份，收拢取消")).toBeNull();
   });
 
   it("六个状态都能数出来，且各段之和等于 outcomes 条数", () => {

@@ -10,8 +10,11 @@
 
 import type { ApplyOutcome, PoolAssignment, PoolEntry } from "@/types/pool";
 
-/** 右栏的五态（DEV-PLAN §4.6）。`drift` 只能由一次写侧的返回知道，见下。 */
-export type RailState = "off" | "empty" | "allAssigned" | "partial" | "drift";
+/**
+ * 右栏的四态（DEV-PLAN §4.6）。原先还有第五态 `off`，它随那个总开关一起删了
+ * （DEV-PLAN §11 D-9）：池没有"关着"的样子可画。`drift` 只能由一次写侧的返回知道，见下。
+ */
+export type RailState = "empty" | "allAssigned" | "partial" | "drift";
 
 export interface RailCounts {
   /** 池里一共多少条（分母 M） */
@@ -36,17 +39,15 @@ export interface RailView {
 /**
  * 算出右栏要看的东西。
  *
- * 状态优先级是刻意的：`off` 压过一切（关闭时读路径本来就是空的，别再显示"空态"
- * 误导成"池被清空了"）；`drift` 压过 `allAssigned` / `partial`，因为漂移是需要用户
+ * 状态优先级是刻意的：`drift` 压过 `allAssigned` / `partial`，因为漂移是需要用户
  * 处理的事，不能被"全部已分派 ✓"这种好消息盖住。
  */
 export function deriveRailView(input: {
-  enabled: boolean;
   entries: PoolEntry[];
   assignments: PoolAssignment[];
   driftedIds?: Iterable<string>;
 }): RailView {
-  const { enabled, entries, assignments } = input;
+  const { entries, assignments } = input;
   const assignedIds = new Set(
     assignments.filter((a) => a.enabled).map((a) => a.poolId),
   );
@@ -63,8 +64,7 @@ export function deriveRailView(input: {
   };
 
   let state: RailState;
-  if (!enabled) state = "off";
-  else if (entries.length === 0) state = "empty";
+  if (entries.length === 0) state = "empty";
   else if (driftedIds.size > 0) state = "drift";
   else if (assigned === entries.length) state = "allAssigned";
   else state = "partial";

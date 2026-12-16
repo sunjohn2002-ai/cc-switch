@@ -329,11 +329,14 @@ describe("App integration with MSW", () => {
         document.querySelector("#content-area header")?.textContent,
       ).toContain("Qoder CLI"),
     );
-    const header = document.querySelector(
-      "#content-area header",
-    ) as HTMLElement;
+    // 下游分支改的一处：那颗「添加供应商」搬进了右栏池头（DEV-PLAN §4.6「添加只在
+    // 池头发生」，新手引导的 data-tour 锚点也一起搬了过去），Provider Pool 没有
+    // 关闭态（§11 D-9），所以这里从池头点它。本测试原本要证的三样——通用页头、
+    // 共用对话框、上游供应商列表——一个字都没改，页头那句 agent 名也照旧断言。
+    const rail = document.querySelector("[data-pool-rail]") as HTMLElement;
+    expect(rail).not.toBeNull();
     fireEvent.click(
-      within(header).getByRole("button", {
+      within(rail).getByRole("button", {
         name: /^(添加供应商|provider.addProvider|Add provider)$/,
         hidden: true,
       }),

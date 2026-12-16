@@ -8,8 +8,10 @@
  *    toast——文案要进我们自己的 i18n bundle（T-34），不在数据层写死文案。
  * 2. **计数只出自一份数据**。扇出条的 `⌁2 ◌1 ⚠1` 用 `summarizeOutcomes()` 从同一份
  *    `outcomes` 数出来，不会出现"3 of 12"和"9 not assigned"互相打脸。
- * 3. **池关闭时不查**。`enabled` 由调用方从 `usePoolStatus()` 传下来；功能关闭时
- *    右栏根本不挂载，这些查询也就不会跑（后端那边也有同一道闸，两边都要挡）。
+ * 3. **没有"池关着"这个状态**。曾经有一整套 kill switch（`usePoolStatus` /
+ *    `useSetPoolEnabled` / 每条查询头上一个 `enabled` 参数），在人的一句话之后整块删了
+ *    （DEV-PLAN §11 D-9）：池就是这款产品本身，右栏一挂载就查。今天还留着 `enabled`
+ *    参数的三处（decide / scan / inventory）意思是"这个界面还活着吗"，不是"功能开着吗"。
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -19,7 +21,6 @@ import type { PoolEntryInput, PoolWire } from "@/types/pool";
 /** query key 集中一处，失效时好对齐（照 `lib/query/proxy.ts` 的 `proxyKeys` 写法）。 */
 export const poolKeys = {
   all: ["pool"] as const,
-  status: () => [...poolKeys.all, "status"] as const,
   entries: () => [...poolKeys.all, "entries"] as const,
   holders: (poolId: string) => [...poolKeys.all, "holders", poolId] as const,
   forApp: (appType: string) => [...poolKeys.all, "forApp", appType] as const,
@@ -29,40 +30,29 @@ export const poolKeys = {
   scan: () => [...poolKeys.all, "scan"] as const,
 };
 
-/** 顶部开关与"两张表装好了没"。不受 kill switch 影响，否则开关自己画不出来。 */
-export function usePoolStatus() {
-  return useQuery({
-    queryKey: poolKeys.status(),
-    queryFn: () => poolApi.status(),
-    // 开关状态变化只由我们自己触发（下面的 mutation 会 setQueryData），不需要轮询
-    staleTime: Infinity,
-  });
-}
-
-/** 池的全部条目（右栏那一列）。功能关闭时不要查。 */
-export function usePoolEntries(enabled: boolean) {
+/** 池的全部条目（右栏那一列）。 */
+export function usePoolEntries() {
   return useQuery({
     queryKey: poolKeys.entries(),
     queryFn: () => poolApi.listEntries(),
-    enabled,
   });
 }
 
 /** 点名效应（FR-7）：这个条目被哪些 agent 持有。删除确认框用。 */
-export function usePoolHolders(poolId: string, enabled: boolean) {
+export function usePoolHolders(poolId: string) {
   return useQuery({
     queryKey: poolKeys.holders(poolId),
     queryFn: () => poolApi.entryHolders(poolId),
-    enabled: enabled && !!poolId,
+    enabled: !!poolId,
   });
 }
 
 /** 中间那一列：某个 agent 现在挂着哪些池条目。 */
-export function usePoolProvidersForApp(appType: string, enabled: boolean) {
+export function usePoolProvidersForApp(appType: string) {
   return useQuery({
     queryKey: poolKeys.forApp(appType),
     queryFn: () => poolApi.providersForApp(appType),
-    enabled: enabled && !!appType,
+    enabled: !!appType,
   });
 }
 
@@ -76,19 +66,6 @@ export function usePoolDecide(appType: string, wire: PoolWire, enabled = true) {
     queryFn: () => poolApi.decide(appType, wire),
     enabled: enabled && !!appType && !!wire,
     staleTime: Infinity,
-  });
-}
-
-/** 开 / 关功能。返回值直接写回 status 缓存，省一次往返。 */
-export function useSetPoolEnabled() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (enabled: boolean) => poolApi.setEnabled(enabled),
-    onSuccess: (status) => {
-      queryClient.setQueryData(poolKeys.status(), status);
-      // 关掉时读路径返回空，条目列表跟着失效，免得右栏还留着上一次的池内容
-      queryClient.invalidateQueries({ queryKey: poolKeys.all });
-    },
   });
 }
 
@@ -164,11 +141,11 @@ export function useUnassignPoolEntry() {
 // ─── 存量收拢（DEV-PLAN §4.11 / §4.13）─────────────────────────────────────
 
 /**
- * 存量供应商计数。**故意不吃 kill switch**：那块关闭态的说明板要靠它说出
- * "检测到 N 家原版供应商"，用户才谈得上点"启用并收拢"（AC-18.1）。
+ * 存量供应商计数。**一次写入都没有**（AC-18.1），也是唯一"我们自己的表还不存在时
+ * 也成立"的读命令，所以右栏一挂载就发它，不用等任何东西。
  *
- * 参数 `active` 是"这个界面还活着"的意思（测试里可关），与池的开无关——
- * 传 `enabled` 进来是一个很容易犯的、会把首次运行入口自己关掉的错。
+ * 参数 `active` 是"这个界面还活着"的意思（测试里可关）。曾经有一种误用是把池的
+ * `enabled` 传进来——那会把首次运行入口自己关掉；池现在也没有开关可传了。
  */
 export function usePoolInventory(active = true) {
   return useQuery({

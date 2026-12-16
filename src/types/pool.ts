@@ -206,15 +206,6 @@ export function unresolvedConflicts(
   );
 }
 
-/** `pool_status` 的返回：右栏顶部一次读到的全部状态。 */
-export interface PoolStatus {
-  enabled: boolean;
-  /** 我们自己的两张表装好了没 */
-  schemaInstalled?: number | null;
-  /** 上游梯子当前值，只用于诊断展示，我们从不写它 */
-  upstreamSchemaVersion: number;
-}
-
 export type DecisionOutcome = "direct" | "routed" | "blocked";
 
 /** `pool_decide` 的返回：`＋` 点不点得动 + 说不清时用哪个文案键。 */

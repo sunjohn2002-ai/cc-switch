@@ -23,22 +23,11 @@ import type {
   PoolEntryInput,
   PoolInventory,
   PoolScanReport,
-  PoolStatus,
   PoolWire,
 } from "@/types/pool";
 
 export const poolApi = {
-  /** 右栏顶部的状态；**不受 kill switch 影响**，否则开关自己画不出来 */
-  async status(): Promise<PoolStatus> {
-    return invoke("pool_status");
-  },
-
-  /** 开 / 关这个功能。开之前 Rust 侧会先确保两张自有表存在 */
-  async setEnabled(enabled: boolean): Promise<PoolStatus> {
-    return invoke("pool_set_enabled", { enabled });
-  },
-
-  /** 池的全部条目；功能关闭时是空数组（不是报错） */
+  /** 池的全部条目。自有两张表由 Rust 侧在第一次用到时立起来（幂等） */
   async listEntries(): Promise<PoolEntry[]> {
     return invoke("pool_list_entries");
   },

@@ -12,11 +12,20 @@
 //! 断言在那个模式下不成立（DEV-PLAN §13.12）。今天没有任何一条路径会把 agent 推进
 //! 路由模式（[`router`] 只是登记表，没有写路径）。
 //!
-//! ## 一刀开关
+//! ## 没有总开关（人定的，DEV-PLAN §11 D-9）
 //!
-//! [`pool_enabled`] 是 kill switch，缺键即关闭。关闭时本模块的读路径返回空、
-//! 写路径拒绝，既有 19 个 editor 与切换行为与今天完全一致（NFR-4 / AC-10.1）。
-//! 默认关闭是刻意的：一个把凭据集中起来的功能，不该在用户没点头之前就改变行为。
+//! 这一版**不提供"关掉 Provider Pool"的按钮**：池就是这款产品本身，界面始终有它。
+//! 原来那个 kill switch（`settings.pool.downstream_enabled` + 一个开关 + 两条命令）因此
+//! 整块删掉了，连带删掉的是 NFR-4 / AC-10.1 那句"关闭 == 未部署"。取代它的是三条更具体的：
+//!
+//! 1. **只在被点的时候写**。没有任何启动路径上的自动行为；指派 / 收回 / 编辑 / 收拢
+//!    全部要一只手点一下（FR-8）。
+//! 2. **只写我们自己的地盘**。两张自有表 + 三个带命名空间的 settings 键，
+//!    生效文件永远走上游的 I-3 出口，源行 `providers` 永远不改。
+//! 3. **建表推迟到第一次真的用到**（见 [`commands`] 的模块文档），不放进启动序列。
+//!
+//! 代价要写明白：少了一个"出了事先关掉再说"的现场止血阀。剩下的止血手段是把 fork
+//! 换回上游版本——自有表与自有键都是加性的，删掉应用不会在用户配置里留下半成品。
 
 pub mod codec;
 pub mod commands;
@@ -34,91 +43,31 @@ pub mod service;
 #[cfg(test)]
 mod integration_tests;
 
-use rusqlite::{params, Connection};
-
-/// kill switch 的 settings key。带前缀写进上游 `settings` 表，避免与上游将来
-/// 可能新增的同名键互相踩踏。
-pub const POOL_ENABLED_KEY: &str = "pool.downstream_enabled";
-
-/// 读 kill switch。缺键、空值、坏值一律按关闭处理。
-pub fn pool_enabled(conn: &Connection) -> bool {
-    conn.query_row(
-        "SELECT value FROM settings WHERE key = ?1",
-        params![POOL_ENABLED_KEY],
-        |row| row.get::<_, Option<String>>(0),
-    )
-    .ok()
-    .flatten()
-    .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on"))
-    .unwrap_or(false)
-}
-
-/// 写 kill switch。`true` 之前必须先跑过 [`schema::ensure`]，否则功能开着但表不存在。
-pub fn set_pool_enabled(conn: &Connection, enabled: bool) -> Result<(), crate::error::AppError> {
-    if enabled && schema::installed_version(conn).is_none() {
-        return Err(crate::error::AppError::Config(
-            "provider pool tables are not installed; refusing to enable".to_string(),
-        ));
-    }
-    conn.execute(
-        "INSERT INTO settings (key, value) VALUES (?1, ?2)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        params![POOL_ENABLED_KEY, if enabled { "true" } else { "false" }],
-    )
-    .map_err(|e| crate::error::AppError::Config(format!("pool switch write failed: {e}")))?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn conn() -> Connection {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)")
-            .unwrap();
-        conn
-    }
-
+    /// 我们在上游 `settings` 表里留下的键必须带自己的命名空间，而且这四条字符串
+    /// 一旦被改就是"改数据契约"级别的事，所以钉在这里让人不得不想一想再改。
+    /// （原先那条同名测试钉的是 kill switch 的键；开关删了，钉的东西换成还活着的这几条。）
     #[test]
-    fn defaults_to_off_when_key_is_absent_or_unparseable() {
-        let c = conn();
-        assert!(!pool_enabled(&c), "absent key must mean off");
-
-        for raw in ["", "  ", "yes", "TRUE ", "0", "maybe"] {
-            c.execute(
-                "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                params![POOL_ENABLED_KEY, raw],
-            )
-            .unwrap();
-            let on = pool_enabled(&c);
-            assert_eq!(on, raw.trim().eq_ignore_ascii_case("true"), "value {raw:?}");
+    fn our_settings_keys_carry_our_namespace() {
+        let ours = [
+            schema::VERSION_KEY,
+            inventory::ONBOARDED_KEY,
+            inventory::KEY_SALT_KEY,
+        ];
+        for key in ours {
+            assert!(
+                key.starts_with("downstream") || key.starts_with("pool."),
+                "自有 settings 键 {key:?} 没有命名空间前缀，将来会和上游的键撞"
+            );
+            assert!(
+                !key.starts_with("enable_") && !key.starts_with("proxy_"),
+                "自有 settings 键 {key:?} 长得像上游的键名"
+            );
         }
-    }
-
-    /// 开着功能但表不存在 = AC-10.1 的反面，必须在写入侧就被挡住。
-    #[test]
-    fn refuses_to_enable_without_schema() {
-        let c = conn();
-        let err = set_pool_enabled(&c, true).expect_err("must refuse");
-        assert!(err.to_string().contains("not installed"));
-        assert!(!pool_enabled(&c));
-    }
-
-    #[test]
-    fn enable_round_trips_after_schema() {
-        let c = conn();
-        schema::ensure(&c).unwrap();
-        set_pool_enabled(&c, true).unwrap();
-        assert!(pool_enabled(&c));
-        set_pool_enabled(&c, false).unwrap();
-        assert!(!pool_enabled(&c));
-    }
-
-    /// kill switch 的键不得占用上游梯子或上游的键名空间。
-    #[test]
-    fn kill_switch_key_is_namespaced() {
-        assert!(POOL_ENABLED_KEY.starts_with("pool."));
-        assert_ne!(POOL_ENABLED_KEY, "pool_enabled");
+        assert_eq!(schema::VERSION_KEY, "downstream_schema_version");
+        assert_eq!(inventory::ONBOARDED_KEY, "pool.onboarded_at");
     }
 }

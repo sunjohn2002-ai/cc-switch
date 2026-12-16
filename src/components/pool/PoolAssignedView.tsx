@@ -6,8 +6,8 @@
  * （`App.tsx` 的受控触点 2）。补集行由我们自绘，因此**只承载"指派"这一个动作**：
  * 配额页脚、故障转移徽标那些都在真卡片上，由上游自己维护，我们复制一份就会漂一份。
  *
- * kill switch 关闭时直接返回 children，不插入任何 DOM（NFR-4 / AC-10.1）——
- * 这条不是性能选择，是验收条件：功能没开的时候界面必须和上游一模一样。
+ * 这一层现在**永远**插进去：池没有"关着"的样子可画了（DEV-PLAN §11 D-9）。原先它挡在
+ * 一句 `if (!enabled) return <>{children}</>` 后面——那是 AC-10.1"没开就等于没部署"的前半。
  */
 
 import { useMemo, useState } from "react";
@@ -18,7 +18,6 @@ import {
   usePoolDecide,
   usePoolEntries,
   usePoolProvidersForApp,
-  usePoolStatus,
 } from "@/lib/query/pool";
 import type { PoolEntry } from "@/types/pool";
 import { PoolEntryRow } from "./PoolEntryRow";
@@ -39,10 +38,8 @@ export function PoolAssignedView({
   children,
 }: PoolAssignedViewProps) {
   const { t } = useTranslation();
-  const { data: status } = usePoolStatus();
-  const enabled = status?.enabled ?? false;
-  const entries = usePoolEntries(enabled);
-  const forApp = usePoolProvidersForApp(appType, enabled);
+  const entries = usePoolEntries();
+  const forApp = usePoolProvidersForApp(appType);
   const assign = useAssignPoolEntry();
   const [showComplement, setShowComplement] = useState(false);
   const label = appName ?? appType;
@@ -50,15 +47,11 @@ export function PoolAssignedView({
   const view = useMemo(
     () =>
       deriveRailView({
-        enabled,
         entries: entries.data ?? [],
         assignments: forApp.data ?? [],
       }),
-    [enabled, entries.data, forApp.data],
+    [entries.data, forApp.data],
   );
-
-  // 关闭时零插入 DOM：这一层不能给界面留下任何可测量的痕迹
-  if (!enabled) return <>{children}</>;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">

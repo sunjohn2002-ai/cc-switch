@@ -4,10 +4,13 @@ import type { PoolAssignment, PoolEntry } from "@/types/pool";
 import { deriveRailView, driftedPoolIds } from "@/components/pool/poolState";
 
 /**
- * 五态与计数条的算法本身（DEV-PLAN §4.6）。纯函数，所以这里不用渲染。
+ * 四态与计数条的算法本身（DEV-PLAN §4.6）。纯函数，所以这里不用渲染。
  *
- * 这些用例的存在理由是两个具体的错法：把"池关闭"显示成"池是空的"，
- * 以及分子数到了池里已经不存在的条目（N 比 M 大，计数条立刻自相矛盾）。
+ * 用例的理由是两个具体的错法：分子数到了池里已经不存在的条目（N 比 M 大，计数条
+ * 立刻自相矛盾），以及漂移被"全部已分派 ✓"这种好消息盖住。
+ *
+ * 以前这里还有一条"关闭压过一切，不能显示成空池"——`off` 那一态连着总开关一起在
+ * DEV-PLAN §11 D-9 里删了（池没有关着的样子），所以那条用例也没有了对象。
  */
 
 const entry = (id: string): PoolEntry => ({
@@ -30,21 +33,12 @@ const assign = (
   projectedHash: null,
 });
 
-it("关闭压过一切：不显示成空池", () => {
-  const view = deriveRailView({ enabled: false, entries: [], assignments: [] });
-  expect(view.state).toBe("off");
-  expect(view.counts).toEqual({ pooled: 0, assigned: 0, notAssigned: 0 });
-});
-
-it("开着、没条目 → empty", () => {
-  expect(
-    deriveRailView({ enabled: true, entries: [], assignments: [] }).state,
-  ).toBe("empty");
+it("没条目 → empty", () => {
+  expect(deriveRailView({ entries: [], assignments: [] }).state).toBe("empty");
 });
 
 it("分派一半 → partial，补集是没被分派的那些（同一份数据）", () => {
   const view = deriveRailView({
-    enabled: true,
     entries: [entry("a"), entry("b"), entry("c")],
     assignments: [assign("a")],
   });
@@ -55,14 +49,12 @@ it("分派一半 → partial，补集是没被分派的那些（同一份数据�
 
 it("全部署名 → allAssigned；enabled=false 的指派不算数", () => {
   const full = deriveRailView({
-    enabled: true,
     entries: [entry("a"), entry("b")],
     assignments: [assign("a"), assign("b")],
   });
   expect(full.state).toBe("allAssigned");
 
   const disabled = deriveRailView({
-    enabled: true,
     entries: [entry("a"), entry("b")],
     assignments: [assign("a"), assign("b", false)],
   });
@@ -72,7 +64,6 @@ it("全部署名 → allAssigned；enabled=false 的指派不算数", () => {
 
 it("漂移压过好消息：刚被跳过的那条不能被「全部已分派」盖住", () => {
   const view = deriveRailView({
-    enabled: true,
     entries: [entry("a")],
     assignments: [assign("a")],
     driftedIds: ["a"],
@@ -82,7 +73,6 @@ it("漂移压过好消息：刚被跳过的那条不能被「全部已分派」�
 
 it("分子不数池里已经没有的条目（N 不能大于 M）", () => {
   const view = deriveRailView({
-    enabled: true,
     entries: [entry("a")],
     assignments: [assign("a"), assign("gone")],
   });
@@ -98,7 +88,6 @@ it("漂移只认还留在池里的那些条目", () => {
   expect([...ids].sort()).toEqual(["a"]);
 
   const view = deriveRailView({
-    enabled: true,
     entries: [entry("a")],
     assignments: [],
     driftedIds: ids,

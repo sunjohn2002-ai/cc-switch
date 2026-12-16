@@ -2,11 +2,13 @@
   "pool": {
     "title": "Provider Pool",
     "assigningTo": "Assigning to {{app}}",
-    "enable": "Enable Provider Pool",
-    "disable": "Disable Provider Pool",
-    "off": {
-      "title": "Provider Pool is off",
-      "body": "Nothing is pooled and no configuration file is written. Enabling creates two tables of our own; your existing providers stay exactly as they are.",
+    "empty": {
+      "title": "No pooled entries yet",
+      "body": "Add a credential once, then assign it to every agent that can speak its protocol.",
+      "consolidate": "Consolidate existing…",
+      "consolidatePending": "Duplicate detection and the consolidation wizard land in M4 — until then nothing here changes on its own.",
+      "importFromUpstream_one": "Import from the {{count}} provider CC Switch already has…",
+      "importFromUpstream_other": "Import from the {{count}} providers CC Switch already has…",
       "detected_one": "Found {{count}} provider already filled in by CC Switch",
       "detected_other": "Found {{count}} providers already filled in by CC Switch",
       "detectedGroups_one": "{{groups}} group shares an address (you decide whether it's the same vendor)",
@@ -15,15 +17,7 @@
       "officialSkipped_other": "{{count}} official subscription cards excluded (those never enter the pool)",
       "unreadable_one": "{{count}} more row we cannot read yet — we won't guess its dialect",
       "unreadable_other": "{{count}} more rows we cannot read yet — we won't guess their dialects",
-      "enableAndImport": "Enable and consolidate…"
-    },
-    "empty": {
-      "title": "No pooled entries yet",
-      "body": "Add a credential once, then assign it to every agent that can speak its protocol.",
-      "consolidate": "Consolidate existing…",
-      "consolidatePending": "Duplicate detection and the consolidation wizard land in M4 — until then nothing here changes on its own.",
-      "importFromUpstream_one": "Consolidate from the {{count}} provider CC Switch already has…",
-      "importFromUpstream_other": "Consolidate from the {{count}} providers CC Switch already has…"
+      "importNow": "Import…"
     },
     "import": {
       "title": "Consolidate providers CC Switch already has",

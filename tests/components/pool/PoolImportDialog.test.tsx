@@ -51,7 +51,11 @@ function setup() {
 function candidate(
   sourceKey: string,
   keyTail: string,
-  extra: Partial<{ alreadyAdopted: boolean; lost: string[]; model: string }> = {},
+  extra: Partial<{
+    alreadyAdopted: boolean;
+    lost: string[];
+    model: string;
+  }> = {},
 ) {
   const [appId, sourceId] = sourceKey.split(":");
   return {
@@ -75,7 +79,9 @@ const REPORT: PoolScanReport = {
       address: "https://192.0.2.10/v1",
       wire: "anthropic",
       keyConflict: false,
-      candidates: [candidate("claude:solo", "****1111", { lost: ["env.MY_TOGGLE"] })],
+      candidates: [
+        candidate("claude:solo", "****1111", { lost: ["env.MY_TOGGLE"] }),
+      ],
     },
   ],
   skipped: [
@@ -96,7 +102,10 @@ const CONFLICTING: PoolScanReport = {
       address: "https://198.51.100.7/v1",
       wire: "anthropic",
       keyConflict: true,
-      candidates: [candidate("claude:left", "****1111"), candidate("codex:right", "****2222")],
+      candidates: [
+        candidate("claude:left", "****1111"),
+        candidate("codex:right", "****2222"),
+      ],
     },
   ],
   skipped: [],
@@ -191,7 +200,9 @@ describe("PoolImportDialog", () => {
       groups: [
         {
           ...REPORT.groups[0],
-          candidates: [candidate("claude:solo", "****1111", { alreadyAdopted: true })],
+          candidates: [
+            candidate("claude:solo", "****1111", { alreadyAdopted: true }),
+          ],
         },
       ],
     });
@@ -219,7 +230,9 @@ describe("PoolImportDialog", () => {
     render(<PoolImportDialog open onOpenChange={() => {}} />, {
       wrapper: setup().wrapper,
     });
-    expect(await screen.findByText(/Nothing to consolidate/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Nothing to consolidate/),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   });
 });

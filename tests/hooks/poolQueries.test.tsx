@@ -278,7 +278,9 @@ describe("其余四个 hook", () => {
     expect(apiMocks.inventory).toHaveBeenCalledTimes(1);
 
     // 对话框没打开（active=false）时候选清单一次都不发：它会写那把 Key 指纹的盐
-    const scan = renderHook(() => usePoolScan(false), { wrapper: setup().wrapper });
+    const scan = renderHook(() => usePoolScan(false), {
+      wrapper: setup().wrapper,
+    });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(apiMocks.scanProviders).not.toHaveBeenCalled();
     expect(scan.result.current.fetchStatus).toBe("idle");
@@ -292,7 +294,10 @@ describe("其余四个 hook", () => {
     });
     // 自己搭 client：这条测试断言的正是"失效了哪些 key"，必须盯着同一个 client
     const client = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
     });
     const spy = vi.spyOn(client, "invalidateQueries");
     const wrapper = ({ children }: { children: ReactNode }) => (

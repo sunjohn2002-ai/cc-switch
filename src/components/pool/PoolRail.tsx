@@ -197,20 +197,22 @@ export function PoolRail({ appType, appName, onAddProvider }: PoolRailProps) {
         {inventory &&
           inventory.readableRows > 0 &&
           (entries.data?.length ?? 0) > 0 && (
-          <button
-            type="button"
-            className="self-start text-xs text-fg-3 underline decoration-fg-3 decoration-dotted underline-offset-2"
-            onClick={() => setImporting(true)}
-          >
-            {t("pool.empty.importFromUpstream", {
-              count: inventory.readableRows,
-              defaultValue: `从 CC Switch 已有的 ${inventory.readableRows} 家里收拢…`,
-            })}
-          </button>
-        )}
+            <button
+              type="button"
+              className="self-start text-xs text-fg-3 underline decoration-fg-3 decoration-dotted underline-offset-2"
+              onClick={() => setImporting(true)}
+            >
+              {t("pool.empty.importFromUpstream", {
+                count: inventory.readableRows,
+                defaultValue: `从 CC Switch 已有的 ${inventory.readableRows} 家里收拢…`,
+              })}
+            </button>
+          )}
       </div>
 
-      {entries.isPending && <p className="text-xs text-fg-3">{t("pool.loading")}</p>}
+      {entries.isPending && (
+        <p className="text-xs text-fg-3">{t("pool.loading")}</p>
+      )}
 
       {(entries.isError || forApp.isError) && (
         <div className="text-xs text-fg-3">
@@ -230,7 +232,9 @@ export function PoolRail({ appType, appName, onAddProvider }: PoolRailProps) {
 
       {entries.data?.length === 0 && !entries.isPending && (
         <div className="rounded-lg border border-dashed border-border px-3 py-3 text-xs text-fg-3">
-          <p className="text-sm font-medium text-fg-1">{t("pool.empty.title")}</p>
+          <p className="text-sm font-medium text-fg-1">
+            {t("pool.empty.title")}
+          </p>
           <p className="mt-1">{t("pool.empty.body")}</p>
           {/* 第一次打开就说得出口的一句人话：池里还空着，但原版那边已经填过 N 家。
               计数来自一条**一个字节都不写**的读命令，所以我们自己的表还不存在时

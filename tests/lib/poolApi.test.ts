@@ -182,7 +182,9 @@ describe("存量收拢的命令契约（§4.11 / §4.13）", () => {
     // 载荷里除了来源键不许出现任何凭据形状的字段（"sourceKeys" 这个名字本身不算）
     const payload = JSON.stringify(args ?? {});
     // 载荷里除了来源键不许出现任何凭据形状的字段（"sourceKeys" 这个名字本身不算）
-    expect(payload.replace("sourceKeys", "")).not.toMatch(/token|sk-|apiKey|baseUrl/i);
+    expect(payload.replace("sourceKeys", "")).not.toMatch(
+      /token|sk-|apiKey|baseUrl/i,
+    );
     expect(Object.values(args ?? {})[0]).toEqual(["claude:one"]);
   });
 
@@ -193,10 +195,9 @@ describe("存量收拢的命令契约（§4.11 / §4.13）", () => {
         candidate("codex:b", "****2222"),
       ]),
     ];
-    expect(selectedSourceKeys(groups, new Set(["codex:b", "claude:a"]))).toEqual([
-      "claude:a",
-      "codex:b",
-    ]);
+    expect(
+      selectedSourceKeys(groups, new Set(["codex:b", "claude:a"])),
+    ).toEqual(["claude:a", "codex:b"]);
     expect(selectedSourceKeys(groups, new Set())).toEqual([]);
   });
 
@@ -213,7 +214,9 @@ describe("存量收拢的命令契约（§4.11 / §4.13）", () => {
     expect(
       unresolvedConflicts([conflicting], new Set(["claude:a", "codex:b"])),
     ).toHaveLength(1);
-    expect(unresolvedConflicts([conflicting], new Set(["claude:a"]))).toHaveLength(0);
+    expect(
+      unresolvedConflicts([conflicting], new Set(["claude:a"])),
+    ).toHaveLength(0);
   });
 
   /// 同地址但 Key 一致（`keyHash` 相同）不构成冲突：那是同一家被填了两遍。

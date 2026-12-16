@@ -25,10 +25,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import {
-  useAdoptPoolProviders,
-  usePoolScan,
-} from "@/lib/query/pool";
+import { useAdoptPoolProviders, usePoolScan } from "@/lib/query/pool";
 import {
   selectedSourceKeys,
   unresolvedConflicts,
@@ -65,8 +62,14 @@ export function PoolImportDialog({
 
   const groups = scan.data?.groups ?? [];
   const skipped = scan.data?.skipped ?? [];
-  const conflicts = useMemo(() => unresolvedConflicts(groups, chosen), [groups, chosen]);
-  const picked = useMemo(() => selectedSourceKeys(groups, chosen), [groups, chosen]);
+  const conflicts = useMemo(
+    () => unresolvedConflicts(groups, chosen),
+    [groups, chosen],
+  );
+  const picked = useMemo(
+    () => selectedSourceKeys(groups, chosen),
+    [groups, chosen],
+  );
   // 已经收拢过的不算"待办"：勾不了，也不计入按钮上的数字
   const pending = picked.filter(
     (key) =>
@@ -179,7 +182,10 @@ export function PoolImportDialog({
                 </summary>
                 <ul className="mt-1 flex flex-col gap-0.5">
                   {skipped.map((item) => (
-                    <li key={`${item.appId}:${item.sourceId}`} className="truncate">
+                    <li
+                      key={`${item.appId}:${item.sourceId}`}
+                      className="truncate"
+                    >
                       {item.name}
                       <span className="text-fg-4">
                         {" · "}
@@ -207,7 +213,8 @@ export function PoolImportDialog({
             </p>
             <p className="mt-1 text-fg-3">
               {t("pool.import.backupHint", {
-                defaultValue: "收拢前已做整库备份；原来那些供应商行没有被改动。",
+                defaultValue:
+                  "收拢前已做整库备份；原来那些供应商行没有被改动。",
               })}
             </p>
             {done.failed.length > 0 && (
@@ -232,7 +239,9 @@ export function PoolImportDialog({
             <Button
               variant="solid"
               size="sm"
-              disabled={pending.length === 0 || conflicts.length > 0 || adopt.isPending}
+              disabled={
+                pending.length === 0 || conflicts.length > 0 || adopt.isPending
+              }
               onClick={submit}
             >
               {t("pool.import.submit", {
@@ -289,7 +298,9 @@ function GroupBlock({
                   className="mt-0.5"
                 />
                 <span className="min-w-0">
-                  <span className="block truncate text-fg-1">{candidate.name}</span>
+                  <span className="block truncate text-fg-1">
+                    {candidate.name}
+                  </span>
                   <span className="block truncate text-fg-3">
                     {candidate.appId} · {candidate.keyMask}
                     {candidate.model ? ` · ${candidate.model}` : ""}

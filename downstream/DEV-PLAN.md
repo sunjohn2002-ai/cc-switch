@@ -191,7 +191,7 @@ AC-19.2 Given 一个累加式 agent（AppSpec.additive = true）
 
 | ID | 要求 | 判据 |
 | ----- | ------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| NFR-1 | 上游可合并性 | 自有代码 ≥90% 落在新增文件；触碰上游文件 ≤7 个且均为加性（M1 出口核算；原 ≤5 → 挂右栏那天 ≤6 → 2026-12-16"添加供应商"从页头搬进池头、要改一条上游集成测试的点击坐标，按本节第 8 条的同一套书面流程提到 ≤7） |
+| NFR-1 | 上游可合并性 | 自有代码 ≥90% 落在新增文件；触碰上游文件 ≤8 个且均为加性（M1 出口核算；原 ≤5 → 挂右栏那天 ≤6 → 2026-12-16 两次书面提额："添加供应商"从页头搬进池头要改一条上游集成测试的点击坐标（第 8 条）提到 ≤7；同日 D-10 要让中栏那张投影卡说池的语言、菜单项标题得先把 id 从卡片传一格进来（第 9 条）提到 ≤8） |
 | NFR-2 | 崩溃安全 | 指派/撤销必须复用既有 live 写锁与写前意图日志，不自造写路径 |
 | NFR-3 | 投影幂等 | `project()` 同一输入重复执行产生字节级相同的 `providers` 集合（属性测试） |
 | NFR-4 | 可回滚 | 【2026-12-16 由 D-9 改写】不再有"关掉等于没部署"。回滚 = 换回上游版本：我们的两张表与三个带命名空间的 settings 键都是加性的，删掉应用不在用户配置里留半成品。写侧那半条判据不变——**没被点就不写**、**只写自己的表**，加上 NFR-6 的字节级备份 |
@@ -207,7 +207,7 @@ FR-1 pool CRUD (agent-agnostic credential) · FR-2 assign a pool entry to any ag
 
 The five Given/When/Then scenarios above plus **AC-11.1, AC-11.2 and AC-13.1** are the M1–M3 exit gate.
 
-NFR-1 upstream-mergeability: ≥90% of our code in new files, ≤5 upstream files touched and all additively (counted at M1 exit). NFR-2 crash safety: assignment must reuse the existing live write lock and pre-write intent log — no bespoke write path. NFR-3 projection is idempotent (property test, byte-identical on re-run). NFR-4 kill switch restores pre-feature behavior exactly (AC-10.1). NFR-5 assign/unassign are local-only, target P95 < 300 ms, overruns are defects. NFR-6 byte-level rollback available via existing `create_db_backup`. NFR-7 all integration tests run under a temporary HOME, never touching `~/.cc-switch/`.
+NFR-1 upstream-mergeability: ≥90% of our code in new files, ≤8 upstream files touched and all additively (counted at M1 exit; raised in writing from ≤5 — +1 mounting the rail, +1 our own i18n bundle, +1 our own MSW defaults, +1 an upstream test's click coordinates, +1 a one-line id hand-off so the projected card can speak pool language; §4.1 items 2/6/7/8/9). NFR-2 crash safety: assignment must reuse the existing live write lock and pre-write intent log — no bespoke write path. NFR-3 projection is idempotent (property test, byte-identical on re-run). NFR-4 kill switch restores pre-feature behavior exactly (AC-10.1). NFR-5 assign/unassign are local-only, target P95 < 300 ms, overruns are defects. NFR-6 byte-level rollback available via existing `create_db_backup`. NFR-7 all integration tests run under a temporary HOME, never touching `~/.cc-switch/`.
 
 The five Given/When/Then scenarios above (AC-2.1, AC-4.1, AC-6.1, AC-8.1, AC-10.1) are the M1–M3 exit gate.
 
@@ -263,19 +263,22 @@ src-tauri/src/commands/pool.rs  Tauri 命令
 
 落地时后端**合成一个目录** `src-tauri/src/downstream/`（`mod / schema / model / decide / project / dao / service / commands` 八个文件），没有分成 `downstream_schema.rs` + `services/pool/**` + `commands/pool.rs` 三处：目录越少，上游重构时我们要跟着找的位置就越少，`mod upstream_file;` 那一行也只有一处。上面这张图画的是**职责分层**，不是目录树。
 
-登记表（`scripts/downstream-guards.mjs` 的 `CONTROLLED_TOUCHES`）里现在是 **6 条路径，预算 6 条已满**，全为加性。今天**用掉 5 条**（1 / 2 / 4 / 6 / 7），只有第 5 条（`ProviderCardActions.tsx`）登记着还没动手。再要动第 7 个上游文件，必须先在本节写书面理由并显式改 `TOUCH_BUDGET` 与本节：
+登记表（`scripts/downstream-guards.mjs` 的 `CONTROLLED_TOUCHES`）里现在是 **8 条路径，预算 8 条**，全为加性。今天**8 条全部用掉**（1 / 2 / 4 / 5 / 6 / 7 / 8 / 9——编号 3 是"将来给 `AppSpec` 加位"的条件项，从未落地，不占预算）。第 5 与第 9 是 2026-12-16 D-10 那一批**一起**花的：只花第 5 条改不出菜单项的标题。**预算已满**，再要动第 9 个上游文件，必须先在本节写书面理由并显式改 `TOUCH_BUDGET` 与本节；`AppSpec` 加位（条件项 3）从今天起也没有格子了。
 
 1. `lib.rs` 的 `generate_handler!` 末尾（[lib.rs:1640](../src-tauri/src/lib.rs)，113 条）+ `downstream_schema::ensure()` 调用 —— **已落地**：顶部一行 `mod downstream;` + 末尾 11 条 `pool_*` 命令（diff 共 16 行，纯加性）。`ensure()` 没有放在启动路径，改在第一次 `pool_*` 写命令里跑，理由见 [§13.5](#135-建表不在启动路径上)
 2. `src/App.tsx` 挂载右栏与 `PoolAssignedView` —— **已落地（T-31）**：两处 import、中栏默认列表外面包一层 `<PoolAssignedView>`、在 `renderAppPage()` 里把正文与 `<PoolRail>` 并排成一行——**页头下面**，不是 `</main>` 之后（那一层从窗口第 0 像素起画，会压住页头，见 §13.15），设置页不挂。挂在这里而不是 `ProviderList.tsx` 里的理由见 [§4.6](#46-右栏-rail-的视觉规约) 那条"为什么不进 ProviderList"
 3. `AppSpec` 若需加位则枚举末尾追加——前端 [src/config/appSpecs.ts](../src/config/appSpecs.ts)、后端 [src-tauri/src/app_config.rs](../src-tauri/src/app_config.rs) 的 `enum AppType`（两者由 I-8 的既有 parity 测试钉在一起）
 4. **`README.md` 顶部 fork 横幅**（v0.4 新增）：一段引用块 + 界面稿 `downstream/mockups/frame-A-main.png`，用 `<!-- downstream:fork-banner:start/end -->` 两个哨兵包起来，**整块置于上游内容之上**。窗口内 `README.md` 被改 **18/800** 次（在 `upstream/main` 上量，2026-12-14；`HEAD` 窗口是 17——两个窗口的 800 条提交不是同一批。≈每 4–5 周遇上一次），届时**整块重贴**而不是合并进它——这是本条能进预算的全部理由。
    **横幅里的图必须用 Markdown 图片语法，不能用 `<img src="…">`**：上游有 `tests/config/readmeParity.test.ts`，它把八份 README 里每一个 `href="…"` / `src="…"` 按出现顺序逐个比对（`htmlLinks()`），只给英文版加一张图就会让其余七份各红一条。这条是踩过之后写下来的（提交 `ccd43e10c` 引入、`06b9391d1` 之后才发现）。同理横幅里不写 `>` 标题以外的 HTML。
-5. **`ProviderCardActions.tsx` 隐藏池条目的 Delete**（FR-13）：实测该文件窗口内改动 **0/800**（全历史 14 次），是全仓库最冷的高价值触点；对比 `presentation.ts` 12/800、`ProviderCard.tsx` 29/800，选它冲突面最小。上游把 Delete 放在这个文件的 `⋯` 菜单里（[ProviderCardActions.tsx:229-240](../src/components/providers/ProviderCardActions.tsx#L229-L240)），且它已支持 `deleteDisabledReason`（禁用 + 理由）——我们选择**整行不渲染**，因为要求是"中栏不得出现删除标记"，而不是"出现但灰着"；指路信息由行上的 `◈ pool · N agents` 徽章承担
+5. **`ProviderCardActions.tsx` 把投影行菜单底部那条红色 `Delete` 换成「收回」**（FR-6 / FR-13，D-10；**2026-12-16 已用**）：实测该文件窗口内改动 **0/800**（全历史 14 次），是全仓库最冷的高价值触点；对比 `presentation.ts` 12/800、`ProviderCard.tsx` 29/800，选它冲突面最小。上游把 Delete 放在这个文件的 `⋯` 菜单里（[ProviderCardActions.tsx:233-244](../src/components/providers/ProviderCardActions.tsx#L233-L244)），且它已支持 `deleteDisabledReason`（禁用 + 理由）。
+   **原计划与落地的不同，改因记录在 §11 D-10**：原本只"整行不渲染"，因为要求是"中栏不得出现删除标记"。真机跑过一遍之后这条不够——中栏那张卡是上游真卡片，把删除拿掉而什么都不说，用户看见的是"这张卡没有删除，但也没说它是谁"，而它明明**是**一个池条目的投影。落地成：投影行不渲染 `common.delete`，改渲染一条**非红色**的「从 <agent> 收回——凭据仍留在池里」，点的动作经 `App.tsx`（受控 2）分流到 `pool_unassign`，不是上游那条删除命令。**为什么不能只改这一个文件**：它只看得到 `providerName`，看不到 id（[ProviderCardActions.tsx:67-81](../src/components/providers/ProviderCardActions.tsx#L67-L81)），而"这一行是不是池的投影"是 `pool-` 前缀的事（§13.2）——于是需要第 9 条那一行传参。非池条目（含库里读不出来、只能删除的那类）保留上游自己的 Delete，一字不改。
 6. **`tests/config/localeParity.test.ts` 得认识我们自有的 bundle**（T-34 带出来的，**今天已用**）：上游那条检查把整个 `src/` 递归扫一遍，要求"代码里每一个字面量 `t("a.b")` 都在 `en.json` 里有定义"。右栏的 38 个键住在 `src/i18n/pool/en.json`，按现状就会被报成"缺文案"。改法只有一处：给这条检查的 `exists()` 补一支"也查我们那份 bundle"（+13 行，纯加性）。**刻意没把我们的键并进 `reference`**——`reference` 同时喂着上面那组"每个英文键都必须在其余七份里存在"的用例，把 `pool.*` 塞进去等于要求另外七语去翻译一份它们根本不发的 bundle，一条加性改动会立刻炸出 7×38 条红；我们自己那份 bundle 的 en/zh 对齐由 `tests/components/pool/poolBundle.test.ts` 盯。另一条路（把键写进上游 `en.json`）否决：那要动的是八份 locale 文件本身，I-5 直接作废，还要搭进 7 份机翻
 7. **`tests/msw/handlers.ts` 得回答我们自己的命令**（T-31 带出来的，**今天已用**）：上游的 `tests/setupTests.ts` 把"没有 handler 的 Tauri 命令"直接判失败——这是条好守卫（组件悄悄走了错误分支比报错更糟），所以我们每问一次后端，假后端就得有一条相应对策。右栏在每个 agent 页读一次 `pool_status`，于是 24 条 App 集成用例一起红。加进去的是 11 条 `pool_*` 的**惰性默认答案**（状态=未启用、列表=空）——正是真实安装"没人开过这个功能"时的样子，所以已有断言看见的界面与昨天一致。错误信息本身就是上游写的"add one to tests/msw/handlers.ts"，我们用的是它留的那个口子
 8. **上游的一条集成测试点的是"那颗按钮在页头"这件事**（2026-12-16，**已用**）：`tests/integration/App.test.tsx` 有一条用例证明 Qoder 用的是通用页头 + 共用新增对话框，它的点法是 `within(document.querySelector("#content-area header")).getByRole("button", {name: /添加供应商/})`。我们把那颗按钮搬进右栏池头（§4.6）时它还活着——因为池默认关着，页头那颗就还在；池常驻（D-9）以后那个条件恒假，这条测试**真的红了**（不是疑似，报错原文是 `Unable to find an element with the role "button"`）。三个选择里人挑了"按钮留在池头"，于是这条测试改成去池头点（`[data-pool-rail]`），代价是一格受控触点：**NFR-1 由 ≤6 提到 ≤7**，理由就是这一条。教训比这一格值钱：**搬一颗按钮的位置，在这个仓库里等于改一条上游测试**，写文案的那天没人记下这件事——所以从现在起，凡"把上游的东西换个地方摆"的改动，落笔时就要问"上游有没有测试钉着这个位置"。
+9. **`src/components/providers/ProviderCard.tsx` 多传一行 `providerId`**（2026-12-16，D-10 带出来的，**已用**）：第 5 条要按"这一行是不是池的投影"换菜单项，而 `ProviderCardActions` 手上只有 `providerName`——名字会撞、可被用户改，唯一可靠的是 id 前缀。可选的三条路里这条最便宜：**(a)** 本条——在 `ProviderCard` 已经握着 `provider` 变量的那一行旁边多传一个 `providerId={provider.id}`，`ProviderList.tsx` 一字不改，diff 1 行；**(b)** 用 React context 把"当前哪些 id 是池投影"灌到卡片下面，零上游文件，但 CardActions 仍然要 id 才能查表，绕回原问题；**(c)** 不改标签、只在确认框里说人话——零新增触点，代价是中栏继续把"收回"写成"删除"，正是 D-10 要修的这件事。本条实测窗口内改动 **29/800**（第 5 条引的那组数里就有它），比 `presentation.ts` 热、比 `ProviderList.tsx` 冷，选它是因为**只加一行、不改任何既有调用**。
 
 **第 6、7 两条把 NFR-1 从 ≤5 顶到了 ≤6，这是一次显式的规约变更，按本节自己定的规矩走**：多出来的两格都是**上游测试与测试替身**（一份 parity 检查、一份 MSW 假后端），**没有一行运行时代码多碰**，两处 diff 共 ~45 行、纯加性、合并冲突面接近零（这两个文件上游改的时候通常是在末尾追加）。要否决这条变更也很容易：把 `TOUCH_BUDGET` 改回 5，守卫立刻把这两处 diff 报成违规——那时该改的是实现（比如让右栏别在关着的时候问后端），不是这条注释。数字仍然每天算给你看，这是它和"超了就当没超"的全部区别
+**第 9 条把 NFR-1 从 ≤7 顶到 ≤8，同样是一次显式的规约变更，按本节自己定的规矩走**：它换来的是**一个字符串**——投影行菜单底部那条从「删除」变成「收回」。值不值这一格是可以争论的，而争论有明确的落点：把 `TOUCH_BUDGET` 改回 7，守卫立刻把这一行报成违规，那时该改的是实现（回到选项 (c)：只分流、不改标签），不是这条注释。**这一格买的不是功能，是「这个项目说话的方式」**，所以它必须在文档里说价，不能像上次那样等测试红了才记账。
 
 窗口内一次也不改的文件不等于永远不会改；`0/800` 只说明"当前冲突期望值最低"，不减免 PR 里逐行列出改动行的要求（[§10.3](#10-变更控制--change-control)）。
 
@@ -413,7 +416,7 @@ struct DeleteReport { removed: PoolEntryId, outcomes: Vec<ApplyOutcome> }
   - **符号规则**：状态用填充表示，动作用符号表示；每枚符号必须有 tooltip 与 `aria-label`；**文字保留在 toast、对话框与后果确认里** —— 符号承担高频重复动作，文字承担不可逆后果。符号集合上限 12 枚，新增走 §10
   - **符号可用性实测**：本机 Segoe UI 下 `⏻`(U+23FB) 与 `⭘`(U+2B58) **无字形**，"已写入文件但进程未重载"改用 `◐`；`⌁ ⊕ ⊖ ✓ ◌ ⚠ ✗ ↻ ◐ ⬤ ⣿` 可用。**实现必须换成 SVG 图标**，Unicode 只用于本稿
 - **删除动词只属于池（FR-13）**：中栏是子集视图，它看不到"这条还被谁指派着"，所以它没有资格提出"删掉会怎样"这个问题 —— **把删除放在信息最少的地方，等于让用户在最看不清后果的位置做不可逆决定**。
-  - 上游的删除**不是卡片上的垃圾桶图标**，而是 `⋯` 菜单底部一条红色 `Delete`（[ProviderCardActions.tsx:229-240](../src/components/providers/ProviderCardActions.tsx#L229-L240)）。所以"中栏不放删除标记"不等于"什么都不用做"：池条目的投影行在中栏仍是上游真卡片，那条 `Delete` 默认就在。实现见受控触点 5（整行不渲染），指路由行上的 `◈ pool · N agents` 徽章 tooltip 承担
+  - 上游的删除**不是卡片上的垃圾桶图标**，而是 `⋯` 菜单底部一条红色 `Delete`（[ProviderCardActions.tsx:229-240](../src/components/providers/ProviderCardActions.tsx#L229-L240)）。所以"中栏不放删除标记"不等于"什么都不用做"：池条目的投影行在中栏仍是上游真卡片，那条 `Delete` 默认就在。落地见受控触点 5 + 9：投影行菜单底部不渲染 `Delete`，改渲染一条非红色的「收回」，点的动作在 `App.tsx` 分流到 `pool_unassign`（D-10）。行上的 `◈ pool · N agents` 徽章仍未做——它不再承担指路责任，只是锦上添花
   - **例外只有一种**：非池条目（`＋ Add agent-local entry`、以及[库里读不出来的行](../src/components/providers/ProviderList.tsx#L600)只能删除的那类）保留上游自己的 Delete —— 它们从不在池里，若中栏也拿掉删除，这些行就永远删不掉了。官方登录卡另有上游自己的拒绝逻辑（`ensure_card_deletable`，[mod.rs:7491](../src-tauri/src/services/provider/mod.rs#L7491)），不由本功能改动
   - 池侧删除 = 一次显式动作，`Delete from pool` **用文字不用符号**（不可逆后果由文字承担，FR-12 的同一规则），确认框逐名列出被指派的 agent 并说明这是"先解除 N 个指派、再删条目"的两步合一；未指派任何 agent 的条目直接删，不打断
   - **`pool_delete` 因此不再返回 `bool`**（见 §4.5）：删一个被 N 个 agent 持有的条目本身就是一次扇出，必须逐 agent 报告
@@ -724,6 +727,55 @@ pool_scan_external(path)   -> Vec<ReadRow>    // S3，依赖 D-5
 
 ---
 
+### 4.14 池里到底存了什么，以及"改一次到处生效"是怎么发生的（给人读的那一版） / What the pool actually stores, and how one edit reaches every agent
+
+这一节是 2026-12-16 被人问出来的：「请告知 provider 池的数据存储格式，以及实时翻译到各个 agent 的功能实现逻辑。」
+它不设计新东西，只做一件事——把散在 §4.5 / §4.10 / §4.12 / §4.13 里的**已经成立的事实**摆成三张表，
+让人可以不看代码就检查我们有没有说到做到。（同一份内容在实现注释里都有，但注释回答"这行为什么这么写"，
+不回答"这台机器上现在存着什么"。）
+
+**表一：我们自己的两张表（`src-tauri/src/downstream/schema.rs` 立，懒建，只写这三处）**
+
+| 表 | 一行是什么 | 关键列 | 为什么这么存 |
+| --- | --- | --- | --- |
+| `provider_pool` | 一份**供应商凭据的母本**（与任何 agent 无关） | `id` = `pool-<32hex>`；**母本只有三样**：`base_url` / `api_key` / `wire_protocol`；显示位 `name` / `category` / `icon` / `notes` / `website_url`；`meta`（来源与"当时是从哪一行抄的"）；`source_key`（UNIQUE，收拢幂等就靠它）。**没有 `model` 列**——模型属于"这个 agent 要说什么模型"，住在下面的 `override_json` 里（§13.22 那个 `lost[]` 就是这条的账单，T-73） | `id` 同时就是投影行的 id——**池条目与它在某 agent 里的那一份共享同一个 id**，所以"这张卡是池的投影"这句话不需要额外的表就能说出口 |
+| `provider_assignment` | 一条**接线**（母本 ⇄ 某个 agent） | 主键 `(pool_id, app_id)`；`enabled` / `is_current` / `in_failover_queue`（这三个是从上游那行**抄过来**的显示位，不是我们的真相）；`override_json`（只有这个 agent 需要的差异）；`projected_hash`（上次投影写出的那行的指纹 = 漂移检测的起点） | 「收回」= 删这一行，母本一个字节不动（FR-6 / I-7）。`projected_hash` 不在 = 从没投影过；在而对不上 = 有人手改过，我们**不覆盖**（`skippedDrift`） |
+| `settings` 里我们的三个键 | 幂等标记与脱敏盐 | `downstream_schema_version`（不碰上游的 `user_version` 梯子，I-4）· `pool.onboarded_at` · `pool.key_salt` | 带命名空间，删掉这三个键 + 那两张表 = 干净回到上游 |
+
+> **Key 的存法要说白：明文存在我们自己的 `provider_pool.api_key` 里**，与原版把 Key 存在 `providers.settings_config`
+> 里是同一信任级别（本机、同库、同文件权限），没有加密，也不假装加密。A-5 管住的是它**不离开进程**：
+> 收拢预览只带尾四位掩码与加盐摘要过 IPC，`pool_translate` 回填表单时把 Key 交给**本机**的上游表单，
+> 落盘仍由上游的写文件路径完成（I-3）。防的是"顺手写进日志/测试/提交"，所以夹具一律假 Key（`sk-****…`）。
+
+**表二：改一次之后发生了什么（写侧，`service.rs`；一次编辑 = 一次扇出 = 一次 L2）**
+
+```
+pool_update_entry（人手按保存，没有自动路径）
+  └─ L1 对每个持有者循环：
+       decide_entry → Direct / Routed / Blocked（协议判定只有一份，I-8）
+       check_drift  → Safe / Drifted / UnknownOrigin（漂移不覆盖，只报告）
+       project()    → 该 agent 的方言（模板只有 claude / codex / gemini 三家，其余 TemplateUnsupported）
+       save_provider→ 写进 `providers` 那一行（id 就是 pool id）→ set_projected_hash
+  └─ L2 上游的 sync_current_to_live 调**一次**：生效文件只有它一个作者（I-3）
+```
+
+回报是**逐 agent 六态**（`appliedLive / waitsUntilSwitch / skippedDrift / needsRouter / blocked / failed`），
+界面原样画，不折叠成"已保存"。六态里只有两态是真的"没写进去"，其余四态都写了，差别在**什么时候生效**——
+对 13 家累加式 agent，"行存在"就已经在文件里（§4.13-D，T-66 要按家族分岔）。
+
+**表三：翻译这件事有两处，不是一处**
+
+| 方向 | 什么时候用 | 走什么 | 失败时说什么 |
+| --- | --- | --- | --- |
+| 池 → 方言（写出） | 指派 / 编辑扇出 / 回填表单 | `project()`：模板 + `override_json` | `TemplateUnsupported`（16 家今天没有模板，拒而不猜） |
+| 方言 → 池（读回） | 收拢存量 / 编辑器提交前 | `codec::read()`：三家各自经**上游自己的**取值函数（`ClaudeProjection::of` 等），不抄第四份表 | `NO_READER` / `NO_STATIC_KEY` / `KEY_SHAPE_NOT_PORTABLE` / `NO_ADDRESS` / `UNKNOWN_WIRE` / `BROKEN_DIALECT`，码在句子最前面，前端按前缀翻文案 |
+
+两个方向合起来是**一条命令** `pool_translate`（D-11 / T-72）：给 `poolId` 是翻出去，给
+`settingsConfig` 是翻回来，恰好给一个。为什么不拆两条：拆了就等于承认有两份方言知识，
+而 §4.12 数过这个仓库已经有六份了。**已知不完美的地方写在 §13.22**：codex 的地址回读会带 `/v1`，
+而 codex / gemini 每次保存都会被告知"有几个字段留在 agent 侧"——那几个字段是我们自己的模板写进去的（T-73）。
+
+
 ## 5. 工作分解 WBS / Work breakdown
 
 **中文**
@@ -758,8 +810,17 @@ pool_scan_external(path)   -> Vec<ReadRow>    // S3，依赖 D-5
 | T-33 | 扇出确认对话框 | T-22,T-30 | 新增 | S | 1d | AC-2.1 文案含具体 agent 名 |
 | T-34 | 自有 i18n bundle（`addResourceBundle`） | T-30 | 新增 | S | 1d | I-5 守卫绿（八份 locale 零 diff） |
 | T-35 | `PoolAssignedView`：计数条 + 补集灰显区 | T-21 | 新增 | M | 1.5d | `git diff` 证明 `ProviderList.tsx` 零改动；计数与分母同源 |
-| **T-37** | **删除入口收归池**：池条目在中栏不渲染 Delete + 池侧 `Delete from pool` 确认（名单 + 两步合一）+ `pool_delete` 改返回 `DeleteReport` + 枚举上游删除入口的守卫测试 | T-20,T-30,T-32 | **改 `ProviderCardActions.tsx` 1 处（受控触点 5）** | M | 1.5d | AC-13.1 与 AC-13.2 通过；非池条目的 Delete 逐档不变 |
+| **T-37a** | **收回分流**：中栏投影行的删除动作在 `App.tsx` 里改走 `pool_unassign`，确认框标题/正文/按钮改说"收回——凭据仍留在池里"（非红色） | T-20,T-30 | 只改 `App.tsx`（受控 2，不新增） | S | 0.5d | 点投影行的删除**不再**调用上游删除命令；`provider_assignment` 与 `provider_pool` 各按其语义变化；非池条目一字不变 |
+| **T-37b** | **菜单项标签**：投影行不渲染 `common.delete`，渲染一条非红色的「收回」（需 `ProviderCard` 传 `providerId`） | T-37a | **改 `ProviderCardActions.tsx`（受控 5）+ `ProviderCard.tsx`（受控 9）** | S | 0.5d | 投影行菜单里没有「删除」；非池行仍是红色「删除」+ `deleteDisabledReason`；两条都有 HoverTip |
+| **T-37c** | 池侧 `Delete from pool` 确认（逐名列举被指派 agent + 两步合一）+ 枚举上游删除入口的守卫测试 | T-37a,T-32 | 自有文件 | M | 1d | AC-13.1 / AC-13.2；`DeleteReport` 已在，缺的是确认框那一半（**本批未做**） |
 | T-24b | 核实"删掉的条目正是某 agent 当前项"时上游对 live 文件的处理（`ProviderService::delete_inner` 各 agent 分支） | T-24 | 读码，无改动 | S | 0.5d | 结论写回 AC-13.2 的确认文案；上游级联形态参考 `delete_universal`，但其 `let _ =` 吞错不可照抄 |
+| **T-68** | **中栏计数条进模式分支**：`SwitchModePanel` 那条 `modeAppId` 分支也包 `PoolAssignedView`（今天只有无连接模式的 agent 有那条计数条，Claude Code / Codex 整条不挂） | T-35 | 只改 `App.tsx` | S | 0.5d | 在 Claude Code 页能看见"N 条池条目里占 M 条 · 显示未指派"；补集那一段在模式页也能展开 |
+| **T-69** | **池条目对话框（复用上游表单）**：`PoolEntryDialog` = 我们的外壳 + 协议选择 + `forms/ProviderForm`；右栏新增与编辑共用它，删掉自造的 `PoolAddForm` | T-30,T-33,D-11 | 自有文件（import 上游 `pub` 表单） | M | 1.5d | 添加与编辑走同一组件；编辑回填的是该 agent 方言（经 `pool_translate`）；装不下的字段以 `lost[]` 明说 |
+| **T-70** | **悬空接线**：`pool_providers_for_app` 回报"接线在、投影行没了"，行上给一颗「重新投影」（= 再 `pool_assign` 一次，幂等） | T-24,T-30 | 自有文件 | S | 0.5d | 手工删掉投影行（历史数据 / 导入洗掉）之后右栏不撒谎；重新投影一次即恢复，`projected_hash` 更新 |
+| **T-71** | **写侧失效补全**：`assign` / `unassign` 的 `onSuccess` 也要失效上游的 `["providers", appType]` 查询（真机跑出来的：指派后中栏不刷新，要切页才看见；收回后那张卡还留在原地） | T-31 | 自有文件 | S | 0.2d | 指派后卡片立刻出现；收回后卡片立刻消失或（被手改过而降级时）以普通本地卡留下 |
+| **T-72** | **`pool_translate`**：池条目 ⇄ 某 agent 方言的双向翻译（命令面 12 → 13），编排出走 `project()`、解码回 `codec::read()` | T-69,T-51 | 自有文件 + `lib.rs` 注册 + MSW 默认值 | M | 1d | 三家各一条往返测试：条目 → 方言 → 条目，字段相等（`lost[]` 允许非空）；读不出来的方言回 refusal 码 |
+| **T-73** | **`lost[]` 不该由我们自己造成**：投影写进方言的 `model_reasoning_effort`（codex）与 `env.GEMINI_MODEL`（gemini）在回读时算"装不进池"，于是这两家每次保存都被提醒一次 | T-72 | 自有文件（`codec.rs` / `project.rs` / `PoolEntryDialog.tsx`） | S | 0.5d | 三条路线选一（接进 `override_json` / `translate_out` 标出"模板写的" / 回读时按来源分组）；改完那两条 `want_lost` 断言跟着变，**先改测试再改实现** |
+| **T-74** | 中文里的虚线下划线（`decoration-dotted` 在 CJK 上几乎看不见）与 `ListItem` 把描述拼进 accessible name 那两处真机观察 | T-30 | 自有文件 | S | 0.5d | 中文截图上"次级链接"仍是次级；a11y 树里那条不再拼地址/Key 计数 |
 | **M4** | **P3 收拢与安全** | | | | | |
 | T-40 | 重复检测启发式（URL+Key 归一化） | T-11 | 新增 | M | 2d | 假阳性样本入测试 |
 | T-41 | 收拢向导 UI + 自动备份 | T-40 | 新增 | L | 3d | AC-8.1（默认不勾选） |
@@ -942,6 +1003,8 @@ Changes to this document go through a PR whose body names the affected FR and in
 | **D-7** | **要不要把「与原版同形」登记为不变量 I-10**（投影行与生效文件的字节形态 = 原版自己写出来的形态；见 §4.13-E） | 它一旦被接受就约束此后每一条投影：**不许手抄默认值、不许自造文件写法、不许绕过 `sync_current_to_live`**。冲突暴露估算 ≈ 零新增（我们本来就只经那一个出口落盘）；代价是"原版侧的用户手改/删除"从此是我们的常态输入而不是异常。新增不变量按 §10 需书面理由 | 未登记，但已在 §4.13 与 AC-19.1 / AC-19.2 里先行生效。**我的建议是接受**——它就是"这个 fork 能与原版共存"的全部前提 |
 | **D-8** | **fork 与原版要不要共用同一个 bundle identifier 与 `ccswitch://` 协议**（今天 `tauri.conf.json` 写的还是 `com.ccswitch.desktop`，scheme 也是 `ccswitch`） | 装在同一台机器上的两份 app 现在**共用同一把单实例锁**（`tauri_plugin_single_instance` 按 identifier 建锁）：后启动的那一份会把 URL 转交给**先启动的那一份**，于是用户点了 fork 的深链接，弹出来的是原版窗口；Windows 的协议注册表项也是后装者赢。§4.13 的收拢让这件事从"边角不便"变成"日常会撞"——首次运行就要人点按钮，而两份 app 都读得懂那份库。改动很便宜（换 identifier + 换 scheme + `tauri.conf.json` 的 updater endpoints 那一栏），**贵的是后果**：换 identifier 之后单实例锁、协议注册、`%APPDATA%` 里的安装元数据全部分家，而**数据目录今天仍然共用**（那就是 D-5），所以要一起答"两份同时写一份 WAL 库怎么办" | 未决。**我的建议：换 identifier 与 scheme（例如 `com.ccswitch.downstream` / `ccswitchd://`），数据目录维持共用直到 D-5 有结论**；换之前先在本文钉住"两份同时开着时谁赢"的行为，别让它靠安装顺序决定 |
 | **D-9** | **Provider Pool 要不要提供"关掉它"的开关**（人已于 2026-12-16 定：**不提供**，池常驻） | 删掉的东西是一整套：settings 键 `pool.downstream_enabled`、`pool_enabled` / `set_pool_enabled`、命令 `pool_status` / `pool_set_enabled`（命令面 14 → 12）、写闸门 `write_gate`、前端 `usePoolStatus` / `useSetPoolEnabled` / 顶上那颗开关、五态里的 `off` 与那块关闭态说明板、`pool.enable` / `pool.disable` / `pool.off.*` 文案。AC-10.1 与 NFR-4 那句"关掉等于未部署"随之作废，接手的是三条更具体的：没被点的动作不写、只写我们自己的两张表与带命名空间的键、生效文件只走 I-3。**代价两条，都要记账**：① 建表时机从"第一次真写"变成"第一次用到"——读命令现在也 `schema::ensure`，所以用户第一次打开应用，库里就会多出我们自己的两张表（写侧仍不启动、仍不自动）；② 少了一个"出了事先关掉再说"的现场止血阀，剩下的止血手段是换回上游版本（我们的东西全是加性的，删应用不留半成品）。细节见 §13.21 | **已决（人定，2026-12-16）**：池就是这款产品本身，界面始终有它。今天 6/7 格受控触点里的第 7 格就是这一条带出来的（§4.1 第 8 条） |
+| **D-10** | **投影到 agent 的那张卡在中栏说什么语言**（人已于 2026-12-16 定：说池的语言） | 一张上游真卡片自带三样上游行为：`Delete`（删的是投影行，**不解除接线**）、`编辑`（改的也是投影行，等于每次手改都制造漂移）、以及"使用中删不掉"这条上游本就有的保护。还有两个查出来的洞：**(a)** 非当前的投影行能被上游删掉，接线行毫发无损地留在原地 → 右栏继续显示"已指派"、中栏没有卡，下一次扇出又静默把行造回来；**(b)** 中栏那条计数条只挂在**没有连接模式**的 agent 上，Claude Code / Codex 整条不挂 | **定的是**：`Delete` 换成「收回」（经 `App.tsx` 分流到 `pool_unassign`，凭据留在池里）；**`编辑` 保持上游语义**——改投影行就是 §4.3 两出口里的"把手改留在 agent 侧"，要改池的母本去右栏行上那颗编辑（T-69），把编辑也改走会让漂移那条逃生通道没有入口；**使用中不可删**由上游既有守卫继续承担（前端灰 + 后端 `is_referenced` 拒，[mod.rs:7619](../src-tauri/src/services/provider/mod.rs#L7619)，真机核对过，不改）。**代价：一格新触点（§4.1 第 9 条），NFR-1 ≤7 → ≤8**。洞 (a) 由 T-37a 堵正常门 + T-70 读侧自检兜历史数据；洞 (b) = T-68 |
+| **D-11** | **添加 / 编辑池条目的界面：自造小表单还是复用原版对话框**（人已于 2026-12-16 定：复用原版） | 今天有两扇门、两种语言：橙色的"添加供应商"开**上游对话框**→ 写成这个 agent 的私有 provider；下面那条"添加到池"开**我们自己的五格小表单**→ 进池。用户看见的是同一个动作的两个名字，而它们的落点完全不同 | 右栏的新增与编辑都起**上游那个表单组件**（`forms/ProviderForm`，props 全可注入：`appId / initialData / onSubmit / submitLabel / isProxyTakeover`），我们的对话框只做外壳 + 协议选择；**自造的那个小表单删掉**——它就是 [PoolRail.tsx](../src/components/pool/PoolRail.tsx) 注释里自己禁止的"看起来像但功能小一号"那颗。**0 个受控触点**（不动 `AddProviderDialog.tsx` / `EditProviderDialog.tsx`，直接 import 它们共用的表单）。两个已知代价写在这里不藏：**(i)** 表单会读 live 配置做冲突提示，池模式下那是错的，用 `isProxyTakeover: true` 绕开，等于借了它的一个内部开关；**(ii)** 上游表单能编辑池装不下的字段（成本倍率、User-Agent、`meta`…），提交时把这些字段回成一句"这些留不住"（复用 codec 的 `lost[]`，不新造机制）。为了双向翻译加**第 13 条命令** `pool_translate`（池条目 ⇄ 某 agent 的方言），命令面 12 → 13（T-72）|
 
 **当前假设（若与后续事实冲突，按本文变更控制更新）**
 
@@ -953,6 +1016,7 @@ Changes to this document go through a PR whose body names the affected FR and in
 **English**
 
 D-1 Apple Developer ($99/yr) for macOS signing and notarization — **blocks M3**; decides whether the product serves developers or general users; M3 does not start while open. D-2 Windows code-signing certificate — its value rests on upstream being unsigned, which is **unverified**; the test is `Get-AuthenticodeSignature` returning `Valid` on a released binary (a Tauri updater `.sig` is not Authenticode); open. D-3 product name — determines `identifier`, deep-link scheme, UI copy, domain; must be settled before M4. D-4 / T-1 whether export, WebDAV, S3 and backup paths redact keys today — sets FR-9's scope and T-42's size; **resolved by T-03**: all four carry plaintext keys, only export can safely redact (§4.7).
+D-10 what language the projected card speaks in the middle column — decided 2026-12-16: pool language. The `Delete` item becomes "收回/unassign" (routed to `pool_unassign`, credential stays in the pool); "cannot delete the one in use" stays upstream's job (frontend disables, backend refuses via `is_referenced` — verified, unchanged); the card's `编辑` keeps upstream semantics on purpose, because taking that away would remove the only entry to §4.3's "keep the hand edit on the agent side" exit. Cost: one new controlled touch (§4.1 item 9), NFR-1 ≤7 → ≤8. D-11 add/edit UI for pool entries — decided: reuse upstream's form, do not invent one. Both the rail's add and edit now mount `forms/ProviderForm` (every prop injectable) inside our own dialog shell; our hand-rolled five-field form is deleted as the "looks similar but does less" button our own comment forbids. Zero controlled touches; two known costs stated up front: the form reads live config for conflict hints (bypassed via `isProxyTakeover`), and fields the pool cannot carry come back as the codec's existing `lost[]`. Command surface grows 12 → 13 for `pool_translate` (pool entry ⇄ one agent's dialect).
 
 Standing assumptions (update via §10 if facts conflict): v1 keeps plaintext SQLite with no keyring, matching upstream's status quo; the four existing `AppSpec` bits are sufficient to drive every decision, and any new bit is appended at the enum's end keeping I-8 green; the `providers` schema and the `sync_current_to_live` signature will not break during development (watched as R-1); and P0–P2 can proceed regardless of the distribution decision, being pure code with no signing dependency.
 
@@ -1512,6 +1576,76 @@ NFR-1 从 ≤6 提到 ≤7，理由写在 §4.1 第 8 条。真正值钱的那�
 
 **English:** the ask was one sentence — "the disable-pool switch is not needed, the pool should always be there" — and it deleted a whole subsystem, so this section is the inventory in case anyone ever wants the switch back: the `pool.downstream_enabled` key plus `pool_enabled`/`set_pool_enabled`; the `pool_status` and `pool_set_enabled` commands (the command surface went 14 → 12); `write_gate` and every `if !enabled` in the read paths; the frontend's `usePoolStatus`, `useSetPoolEnabled`, `poolKeys.status`, the `PoolStatus` type and the `enabled` argument on nearly every hook; the `Switch` and its tooltip, the `off` rail state and the explanation card (five states → four); the `pool.enable`/`pool.disable`/`pool.off.*` copy (four of those strings survived, moved under `empty.*`, because the first-run sentence still has to be sayable — and English now says *Import* where it used to mix Import and Consolidate); and the two MSW defaults (fourteen commands → twelve, "feature off" → "pool exists and is empty"). Three testable rules replace the "off means not deployed" clause: nothing writes unless a hand clicked it, we write only our own two tables plus three namespaced settings keys, and live files still have exactly one author (I-3). The cost is stated in the same breath: there is no on-the-spot kill switch any more (the fallback is reverting to upstream — everything we add is additive), and **table creation moved earlier**, because reads now `schema::ensure` too (a rail that mounts and queries entries against a missing table shows `no such table` on the first screen). "Nothing in the database until someone enables it" became "opening the app the first time creates our two tables"; the write side is still off the startup path. Payoff one: `cargo clippy --lib` — added a day ago for the §13.20 hole — caught `schema::installed_version` as dead code in the *production* build, its only non-test reader having just been deleted; every `--tests`-flavoured gate was blind to it. Payoff two, and the one worth keeping: **moving a button costs a controlled touch.** The yellow "Add provider" had been relocated into the pool head on the human's earlier instruction, with the page-header one left behind a condition that was always false while the pool defaulted to off; delete the switch and the condition is gone, and upstream's `App.test.tsx` — which clicks that button *inside `#content-area header`* — genuinely went red (`Unable to find an element with the role "button"`). Given three ways out, the human chose "keep it in the pool head", so NFR-1 goes 6 → 7 with the reason written up in §4.1 item 8. The lesson is procedural: **any change that relocates something upstream owns has to ask the same day whether an upstream test pins that location** — this one found out a day late, via a red suite with a commit half-written. One lie also got fixed: `pool.onboarded_at`'s comment claimed the first-run card branches on it; the UI never reads it (the empty state looks at `readableRows`). Today's tally: touches 6/7, own-code share still 98.7%, `cargo test --lib downstream::` 118 green (seven switch tests went away — three in `commands.rs`, four in `mod.rs` — and four took their place: one pinning that our settings keys carry our namespace, plus three source-scan tests for "every command touching our tables must build them first", "the one write-free command must never build them", and "the kill switch stays deleted"), 6 files / 58 pool frontend tests, 56 files / 1522 across pool+config, and 57 files / 1552 once `integration/App` (30/30) joins.
 
+### 13.22 中栏那张卡改口说池的话，编辑器换成上游那一扇（D-10 / D-11）
+
+人看真机截图看了三件事，都是同一句话的三个面：**中栏那张投影卡只有「删除」，没有「收回」；
+在用中的本来也不该能删；添加供应商要用原版那张界面；进了池之后还得能把输入界面调出来改。**
+前两条合成决策 **D-10**（投影卡的动作改口说池的话），第三条合成 **D-11**（编辑器复用上游那张表单，
+删掉我们自造的小表单）。存储格式与"实时翻译到各 agent"的实现逻辑按人要求写成了给人读的三张表，
+在 §4.14。
+
+**D-10 分两半，贵的不是行为那半。** 分流是免费的——中栏那套回调由 `App.tsx` 自己递给 `ProviderList`，
+`onDelete` 里加一个 `isPoolRowId(id)` 分支就够（受控 2 早已花掉）。但**标签**不在我们手里：那颗
+菜单是 `ProviderCardActions.tsx` 自己画的，它今天连 `provider.id` 都没收到。三个走法
+（`menuItems` 里塞一条 / `ProviderCard` 多传一行 `providerId` / 我们重画整张卡）里挑了第二个：
+**一行代码买"这个项目说话的方式"**，代价是 NFR-1 从 ≤7 提到 ≤8（§4.1 第 9 条写的是这笔账，
+写在那一行落笔之前）。守卫今天的实测就是 **8/8 满**。
+
+**两处刻意不动，写下来免得被"顺手统一"掉**：① 卡上的「编辑」仍是上游语义——它就是 §4.3 说的那条
+"手改留在 agent 那一侧"的出口，改它等于把 override 那条路堵死；② "正在使用中不能删"仍由上游
+那两条守卫管（前端 `presentation.ts` 的 `deleteDisabledReason` + 后端 `mode::current::is_referenced`），
+我们不重做删除，只做分流。
+
+**D-11 删掉的是我们自己那颗"看起来像但功能小一号"的表单。** 复用是零触点的：`forms/ProviderForm`
+的 props 全可注入，我们只 import 它，不改 `AddProviderDialog.tsx` 也不改 `EditProviderDialog.tsx`。
+**没走的那条路也记一笔**：外层那颗 `AddProviderDialog` 更"原版"（自带 modeView 分支与预设选择），
+但预设那一格在池里没有对应概念，要藏就得加 prop——那是第 9 格。于是今天直接借表单，
+预设那一格**根本不存在**，不是被藏起来的。命令面为此 **12 → 13**：新加的 `pool_translate`
+一条命令装两个方向（回填走 `project()`、提交前解码走 `codec::read()`），加两条就是两份方言知识（违 I-8）。
+
+**一条差点发出去的崩溃。** `ProviderForm` 对没有方言的 agent 是**直接 throw** 的
+（源码里写着 `should not receive`），而 19 家里今天只有 3 家有方言。对话框如果照当前窗口
+那家 agent 挂载表单，在 claude-desktop 里点那支笔不是"少个功能"而是白屏。所以表单语言是
+**问出来的**（`pool_decide`），而且判定回来之前**不挂载**——晚一点再换语言会重灌表单、
+冲掉用户正在打的字。退到"这个协议的老家人"时，界面上方那句话把它说出来。
+
+**往返测试抓到的两件事**（这条测试的存在理由就是抓这两件）：
+① codex 的地址在投影时被补成 `…/v1`，回读带回来的就是补过的那一份——幂等（第二遍不再变），
+但不是原样，所以期望值**按方言各写一遍**，不取并集；
+② `lost[]` 今天对 claude 是空的，对 codex 是 `model_reasoning_effort`、对 gemini 是 `env.GEMINI_MODEL`——
+**那两个字段是我们自己的模板写进方言的**，回读时池里没有对应的列，于是这两家每次保存都会提醒一次
+"这几个字段留在 agent 侧"。听着烦，但比静默丢掉诚实；接进 `override_json` 是 **T-73**。
+
+**守卫抓到了我自己的一次越界，所以这一段先写它。** 卡片菜单那三条断言我先写进了
+`tests/components/ProviderCardActions.test.tsx`——那是**上游的文件**，动它就得登记成第 9 格。
+守卫的报错原文是「NFR-1：改到了没登记的上游文件」（上面那句「8/8 满」是**在那次运行之前**写的，
+读起来像已经核过，其实没有——同一类错在 §13.20 已经道过一次歉）。两条路：抬到 ≤9，或者把这几条
+搬进自有文件。搬。`tests/components/pool/PoolProjectionCardMenu.test.tsx` 里 import 的是同一个组件、
+传的是同一组 props，**证的东西一个字没少**，而 NFR-1 停在 ≤8。值得记的是这条守卫的脾气：
+它不跟你讨论"测试文件算不算上游"，它只看 diff 里那个路径有没有登记——所以
+"只是加几行测试"这句话在这个仓库里也要花格子，除非花在自己的文件里。
+
+**T-70 那个洞是真机跑出来的**：上游的删除只删它自己那张卡，我们的接线毫发无损地留在原地，
+于是右栏一直画着"已指派"，中栏却什么也没有。读侧现在逐条回报 `projected`，那一行自己道歉并给一颗
+「重新投影」（= 再 `pool_assign` 一次，幂等）。两条纪律：**刻意不是第五态**（四态另有截图与测试钉着，
+而这是"某一行数据不一致"，不是"这个 agent 与池的关系"），**刻意不自动补**（自动补 = 替用户决定要不要这一行）。
+**T-71** 同源：指派之后中栏那张卡要切一次页才出现，因为我们的失效只覆盖 `["pool", …]`，
+漏了上游那把 `["providers", appType]`。**T-68**（中栏计数条）一并落地。
+
+今天的账（全部实测）：守卫 **8/8 满**，上游新增 454 行、自有 16191 行（还没算这批文档）= **97.3%**，算上文档 98.6% 上下——终值不写死，跑一行 `node scripts/downstream-guards.mjs` 就有；`cargo test --lib downstream::` **125 passed / 0 failed**
+（+6：`commands.rs` 三条往返与拒绝码，`integration_tests.rs` 三条真库行为）；`cargo fmt --all -- --check` ·
+`cargo clippy --lib` · `tsc --noEmit` · `prettier --check` · `knip` 全清（knip 抓到 `translateRefusalCode`
+是个没人用的导出，改成一处用它，而不是删掉它）；前端（搬进自有文件之后重跑）`tests/components/pool` **5 文件 47 条**、`pool + config + lib` **88 文件 1751 条**、
+`components + hooks + utils` **275 文件 3313 条**、`integration + contexts + i18n + icons + tray-panel + types`
+**12 文件 153 条**，三批各自全绿。中间有一次同样的 `components + hooks + utils` 跑出 **5 红**，
+命令原样重跑就 3312/3312 全绿——那 5 条的文件名这次没留下，所以只能说"与 §13.11 同一类"，
+不能说"与本批无关"。两条新踩的坑记下来：**这套测试机器跑出来的界面是中文**（OS locale），
+所以断言里写死英文句子会在别人机器上红、写死中文句子在这台机器上红——钉"说了哪句话"要两种语言各写一遍；
+`App.test.tsx` 里的 `ConfirmDialog` 是替身，它丢掉 `confirmText`，标题与按钮文案的覆盖只能落在组件测试里。
+
+**English:** the human looked at the live window and made three observations that are one sentence said three ways: *the projected card only offers "delete", never "unassign"; something in use should not be deletable in the first place; adding a provider should use the original form; and once an entry is in the pool, the form has to come back for editing.* The first two became decision **D-10** (the projected card speaks pool language), the third became **D-11** (reuse upstream's form, delete our mini-form). The storage format and the translation-to-each-agent logic were written up as three tables for a human reader in §4.14. D-10 splits, and the expensive half is not the behaviour: routing is free, because `App.tsx` hands the centre column's callbacks to `ProviderList` and one `isPoolRowId(id)` branch does it — but the *label* is not ours, it is drawn by `ProviderCardActions.tsx`, which never even received `provider.id`. Of the three ways out, we took "`ProviderCard` passes one more prop": **one line buys the way this project talks**, and it moves NFR-1 from ≤7 to ≤8 with the argument written into §4.1 item 9 *before* the line was written. The guard's measured number today is **8/8, full**. Two things deliberately did not change, recorded so nobody "tidies" them: the card's *Edit* keeps upstream's semantics — it is §4.3's exit for hand edits on the agent side — and "cannot delete what is in use" stays upstream's own pair of guards; we only route, we do not re-implement deletion. D-11 deleted our own "looks similar but does less" form. The reuse costs zero touches because every prop of `forms/ProviderForm` is injectable: we import it and touch neither `AddProviderDialog` nor `EditProviderDialog`. The road not taken is on record too — the outer `AddProviderDialog` looks more like the original, but its preset picker has no pool counterpart, and hiding it would need a prop, i.e. slot 9; so the picker simply **does not exist** here rather than being hidden. The command surface grows **12 → 13** for one command carrying both directions (encode via `project()`, decode via `codec::read()`), because two commands would mean two copies of dialect knowledge (I-8). One crash nearly shipped: `ProviderForm` **throws** for agents without a dialect ("should not receive"), and only 3 of 19 agents have one — so mounting the form in the current window's agent would give a white screen in claude-desktop, not a missing feature. The form's language is therefore *asked* (`pool_decide`) and the form is **not mounted** until the answer arrives (re-labelling mid-typing would wipe the user's input); when we fall back to a wire's home agent, the copy above the form says so. The round-trip test earned its keep twice: codex's address comes back normalized to `…/v1` (idempotent — the second pass does not drift — but not identical, so expectations are written per dialect instead of unioned), and `lost[]` is empty for claude but `model_reasoning_effort` / `env.GEMINI_MODEL` for codex / gemini — **fields our own template writes into the dialect**, which the pool has no column for, so those two agents get a "these fields stay on the agent side" note on every save. Annoying, honest, and scheduled as **T-73**. The guard caught one of my own overreaches, so this section starts with it: the three card-menu assertions first went into `tests/components/ProviderCardActions.test.tsx` — an **upstream file**, which would have made it slot 9. The violation said it plainly ("NFR-1: touched an unregistered upstream file"), and the "8/8 full" written above was written *before* that run, which reads like a checked claim and was not (the same species of error §13.20 apologised for). Two ways out: raise the budget to 9, or move the assertions into our own file. We moved them. `tests/components/pool/PoolProjectionCardMenu.test.tsx` imports the same component with the same props, so **nothing is unproved** and NFR-1 stays at ≤8. The point is the guard's temperament: it does not argue about whether a test file counts as upstream, it only asks whether the path in the diff is registered — so "it is only a few lines of tests" costs a slot here too, unless you spend it in your own file. **T-70** came from the live run: upstream's delete removes only its own card, our wiring survives untouched, and the rail kept drawing "assigned" over an empty centre column; reads now report `projected` per row, that row apologises and offers *Re-project* (one more idempotent `pool_assign`) — deliberately **not** a fifth rail state and deliberately **not** auto-healed. **T-71** is the same family: the new card only appeared after switching pages because our invalidation covered `["pool", …]` and missed upstream's `["providers", appType]`. **T-68** (the centre-column count strip) landed with it. Today's measured tally: guards 8/8 at 8/8 slots, 454 upstream-added lines against 16,191 own (97.3% before this batch's docs, ~98.6% with them - the live number is one command away, so it is not hard-coded here); `cargo test --lib downstream::` **125 passed / 0 failed** (+6: three round-trip and refusal-code tests in `commands.rs`, three real-database behaviours in `integration_tests.rs`); `cargo fmt --all -- --check`, `cargo clippy --lib`, `tsc --noEmit`, `prettier --check` and `knip` all clean (knip caught `translateRefusalCode` as an unused export; the fix uses it in one place rather than deleting it); frontend **5 files / 47** for the rail component tests and **88 files / 1751** for pool+config+lib, **275 files / 3313** for components+hooks+utils, **12 files / 153** for integration+contexts+i18n+icons+tray-panel+types, each batch green. An earlier identical run of the middle batch showed **5 reds** that went green on a re-run of the exact same command; the file names were not captured, so all this entry can claim is "the §13.11 family", not "unrelated to this batch". Two traps worth writing down: **this machine renders the UI in Chinese** (OS locale), so an assertion hard-coded to the English sentence goes red elsewhere and one hard-coded to Chinese goes red here — pin *which sentence is said* with both languages; and the `ConfirmDialog` inside `App.test.tsx` is a stub that drops `confirmText`, so title and button copy can only be covered by component tests.
+
+
 ---
 
-*本文与 PLAN.md 同处 `downstream/`，上游永不创建该路径 → 零合并冲突。文档中的状态陈述截至 2026-12-16：`downstream/` 文档、`src-tauri/src/downstream/` 后端（含本批新增的 `codec.rs` 与 `inventory.rs`）、前端数据层与右栏、M0 的守卫三件套（T-02）、M3 的右栏与真机截图都在本地分支 `downstream` 上提交。远端 fork 停在 `9b7bdc799`（那 4 个文档提交是人点头推的，A-10 一次授权只管一次）；之后这一串提交（代码 `6597513c9` · 文档 `9703d2db7` · 修构建洞 `5b0607f3d` · 实测与脚本 `69a35ff2c`，再加今天拆开关这一批）**都在本地，等一句话再推**。自有 workflow 此前已真跑过一次（§13.16：三 job，两红）。§13 是最近一次实现回写（§13.16 = CI 首跑，§13.17 = 存量 provider 读真库，§13.18 = 存量收拢落地，§13.19 = 真库覆盖率实测，§13.20 = 不带 cfg(test) 的构建洞，§13.21 = 拆掉那个总开关（D-9））。逐日进度见 [PROGRESS.md](PROGRESS.md)。*
+*本文与 PLAN.md 同处 `downstream/`，上游永不创建该路径 → 零合并冲突。文档中的状态陈述截至 2026-12-16：`downstream/` 文档、`src-tauri/src/downstream/` 后端（含本批新增的 `codec.rs` 与 `inventory.rs`）、前端数据层与右栏、M0 的守卫三件套（T-02）、M3 的右栏与真机截图都在本地分支 `downstream` 上提交。远端 fork 停在 `9b7bdc799`（那 4 个文档提交是人点头推的，A-10 一次授权只管一次）；之后这一串提交（代码 `6597513c9` · 文档 `9703d2db7` · 修构建洞 `5b0607f3d` · 实测与脚本 `69a35ff2c`，再加今天拆开关这一批）**都在本地，等一句话再推**。自有 workflow 此前已真跑过一次（§13.16：三 job，两红）。§13 是最近一次实现回写（§13.16 = CI 首跑，§13.17 = 存量 provider 读真库，§13.18 = 存量收拢落地，§13.19 = 真库覆盖率实测，§13.20 = 不带 cfg(test) 的构建洞，§13.21 = 拆掉那个总开关（D-9），§13.22 = 投影卡改口 + 编辑器换成上游那张（D-10 / D-11））。逐日进度见 [PROGRESS.md](PROGRESS.md)。*

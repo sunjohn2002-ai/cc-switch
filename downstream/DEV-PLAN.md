@@ -821,6 +821,7 @@ pool_update_entry（人手按保存，没有自动路径）
 | **T-72** | **`pool_translate`**：池条目 ⇄ 某 agent 方言的双向翻译（命令面 12 → 13），编排出走 `project()`、解码回 `codec::read()` | T-69,T-51 | 自有文件 + `lib.rs` 注册 + MSW 默认值 | M | 1d | 三家各一条往返测试：条目 → 方言 → 条目，字段相等（`lost[]` 允许非空）；读不出来的方言回 refusal 码 |
 | **T-73** | **`lost[]` 不该由我们自己造成**：投影写进方言的 `model_reasoning_effort`（codex）与 `env.GEMINI_MODEL`（gemini）在回读时算"装不进池"，于是这两家每次保存都被提醒一次 | T-72 | 自有文件（`codec.rs` / `project.rs` / `PoolEntryDialog.tsx`） | S | 0.5d | 三条路线选一（接进 `override_json` / `translate_out` 标出"模板写的" / 回读时按来源分组）；改完那两条 `want_lost` 断言跟着变，**先改测试再改实现** |
 | **T-74** | 中文里的虚线下划线（`decoration-dotted` 在 CJK 上几乎看不见）与 `ListItem` 把描述拼进 accessible name 那两处真机观察 | T-30 | 自有文件 | S | 0.5d | 中文截图上"次级链接"仍是次级；a11y 树里那条不再拼地址/Key 计数 |
+| **T-75** | **编辑态的厂商模板**（D-12 翻案时才做）：给 `ProviderForm` 一个默认关闭的 prop，连同 `:1024` / `:1250` 两处 `!initialData` 一起放开；顺带决定"模板覆盖已填地址"要不要二次确认 | D-12 | 新增 | S | 0.5d | 受控触点 +1（≤9）· 上游行为默认不变 |
 | **M4** | **P3 收拢与安全** | | | | | |
 | T-40 | 重复检测启发式（URL+Key 归一化） | T-11 | 新增 | M | 2d | 假阳性样本入测试 |
 | T-41 | 收拢向导 UI + 自动备份 | T-40 | 新增 | L | 3d | AC-8.1（默认不勾选） |
@@ -1005,6 +1006,7 @@ Changes to this document go through a PR whose body names the affected FR and in
 | **D-9** | **Provider Pool 要不要提供"关掉它"的开关**（人已于 2026-12-16 定：**不提供**，池常驻） | 删掉的东西是一整套：settings 键 `pool.downstream_enabled`、`pool_enabled` / `set_pool_enabled`、命令 `pool_status` / `pool_set_enabled`（命令面 14 → 12）、写闸门 `write_gate`、前端 `usePoolStatus` / `useSetPoolEnabled` / 顶上那颗开关、五态里的 `off` 与那块关闭态说明板、`pool.enable` / `pool.disable` / `pool.off.*` 文案。AC-10.1 与 NFR-4 那句"关掉等于未部署"随之作废，接手的是三条更具体的：没被点的动作不写、只写我们自己的两张表与带命名空间的键、生效文件只走 I-3。**代价两条，都要记账**：① 建表时机从"第一次真写"变成"第一次用到"——读命令现在也 `schema::ensure`，所以用户第一次打开应用，库里就会多出我们自己的两张表（写侧仍不启动、仍不自动）；② 少了一个"出了事先关掉再说"的现场止血阀，剩下的止血手段是换回上游版本（我们的东西全是加性的，删应用不留半成品）。细节见 §13.21 | **已决（人定，2026-12-16）**：池就是这款产品本身，界面始终有它。今天 6/7 格受控触点里的第 7 格就是这一条带出来的（§4.1 第 8 条） |
 | **D-10** | **投影到 agent 的那张卡在中栏说什么语言**（人已于 2026-12-16 定：说池的语言） | 一张上游真卡片自带三样上游行为：`Delete`（删的是投影行，**不解除接线**）、`编辑`（改的也是投影行，等于每次手改都制造漂移）、以及"使用中删不掉"这条上游本就有的保护。还有两个查出来的洞：**(a)** 非当前的投影行能被上游删掉，接线行毫发无损地留在原地 → 右栏继续显示"已指派"、中栏没有卡，下一次扇出又静默把行造回来；**(b)** 中栏那条计数条只挂在**没有连接模式**的 agent 上，Claude Code / Codex 整条不挂 | **定的是**：`Delete` 换成「收回」（经 `App.tsx` 分流到 `pool_unassign`，凭据留在池里）；**`编辑` 保持上游语义**——改投影行就是 §4.3 两出口里的"把手改留在 agent 侧"，要改池的母本去右栏行上那颗编辑（T-69），把编辑也改走会让漂移那条逃生通道没有入口；**使用中不可删**由上游既有守卫继续承担（前端灰 + 后端 `is_referenced` 拒，[mod.rs:7619](../src-tauri/src/services/provider/mod.rs#L7619)，真机核对过，不改）。**代价：一格新触点（§4.1 第 9 条），NFR-1 ≤7 → ≤8**。洞 (a) 由 T-37a 堵正常门 + T-70 读侧自检兜历史数据；洞 (b) = T-68 |
 | **D-11** | **添加 / 编辑池条目的界面：自造小表单还是复用原版对话框**（人已于 2026-12-16 定：复用原版） | 今天有两扇门、两种语言：橙色的"添加供应商"开**上游对话框**→ 写成这个 agent 的私有 provider；下面那条"添加到池"开**我们自己的五格小表单**→ 进池。用户看见的是同一个动作的两个名字，而它们的落点完全不同 | 右栏的新增与编辑都起**上游那个表单组件**（`forms/ProviderForm`，props 全可注入：`appId / initialData / onSubmit / submitLabel / isProxyTakeover`），我们的对话框只做外壳 + 协议选择；**自造的那个小表单删掉**——它就是 [PoolRail.tsx](../src/components/pool/PoolRail.tsx) 注释里自己禁止的"看起来像但功能小一号"那颗。**0 个受控触点**（不动 `AddProviderDialog.tsx` / `EditProviderDialog.tsx`，直接 import 它们共用的表单）。两个已知代价写在这里不藏：**(i)** 表单会读 live 配置做冲突提示，池模式下那是错的，用 `isProxyTakeover: true` 绕开，等于借了它的一个内部开关；**(ii)** 上游表单能编辑池装不下的字段（成本倍率、User-Agent、`meta`…），提交时把这些字段回成一句"这些留不住"（复用 codec 的 `lost[]`，不新造机制）。为了双向翻译加**第 13 条命令** `pool_translate`（池条目 ⇄ 某 agent 的方言），命令面 12 → 13（T-72）|
+| **D-12** | **编辑池条目时要不要沿用"添加"那台厂商模板选择器**（人已于 2026-12-16 定：**不要**，0 触点） | 上游通用表单里那台选择器的开关是 `presetSelector = !initialData && <ProviderPresetSelector/>`（`ProviderForm.tsx:2795`）。我们新建时不传初值 → 那台机器**原样在**（"添加保持原版模板界面"因此已经成立，用的是上游那台，"通用供应商 universal"那一格因没传 `onUniversalPresetSelect` 被上游自己不画，见 `ProviderPresetSelector.tsx:728`）；编辑时必须传初值回填 → 同一道门把模板关掉。要留住 = 给 `ProviderForm` 加一个默认关闭的 prop，并把另外两处 `!initialData`（`:1024` codex 自定义模板种子、:1250 gemini 系自定义投影）一起放开 = **第 9 个受控触点**（NFR-1 今天 8/8 满）。另一条 0 触点的路不干净：`presetEntries` 的 id 是预设数组下标，`AddProviderDialog` 与 `useProviderCategory` 按下标回查，我们抄一份迟早错位 | **定的是**：不花那一格。今天要换厂商模板走两步——**新增一条（有模板）+ 把旧的收回**（收回不动池的母本，见 D-10）。**已知例外写进代码注释**：回填本身失败时（这家 agent 表达不出条目 → `pool_translate` 拒）`initialData` 也是 `undefined`，编辑态反而露出模板机而表单是空的；今天不拦（不点保存什么都不写），用例把它钉在原样上（`tests/components/pool/PoolRail.test.tsx` 的"翻译不回来"）。**这条门只是通用表单 `ProviderFormFull` 的**：kimi / qoder / copilot / claude-desktop 各自渲染自己的选择器（如 `KimiProviderForm.tsx:397`），将来加第四门方言要回来看这条。要翻案 = 1 格，账在这里 |
 
 **当前假设（若与后续事实冲突，按本文变更控制更新）**
 
@@ -1578,6 +1580,9 @@ NFR-1 从 ≤6 提到 ≤7，理由写在 §4.1 第 8 条。真正值钱的那�
 
 ### 13.22 中栏那张卡改口说池的话，编辑器换成上游那一扇（D-10 / D-11）
 
+> **更正见 §13.23**：这一节（和上一条提交信息）里"不给 `ProviderForm` 退方言就会白屏"那句 **说重了**——那台表单不会崩。教训与订正在下一节。这一节其余的账不变。
+
+
 人看真机截图看了三件事，都是同一句话的三个面：**中栏那张投影卡只有「删除」，没有「收回」；
 在用中的本来也不该能删；添加供应商要用原版那张界面；进了池之后还得能把输入界面调出来改。**
 前两条合成决策 **D-10**（投影卡的动作改口说池的话），第三条合成 **D-11**（编辑器复用上游那张表单，
@@ -1645,6 +1650,87 @@ NFR-1 从 ≤6 提到 ≤7，理由写在 §4.1 第 8 条。真正值钱的那�
 
 **English:** the human looked at the live window and made three observations that are one sentence said three ways: *the projected card only offers "delete", never "unassign"; something in use should not be deletable in the first place; adding a provider should use the original form; and once an entry is in the pool, the form has to come back for editing.* The first two became decision **D-10** (the projected card speaks pool language), the third became **D-11** (reuse upstream's form, delete our mini-form). The storage format and the translation-to-each-agent logic were written up as three tables for a human reader in §4.14. D-10 splits, and the expensive half is not the behaviour: routing is free, because `App.tsx` hands the centre column's callbacks to `ProviderList` and one `isPoolRowId(id)` branch does it — but the *label* is not ours, it is drawn by `ProviderCardActions.tsx`, which never even received `provider.id`. Of the three ways out, we took "`ProviderCard` passes one more prop": **one line buys the way this project talks**, and it moves NFR-1 from ≤7 to ≤8 with the argument written into §4.1 item 9 *before* the line was written. The guard's measured number today is **8/8, full**. Two things deliberately did not change, recorded so nobody "tidies" them: the card's *Edit* keeps upstream's semantics — it is §4.3's exit for hand edits on the agent side — and "cannot delete what is in use" stays upstream's own pair of guards; we only route, we do not re-implement deletion. D-11 deleted our own "looks similar but does less" form. The reuse costs zero touches because every prop of `forms/ProviderForm` is injectable: we import it and touch neither `AddProviderDialog` nor `EditProviderDialog`. The road not taken is on record too — the outer `AddProviderDialog` looks more like the original, but its preset picker has no pool counterpart, and hiding it would need a prop, i.e. slot 9; so the picker simply **does not exist** here rather than being hidden. The command surface grows **12 → 13** for one command carrying both directions (encode via `project()`, decode via `codec::read()`), because two commands would mean two copies of dialect knowledge (I-8). One crash nearly shipped: `ProviderForm` **throws** for agents without a dialect ("should not receive"), and only 3 of 19 agents have one — so mounting the form in the current window's agent would give a white screen in claude-desktop, not a missing feature. The form's language is therefore *asked* (`pool_decide`) and the form is **not mounted** until the answer arrives (re-labelling mid-typing would wipe the user's input); when we fall back to a wire's home agent, the copy above the form says so. The round-trip test earned its keep twice: codex's address comes back normalized to `…/v1` (idempotent — the second pass does not drift — but not identical, so expectations are written per dialect instead of unioned), and `lost[]` is empty for claude but `model_reasoning_effort` / `env.GEMINI_MODEL` for codex / gemini — **fields our own template writes into the dialect**, which the pool has no column for, so those two agents get a "these fields stay on the agent side" note on every save. Annoying, honest, and scheduled as **T-73**. The guard caught one of my own overreaches, so this section starts with it: the three card-menu assertions first went into `tests/components/ProviderCardActions.test.tsx` — an **upstream file**, which would have made it slot 9. The violation said it plainly ("NFR-1: touched an unregistered upstream file"), and the "8/8 full" written above was written *before* that run, which reads like a checked claim and was not (the same species of error §13.20 apologised for). Two ways out: raise the budget to 9, or move the assertions into our own file. We moved them. `tests/components/pool/PoolProjectionCardMenu.test.tsx` imports the same component with the same props, so **nothing is unproved** and NFR-1 stays at ≤8. The point is the guard's temperament: it does not argue about whether a test file counts as upstream, it only asks whether the path in the diff is registered — so "it is only a few lines of tests" costs a slot here too, unless you spend it in your own file. **T-70** came from the live run: upstream's delete removes only its own card, our wiring survives untouched, and the rail kept drawing "assigned" over an empty centre column; reads now report `projected` per row, that row apologises and offers *Re-project* (one more idempotent `pool_assign`) — deliberately **not** a fifth rail state and deliberately **not** auto-healed. **T-71** is the same family: the new card only appeared after switching pages because our invalidation covered `["pool", …]` and missed upstream's `["providers", appType]`. **T-68** (the centre-column count strip) landed with it. Today's measured tally: guards 8/8 at 8/8 slots, 454 upstream-added lines against 16,191 own (97.3% before this batch's docs, ~98.6% with them - the live number is one command away, so it is not hard-coded here); `cargo test --lib downstream::` **125 passed / 0 failed** (+6: three round-trip and refusal-code tests in `commands.rs`, three real-database behaviours in `integration_tests.rs`); `cargo fmt --all -- --check`, `cargo clippy --lib`, `tsc --noEmit`, `prettier --check` and `knip` all clean (knip caught `translateRefusalCode` as an unused export; the fix uses it in one place rather than deleting it); frontend **5 files / 47** for the rail component tests and **88 files / 1751** for pool+config+lib, **275 files / 3313** for components+hooks+utils, **12 files / 153** for integration+contexts+i18n+icons+tray-panel+types, each batch green. An earlier identical run of the middle batch showed **5 reds** that went green on a re-run of the exact same command; the file names were not captured, so all this entry can claim is "the §13.11 family", not "unrelated to this batch". Two traps worth writing down: **this machine renders the UI in Chinese** (OS locale), so an assertion hard-coded to the English sentence goes red elsewhere and one hard-coded to Chinese goes red here — pin *which sentence is said* with both languages; and the `ConfirmDialog` inside `App.test.tsx` is a stub that drops `confirmText`, so title and button copy can only be covered by component tests.
 
+
+### 13.23 编辑态的模板那一格：开关查清了，人决定不花钱（外加两处我说过的话要说错）
+
+人这一批提了两条：**编辑 provider 时要沿用"添加"那套厂商模板 / 自定义模板的输入界面**；
+**界面文字顺手改英文，对话用中文**。
+
+**先说"顺手"那条：改的是兜底，不是语言。** 我们自己的文件里 22 处内联 `defaultValue` 从中文换成英文
+（`PoolImportDialog` 16 / `PoolRail` 6 / `WindowControls` 1），并且**逐句与 `src/i18n/pool/en.json` 对齐**——
+同一句话不许有两个版本（兜底句和 bundle 里的句子差一个破折号，就等于私下抄了一份，迟早各改各的）。
+`App.tsx` 里另有 21 处中文兜底，**没动**：那些行是上游的（Pi / OMO / 迁移 / 排序），改它们 = 替上游决定文案，
+而守卫只看路径不看行数，自有占比还会因此被稀释。语言本身按人的选择**随系统**：解析链是
+`localStorage["language"]` → 系统语言 → 后端 `settings.language`，所以改 `DEFAULT_LANGUAGE = "zh"` 那一行
+**影响不到已经存过偏好的窗口**——"把代码默认值改成英文就能让你这台变英文"这句话是假的，
+谁下次再说它，先来看这行。要看英文：设置 → 语言，点一次，走的是应用自己的写入路径。
+
+**再说模板那条：先查开关，再报价，人说不买。** 通用表单里那台选择器写的就是
+`presetSelector = !initialData && <ProviderPresetSelector/>`（`ProviderForm.tsx:2795`）。也就是说
+"添加供应商沿用原版模板界面"**今天已经成立**，用的是上游那台机器；而编辑必须带初值回填，同一道门
+就把模板关掉了。要留住 = 一个默认关闭的 prop + 另外两处 `!initialData`（`:1024` / `:1250`）一起放开
+= 第 9 格（8/8 满）。0 触点的替代（自己渲染 `ProviderPresetSelector`）不干净：`presetEntries` 的 id 是
+预设数组的**下标**，`AddProviderDialog` 与 `useProviderCategory` 都按下标回查，抄一份迟早错位。
+人定：**不买**。今天换厂商模板走两步——新增一条（有模板）+ 把旧的收回。决定进 §11 D-12，翻案 = 1 格（T-75）。
+
+查的过程里挖出两件没写下来就会变成"以为"的事：**(a)** 这条门只是**通用表单**的，
+kimi / qoder / copilot / claude-desktop 有各自的分支、各自渲染自己的选择器（`KimiProviderForm.tsx:397` 等）——
+我们今天的三门方言（claude / codex / gemini）都走通用表单，加第四门时要回来对一遍。
+**(b)** 回填失败时（这家 agent 表达不出条目 → `pool_translate` 拒）`initialData` 也是 `undefined`，
+于是**编辑态反而露出模板机、表单却是空的**。今天不拦（不点保存什么都不写，上方那句红字把话说完），
+但加了一条用例把它钉住：将来谁拿"编辑态没有模板"当不变式去改上游，那条会先红。
+
+**两件我说过的话要说错，在这里认**：
+
+1. §13.22 与上一条提交信息里我写"`ProviderForm` 对没有方言的 agent 直接 `throw`，不退方言就白屏"。
+   **读宽了。** `ProviderForm` 在 `:412-427` 按 `appId` 分发给各家自己的表单（claude-desktop 有
+   `ClaudeDesktopProviderForm`），唯一的 `throw` 在 `:453`，是 claude-desktop 落进通用表单时的**不可达守卫**。
+   不退的真实后果是**空表 + 假话**：没方言 → `pool_translate` 拒 → 没东西回填，而字段名说的是另一个 agent 的话。
+   退这一门语言仍然必要，所以**代码逻辑一行没改**，改的是说它的三处注释与那条用例的名字。
+   错因值得单独记：我说"会崩"之前只 grep 了 `throw`，没读那个组件的**入口分支**。教训——断言"会崩"要读分发，
+   不是读报错文案。
+2. 同一节我还写过"预设那一格因此根本不存在"。也不准：新建时它在（就是上游那台），只有编辑时被关闭。
+
+**守卫又抓到我自己一次，连着第二批，同一条。** 那"23 处"里有一处在
+`src/components/shell/WindowControls.tsx`，而 `src/components/shell/` **不是我们的目录**——
+`OWN_PATH_PATTERNS` 那 12 条里压根没有 `shell`，那颗文件是上游的（上游 `fe99cae4e` 就带着它）。
+守卫原样报「改到了没登记的上游文件」，那一行已撤回，实数 22。上一批我记过这条守卫的脾气
+（它不跟你讨论"只是加几行测试"算不算上游），这一批我又**没查表就动手**：脑子里装的是
+"shell 那排是我们这轮新加的"，手里就没去数 `OWN_PATH_PATTERNS`。事实是这轮从没改过 `shell/`，
+`AppGlyph.tsx` 之类只是我们 import 的上游件。**同一课第二次交学费**，值得写死一条纪律：
+**动任何 `src/` 下的文件之前，先在 `scripts/downstream-guards.mjs` 的自有路径表里 grep 那个目录**，
+不要凭"这是我们做的界面"这种印象。守卫量的是分支尖端，撤回前那次运行照旧看不见未提交的改动
+——这也是为什么每次都是"提交之后才红"。
+
+**测试**：`PoolRail.test.tsx` 里那颗表单 stub 现在把 `initialData` 传没传暴露成 `data-initial`——
+新建必须 `none`（模板在）、回填成功必须 `yes`（模板被关）、回填失败必须 `none`（露出模板机）。
+为什么钉这三条：这道门是**上游的内部语义**，界面上没有任何东西会说"你刚把模板机弄没了"；
+哪天我们"顺手"在新增时也塞一个空对象当初值，那台机器会整台静默消失。
+
+今天的账：守卫仍 **8/8**（这批一格没花，自有占比不变）；前端 `tests/components/pool` **5 文件 48 条**、
+`WindowControls + FullScreenPanel + ModalDragStrip + FirstRunNoticeDialog` **4 文件 47 条**全绿；回归面 `components + hooks + utils` **275 文件 3314 条**、`config + lib` **83 文件 1704 条**全绿；
+`tsc --noEmit` 与 `prettier` 全清。本地提交，**未推**（A-10）。
+
+**English:** two asks this batch — *editing should reuse Add's vendor-template form* and *make the UI copy
+English while you're in there*. The second was answered at the fallback layer only: 23 inline `defaultValue`
+strings in our own files went English and were aligned **word for word with `en.json`** (a fallback sentence
+that differs from the bundle by one em dash is a silent second copy of a sentence). The 21 Chinese fallbacks in
+`App.tsx` are upstream's lines and were left alone. Language itself still follows the system, per the human's
+call — and the claim "flip `DEFAULT_LANGUAGE` and your window turns English" is false, because the resolution
+order is `localStorage["language"]` → system locale → backend `settings.language`, and a window that already
+stored a preference never reads the constant. On templates: the gate is `presetSelector = !initialData && …`
+(`ProviderForm.tsx:2795`), so Add already shows upstream's real picker and Edit hides it because it must
+prefill. Keeping it in Edit costs a 9th controlled touch (plus the two other `!initialData` sites);
+re-implementing it is worse (preset ids are array indices other code looks up). The human said don't buy it:
+two steps today — create with a template, unassign the old one (D-12 / T-75). Digging it up surfaced two facts
+that would otherwise stay folklore: the gate belongs to `ProviderFormFull` only (per-agent forms render their
+own selector), and when the prefill itself fails the edit dialog *does* show the picker over an empty form —
+now pinned by a test instead of by an assumption. And two sentences I had written were wrong: the form does
+**not** throw for dialect-less agents (`:412-427` dispatches per agent; the `:453` throw is an unreachable
+guard), so the real cost of not falling back is an empty form plus labels in another agent's words, not a white
+screen; and "the preset slot simply doesn't exist" was wrong too — it exists on Add. Logic unchanged in both
+cases; the comments and one test name now say what's true. The lesson is specific: before claiming "this
+crashes", read the component's dispatch, not its error string.
 
 ---
 

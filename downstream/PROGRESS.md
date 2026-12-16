@@ -20,7 +20,7 @@
 | M0 守卫（`scripts/downstream-guards.mjs` + 29 条测试 + `downstream-guards.yml`） | 判断逻辑全绿，而且推送后**第一次在 CI 真跑了一次**（run 49569649509）：脚本本体绿、前端门禁在 Linux 全绿；两处红——那个 job 没装依赖（127），以及 Clippy（本机复现不出来，未定论）。逐条在 §13.16 |
 | 你机器上的 `~/.cc-switch/cc-switch.db` | **一个字节都没被这条分支改过**（见 §4） |
 | 原版填过的那些 provider（本机实测 32 行 / 9 个 agent） | **读得出来，也收得进池了**：`pool_inventory` 报家数、`pool_scan_providers` 出候选、预览里勾完 `pool_adopt_providers` 收进池（源行一条不动，收拢前整库备份）。**今天能读的是 claude / codex / gemini 三家**，全部走上游现成的读法；另外 16 家给理由码 `NO_READER`，不猜形状。还没收的是 `provider_endpoints` 的备用地址、`universal_providers` 那坨 JSON、累加式 13 家**只在 agent 自己文件里**的条目（DEV-PLAN §4.13-A 那四样，今天只做了 `providers` 表这一样）。**本机实测：32 行里 11 行可收**（claude 4 · codex 6 · gemini 1），18 行被拒（`NO_READER` 14 行里 12 行只集中在 opencode 与 pi 两家），3 行是官方卡。数怎么来的、以及它改了哪三件事，见 DEV-PLAN §13.19 |
-| 远端 fork | `downstream` 分支**已推送**到 `9b7bdc799`（那 4 个文档提交是人点头推的，A-10 一次授权只管一次）；本地已经堆到 **6 个提交**——代码 `6597513c9`、文档 `9703d2db7`、修构建洞 `5b0607f3d`、真库实测与脚本 `69a35ff2c`、拆开关 `db08e40c2`，再加按门禁重排 prettier 那一个——按同一条规矩等你一句话再推。全貌跑这条（不写死条数，写完就过期）：`git log --oneline origin/downstream..HEAD`。`upstream` 的 push URL 仍是 `DISABLED-never-push-to-upstream`，只有 `origin` 能推 |
+| 远端 fork | `downstream` 分支**已推送**到 `9b7bdc799`（那 4 个文档提交是人点头推的，A-10 一次授权只管一次）；本地又堆了一串（今天新增的：拆开关 `db08e40c2`、按门禁重排 prettier `b26a5bc91`，加上前一晚的 `6597513c9` / `9703d2db7` / `5b0607f3d` / `69a35ff2c`）——按同一条规矩等你一句话再推。要几个提交、分别是什么，跑这条自己数（**这里故意不写死条数**——刚写完条数就会因为下一个提交过期）：`git log --oneline origin/downstream..HEAD`。`upstream` 的 push URL 仍是 `DISABLED-never-push-to-upstream`，只有 `origin` 能推 |
 | M1 出口四条（属性测试 / 临时 HOME 集成 / NFR-1 核算 / I-5 守卫） | **凑齐**，逐条对号见 DEV-PLAN §13.10 |
 
 功能怎么开：**不用开**——任何一个 agent 页，右栏就在那里，从来没有"先启用一下"这一步（D-9 之前有，那颗开关就是）。想用控制台也一样，只是少了 `pool_status` 那一步：那条命令与 `pool_set_enabled` 一起删了，没有"当前开没开"可问。

@@ -10,6 +10,9 @@ jsdom 里的 21 条组件测试证不了像素，也证不出一句中文文案�
 
 截图本身在 [`../screenshots/`](../screenshots/)。**注意版本**：`main-claude-with-rail.png` 按当前布局重拍过（右栏在页头下面）；`state-1..5` 那五张拍于挂载点修正之前，图里右栏还压着页头那一行（[DEV-PLAN §13.15](../DEV-PLAN.md)）。
 
+
+**2026-12-17 又补了三张**（这一次跑的是 `com.ccswitch.desktop.dev` 那份 dev 库，中栏只有一条测试用的 Demo Vendor）：`d10-card-menu-unassign.png` = 投影卡那颗 ⋯ 里底部说的是「收回 / 凭据仍留在池里」，不是红色的删除；`d12-add-with-template.png` = "添加到池"里上游那台厂商模板机原样在（全部 117 / 模型厂商 20 / 第三方平台 82 …）；`d12-edit-no-template.png` = 同一扇门编辑时没有模板机，回填好的上游表单直接摆出来（D-12 那条决定的实测图）。三张里 Key 都是遮罩的，地址是 RFC5737 的 `192.0.2.10`，没有真凭据（A-5）。
+
 Windows 专用（PowerShell + UI Automation），不参与 CI，也不进构建产物。
 
 
@@ -78,6 +81,32 @@ CC_SWITCH_TEST_HOME="$TEMP/ccswitch-devhome" \
 
 副作用也写在这：递参数那一下会让**正在运行的那个实例**重建/前置它的主窗口——那是
 上游 `handle_second_instance` 的行为。第一次跑之前先知道这件事，免得以为见了鬼。
+
+## 1b. 端口 3000 被占了怎么办（2026-12-17 实测）
+
+`pnpm tauri dev` 的 `beforeDevCommand` 起 vite，而 vite 写死 `strictPort: 3000`。这台机器上
+**Docker Desktop 的 `com.docker.backend.exe` 正在 LISTENING :3000**（某个容器的发布端口），
+于是 dev 直接红：`Error: Port 3000 is already in use` → `beforeDevCommand terminated with a
+non-zero status code`。**别去动 Docker**，把 vite 挪窝就行——fragment 里多写两个键，vite 自己起：
+
+```bash
+# fragment（%TEMP%/ccswitch-devhome/dev.conf.json）
+{ "identifier": "com.ccswitch.desktop.dev", "productName": "CC Switch Dev",
+  "build": { "devUrl": "http://localhost:3123", "beforeDevCommand": "echo skip" } }
+
+pnpm dev:renderer --port 3123 --strictPort          # 终端 A
+PATH="$HOME/.cargo/bin:$PATH" CC_SWITCH_TEST_HOME="$TEMP/ccswitch-devhome"   pnpm tauri dev --config "$TEMP/ccswitch-devhome/dev.conf.json"   # 终端 B
+```
+
+`beforeDevCommand` 填 `echo skip` 而不是删掉：这个键是字符串，空串会被当成一条真命令去跑。
+仓库里的 `vite.config.ts` 与 `tauri.conf.json` 因此一个字没改——挪端口只活在这份临时 fragment 里。
+
+**驱动界面**：`uia.ps1 -InvokeName` 走 Toggle/Invoke/SelectionItem 三种 pattern，够用在上游那颗
+总开关上，但 **Radix 的下拉触发器（卡片那颗 ⋯）没有 InvokePattern**，菜单项也只在打开后进了
+可访问性树。要看菜单就得真点一下：按 `BoundingRectangle` 中心 `SetCursorPos` + `mouse_event`
+（先 `SetForegroundWindow`，不然点到别的窗口上），关掉模态框用 `keybd_event(VK_ESCAPE)`。
+`-InvokeName` 传中文时，**.ps1 文件要存成带 BOM 的 UTF-8** 再 `powershell -File`，
+从命令行直接传中文参数会被控制台代码页吃掉（表现为 `NOT FOUND`，其实是名字被换了字节）。
 
 ## 2. 截图：`shot.ps1`
 

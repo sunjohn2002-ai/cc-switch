@@ -13,6 +13,8 @@ jsdom 里的 21 条组件测试证不了像素，也证不出一句中文文案�
 
 **2026-12-17 又补了三张**（这一次跑的是 `com.ccswitch.desktop.dev` 那份 dev 库，中栏只有一条测试用的 Demo Vendor）：`d10-card-menu-unassign.png` = 投影卡那颗 ⋯ 里底部说的是「收回 / 凭据仍留在池里」，不是红色的删除；`d12-add-with-template.png` = "添加到池"里上游那台厂商模板机原样在（全部 117 / 模型厂商 20 / 第三方平台 82 …）；`d12-edit-no-template.png` = 同一扇门编辑时没有模板机，回填好的上游表单直接摆出来（D-12 那条决定的实测图）。三张里 Key 都是遮罩的，地址是 RFC5737 的 `192.0.2.10`，没有真凭据（A-5）。
 
+**D-14 之后又补了两张**（同一天晚些时候，跑的是 D-13 / D-14 落地后的那一版）：`d14-rail-same-on-another-agent.png` = 选中 Codex 时右栏与选中 Claude Code 时**一模一样**（同一行、同一个持有者徽标、同一句计数），而中栏换了 agent 自己的列表；`d14-assign-menu-with-reasons.png` = 「指派给…」菜单里点不动的那几家**带着理由留着**（"这个 agent 的能力还没登记" / "本地路由器转不了这一对协议"），已经持有的 Claude Code 不在候选里。
+
 Windows 专用（PowerShell + UI Automation），不参与 CI，也不进构建产物。
 
 

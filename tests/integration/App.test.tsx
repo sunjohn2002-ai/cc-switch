@@ -425,7 +425,7 @@ describe("App integration with MSW", () => {
     expect(unassignCalls).toHaveLength(0);
   }, 15_000);
 
-  it("the rail's add button opens the pool dialog, not the shared add-provider dialog (D-14)", async () => {
+  it("the rail's add button opens the original add page — only the submit goes to the pool (D-15)", async () => {
     const { default: App } = await import("@/App");
     renderApp(App);
     await waitFor(() =>
@@ -438,11 +438,8 @@ describe("App integration with MSW", () => {
         document.querySelector("#content-area header")?.textContent,
       ).toContain("Qoder CLI"),
     );
-    // 这条以前断言的是"池头那颗开上游共用的新增对话框"。D-14 把它改了：池头那颗
-    // 现在开的是**池自己的**对话框，条目落进池、不指派，也就不出现在中栏——
-    // agent 侧那份方言 provider 是在池指派过去的基础信息之上建出来的，所以"凭空
-    // 在 agent 侧手建一个"这条路在池头关掉了。上游共用的对话框仍由它自己的入口
-    // （列表空态那颗）打开，这里不再经由右栏。
+    // D-14 那一版这里开的是我们自造的弹窗；D-15 把它换成**原版整页**（先选厂商模板、
+    // 再填表），只有提交换成我们的——条目落进池、不指派，也就不出现在中栏。
     const rail = document.querySelector("[data-pool-rail]") as HTMLElement;
     expect(rail).not.toBeNull();
     fireEvent.click(
@@ -451,8 +448,9 @@ describe("App integration with MSW", () => {
         hidden: true,
       }),
     );
-    expect(await screen.findByTestId("pool-entry-dialog")).toBeInTheDocument();
-    expect(screen.queryByTestId("add-provider-dialog")).toBeNull();
+    expect(
+      await screen.findByTestId("add-provider-dialog"),
+    ).toBeInTheDocument();
   }, 15_000);
 
   it("refreshes the route pointer when the proxy fails over to another provider", async () => {

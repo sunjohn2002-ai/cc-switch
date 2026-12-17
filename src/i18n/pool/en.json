@@ -103,7 +103,10 @@
     },
     "assignGeneric": "Assign to this agent",
     "unassignGeneric": "Unassign — credential kept in pool",
-    "add": "Add to pool",
+    "add": {
+      "dialect": "Add with",
+      "landsInPool": "Opens the original add page. What you pick and fill in lands in the pool — nothing reaches an agent until you assign it."
+    },
     "row": {
       "edit": "Edit pool entry",
       "missingRow": "That agent's copy was deleted",
@@ -126,22 +129,9 @@
       "unassignFailed": "Could not unassign this entry"
     },
     "form": {
-      "protocol": "Protocol",
-      "submit": "Create entry",
-      "save": "Save",
-      "cancel": "Cancel",
-      "addTitle": "Add to pool",
-      "editTitle": "Edit pool entry",
-      "addHint": "Goes into the pool only — assigning it to an agent is a separate click.",
-      "editHint": "Saved through the same form as upstream's provider editor. Saving fans out to every agent that holds this entry.",
-      "dialectFailed": "This entry cannot be expressed in the form's dialect, so the form is empty: {{detail}}",
       "decodeFailed": "Couldn't read a poolable provider from this form",
-      "badJson": "The config text isn't valid JSON",
       "lost": "These fields don't fit in the pool and were left on the agent side: {{fields}}",
-      "templateLocked": "Template fixed at creation — to switch vendors, add a new entry and unassign this one.",
-      "templateUnknown": "No template on record (imported, or created before templates were recorded).",
-      "backToPick": "Back to the template list",
-      "dialectLine": "This entry speaks {{wire}}, so the form uses {{dialect}}'s dialect. Only the address, key and model go into the pool."
+      "draftFailed": "This entry cannot be expressed in the form's dialect, so there is nothing to edit here: {{detail}}"
     },
     "subtitle": "One master copy — independent of any agent"
   }

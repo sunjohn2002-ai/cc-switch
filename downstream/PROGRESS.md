@@ -99,6 +99,9 @@ await __TAURI__.core.invoke("pool_assign", {
 | 池头那颗「添加供应商」开池自己的对话框（只入池、不指派），「添加到池」那条次级小字撤掉；**不保留**"给这个 agent 单独建一个"的入口 | **D-14（0 触点）** | 人定的原则：agent 侧那份方言 provider 是在池指派过去的基础信息之上建出来的 |
 | 两次被守卫拦下：`App.tsx` 里把注释写成了 JSX 子节点（那两行会画到界面上，`has no CJK text in JSX` 抓到）；新集成用例漏了 `#[serial]`，撞出别人那条"HOME 隔离没生效"的刹车 | §13.24 | 两条都不是别人的 bug，是这一批自己撞出来的；都改在出错的原地 |
 
+| 新增 / 编辑池条目换成**原版整页**：`AddProviderDialog` / `EditProviderDialog` 原样挂，提交换成 `usePoolEntrySink`（解码成统一语言 → 写池） | **D-15（0 触点）** | 两个页面本来就收 `onSubmit`，上游一行没改。自造的弹窗、两步外壳、模板条一并删掉——复刻的东西被原件换掉 |
+| A 版三个洞写进 §11 D-15 与 §13.25：统一供应商不进池 / payload 没有 `presetId`（**D-13 的模板身份在 A 版失效**）/ claude 那页仍读 live | D-15 / T-78 | 人定"先 A 后 B"；第二条有用例钉在原样上，免得下一个人以为它在工作 |
+
 ## 3. 验证（本地结果，不是 CI 结果）
 
 | 命令 | 结果 |
@@ -147,6 +150,9 @@ await __TAURI__.core.invoke("pool_assign", {
 | `npx vitest run tests/components/pool` | **5 文件 / 62 条全绿**（右栏那 20 条按 D-14 重写，`poolState` 补了 8 条全局视图的） | — |
 | `components + hooks + utils` · `config + lib + integration + …` | **275 文件 3328 条** · **95 文件 1857 条**全绿 | — |
 | `npx tsc --noEmit` · `prettier --check` · `knip` · 守卫 | 全清 · **8/8**（这批一格没花） | — |
+
+| `npx vitest run tests/components/pool` | **5 文件 / 60 条全绿** | 右栏那两组按 D-15 重写（开的是原版页面的桩）；`poolBundle.test.ts` 那条"同屏标签"改成盯同一行的三颗 |
+| `components + hooks + utils` · `config + lib + integration + …` | **275 文件 3326 条** · **95 文件 1857 条**全绿 | `App.test.tsx` 那条回到上游的形状：池头那颗开的又是 `add-provider-dialog` |
 
 ## 4. 为什么你的库是安全的
 
@@ -218,6 +224,8 @@ DEV-PLAN §4.8 原写"首次启动建表（关闭状态）"。实现一直是**�
 
 | 指派菜单的批量判定（T-76） | 菜单第一次打开发 N 条 `pool_decide`（N = 候选 agent，缓存到永远）。嫌慢再加成一条批量读 |
 | 把中栏那一格（直连 / 路由 / 聚合）传进池编辑器（T-77） | 人 2026-12-17 选"先不接"：池与 agent 无关，表单按 agent 实际生效模式画 |
+
+| B 版：给 `AddProviderDialog` 一个默认关闭的 prop（T-78） | 人 2026-12-17 定"先 A 后 B"：先看 A 版的三个洞在真机上碍不碍事 |
 
 ## 7. 你早上可能要做的七个决定
 
@@ -321,4 +329,15 @@ the two-step fallback fired one commit early because Radix portals the dialog co
 items use `aria-disabled`, not `disabled`. One subagent's half-finished `pool_decide_many` was stopped
 and reverted, its `all_assignments` resurrected as the reason for command 14 - written down so nobody
 assumes it never existed. Guards still 8/8.
+
+**Next batch (D-15, 0 touches).** The human looked at our add dialog on the live window and said: use the
+original page - and remember what it produces lands in the pool, not in an agent. That turned out to be
+cheap: both original pages already take an `onSubmit` prop, so the pool mounts them unchanged and only
+swaps the submit for "decode the dialect into the pool's unified fields, then write the pool"
+(`usePoolEntrySink`); failures throw so the page stays open. Our hand-rolled dialog, its re-implemented
+two-step machine and the "template fixed at creation" strip are gone - the copy was replaced by the
+original. Version A leaves three holes and the human chose "A first, B if it hurts": universal providers
+bypass `onSubmit` and never reach the pool; the payload has no `presetId`, so D-13's template identity is
+void in A (pinned by a test so nobody later assumes it works); and the claude page still reads live config.
+B is one default-off prop on `AddProviderDialog` (T-78). Guards still 8/8.
 

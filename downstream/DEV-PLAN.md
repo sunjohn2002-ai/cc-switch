@@ -829,6 +829,7 @@ pool_update_entry（人手按保存，没有自动路径）
 | **T-75** | **编辑态的厂商模板**（D-12 翻案时才做）：给 `ProviderForm` 一个默认关闭的 prop，连同 `:1024` / `:1250` 两处 `!initialData` 一起放开；顺带决定"模板覆盖已填地址"要不要二次确认 | D-12 | 新增 | S | 0.5d | 受控触点 +1（≤9）· 上游行为默认不变 |
 | **T-76** | 「指派给 ▾」第一次打开要发 N 条 `pool_decide`（N = 候选 agent，19 以内）；嫌慢就加一条批量读 `pool_decide_many(wire)`，菜单改成一次往返 | D-14 | 新增 | S | 0.5d | 命令面 14 → 15 · 判定逻辑不许复制（仍走 `decide_entry`） |
 | **T-77** | 把中栏当前那一格（直连 / 路由 / 聚合）顺着 `App.tsx → PoolRail → PoolEntryDialog` 传进池编辑器，让聚合那一格用聚合的简化表单。**人 2026-12-17 选"先不接"**：池与 agent 无关，表单按 agent 实际生效模式画 | D-14 | 新增 | S | 0.5d | 0 触点（`App.tsx` 已登记） |
+| **T-78** | **B 版：给 `AddProviderDialog` 一个默认关闭的 prop**（D-15 的后半）：关掉「统一供应商」那一类、把 `values.presetId` 一并交给 `onSubmit`、关掉 claude 的 live 读取与冲突流程。上游自己的入口不传它，行为不变 | D-15 | 新增 | S | 0.5d | 受控触点 +1（≤9） |
 | **M4** | **P3 收拢与安全** | | | | | |
 | T-40 | 重复检测启发式（URL+Key 归一化） | T-11 | 新增 | M | 2d | 假阳性样本入测试 |
 | T-41 | 收拢向导 UI + 自动备份 | T-40 | 新增 | L | 3d | AC-8.1（默认不勾选） |
@@ -1016,6 +1017,7 @@ Changes to this document go through a PR whose body names the affected FR and in
 | **D-12** | **编辑池条目时要不要沿用"添加"那台厂商模板选择器**（人已于 2026-12-16 定：**不要**，0 触点） | 上游通用表单里那台选择器的开关是 `presetSelector = !initialData && <ProviderPresetSelector/>`（`ProviderForm.tsx:2795`）。我们新建时不传初值 → 那台机器**原样在**（"添加保持原版模板界面"因此已经成立，用的是上游那台，"通用供应商 universal"那一格因没传 `onUniversalPresetSelect` 被上游自己不画，见 `ProviderPresetSelector.tsx:728`）；编辑时必须传初值回填 → 同一道门把模板关掉。要留住 = 给 `ProviderForm` 加一个默认关闭的 prop，并把另外两处 `!initialData`（`:1024` codex 自定义模板种子、:1250 gemini 系自定义投影）一起放开 = **第 9 个受控触点**（NFR-1 今天 8/8 满）。另一条 0 触点的路不干净：`presetEntries` 的 id 是预设数组下标，`AddProviderDialog` 与 `useProviderCategory` 按下标回查，我们抄一份迟早错位 | **定的是**：不花那一格。今天要换厂商模板走两步——**新增一条（有模板）+ 把旧的收回**（收回不动池的母本，见 D-10）。**已知例外写进代码注释**：回填本身失败时（这家 agent 表达不出条目 → `pool_translate` 拒）`initialData` 也是 `undefined`，编辑态反而露出模板机而表单是空的；今天不拦（不点保存什么都不写），用例把它钉在原样上（`tests/components/pool/PoolRail.test.tsx` 的"翻译不回来"）。**这条门只是通用表单 `ProviderFormFull` 的**：kimi / qoder / copilot / claude-desktop 各自渲染自己的选择器（如 `KimiProviderForm.tsx:397`），将来加第四门方言要回来看这条。要翻案 = 1 格，账在这里 |
 | **D-13** | **新建池条目时模板怎么选、记不记**（人已于 2026-12-17 定） | 上游表单交出来的 `ProviderFormValues` 本来就带 `presetId` / `presetCategory` / 图标，我们一直没存；新建与编辑又长着两副面孔（新建是"顶部一张模板列表 + 下面表单"的一页，编辑是裸表单） | 定的是：新建走**两步**（第 1 步是上游那台厂商模板选择器，第 2 步是原版填写页；步骤机挂上游导出的 `PresetStepContext`，**0 触点**）；模板身份**建的时候**写进 `provider_pool.meta` 的 `presetId`，而 `update_entry` **根本不读它**——"编辑改不了模板"是写侧没有这条路，不是界面上不给点；编辑页顶部一句话说"模板在首次创建时确定"，没有记录的条目（收拢来的、记模板之前建的）直说没有记录，**不编一个厂商名**。编辑页顶部那条是**我们画的**，不是上游那颗 `PresetBar`（那要第 9 格，见 T-75） |
 | **D-14** | **池与 agent 的关系**（人已于 2026-12-17 定） | §4.6 自己有两句话在打架：它说右栏是"与 agent 无关的池"，又说动作槽"含义随顶部的指派上下文翻转"。实现跟着后半句走了——右栏的副标题、状态句、⊕/⊖ 全按当前 agent 算；池头那颗「添加供应商」开的还是**上游的**添加对话框，写的是当前 agent 的私有 provider 行，于是添加完那张卡直接落在中栏，既不进池也不归池管 | 定的是：**右栏是池自己的视图**——不收 `appType`、不读 `pool_providers_for_app`，读的是新加的 `pool_all_assignments`（全部接线，逐行带 `projected`）；每行显示持有者，指派与收回都**显式选 agent**（「指派给 ▾」/「收回 ▾」）；编辑对话框说哪门方言也由**这条的协议**决定。池头那颗按钮改成开池自己的对话框（只入池、不指派），**不保留**"给这个 agent 单独建一个"的次级入口——人定的原则是：agent 侧那份方言 provider 是在池指派过去的基础信息之上建出来的。**中栏不变**（它本来就是 agent 的视图，那条计数条仍然 per-agent）。右栏的四态从"这个 agent 与池的关系"换成池自己的四态（空 / idle / held / attention）。代价写在这里：命令面 **13 → 14**；指派菜单第一次打开要发 N 条 `pool_decide`（N = 候选 agent，缓存到永远）；FR-12 的"动作槽一键翻转"在右栏作废、在中栏仍然成立 |
+| **D-15** | **添加 / 编辑池条目用哪个页面**（人已于 2026-12-17 定：原版整页 + 我们的提交，先 A 后 B） | D-11 / D-13 那一版是我们自造的弹窗（外壳 + 协议格 + 模板条）。人看了真机说"不够完善"，要"直接用原版的页面"。查下来原版两个页面**本来就收 `onSubmit`**（`AddProviderDialog` / `EditProviderDialog`），所以不改上游一行也能用整页 | 定的是 **A 版（0 触点）**：池头那颗开原版 `AddProviderDialog`（`appId` = 池头选的方言，默认 claude；协议由提交时的解码结果给出），提交换成我们的（`settingsConfig` → `pool_translate` 解成统一语言 → `pool_create_entry`）；编辑开原版 `EditProviderDialog`（预填 = `pool_translate` 回填的那份 + 条目自己的图标 / 备注，`isProxyTakeover` 关掉 live 读取）。**自造的那个弹窗、它的两步外壳与模板条一并删掉。**A 版留着三个洞，写在这里不藏：**(1)**「统一供应商」那一类绕过 `onSubmit`、开的是上游自己的 universal 表单，**不进池**；**(2)** 原版交出来的 payload 里**没有 `presetId`**（它只把 `presetCategory` 变成 `category`），所以 D-13 的"模板身份"在 A 版**失效**；**(3)** claude 那一页会读 live 算 `claudeLiveBase`，保存前可能走冲突流程。**B 版**（+1 格，默认关闭的 prop）封这三个洞，人定"先 A 后 B"（T-78） |
 
 **当前假设（若与后续事实冲突，按本文变更控制更新）**
 
@@ -1791,6 +1793,55 @@ early because Radix portals the dialog content (fixed by waiting for the step ho
 wrong assumption that Radix menu items use the `disabled` attribute. One thing was reverted and then
 half-resurrected - a stopped subagent's `pool_decide_many` stayed out, its `all_assignments` came back
 as the reason for command 14 - and that is written down so nobody later assumes it never existed.
+
+### 13.25 原版的整页 + 我们的提交（D-15）· A 版留下的三个洞
+
+人看了真机，说我们那个弹窗"不够完善"，要**直接用原版的页面**，并提醒"选好供应商、填完基础信息后
+是要存进池的，不是直接给 agent"。查下来这件事比想的省：**原版两个页面本来就收 `onSubmit`**
+（[AddProviderDialog.tsx:45](../src/components/providers/AddProviderDialog.tsx#L45)、
+[EditProviderDialog.tsx:35](../src/components/providers/EditProviderDialog.tsx#L35)）——页面自己一个字都不写，
+写不写、写到哪儿由调用方说了算。所以池把原版整页挂起来，只把提交换成"解成统一语言 → 写池"
+（[usePoolEntrySink.ts](../src/components/pool/usePoolEntrySink.ts)），**上游一行没改**。
+
+于是自造的那个弹窗、它的两步外壳、顶部那条"模板在首次创建时确定"一并删掉了：D-13 那一版的
+"两步"本来就是复刻上游的步骤机，现在用的是上游自己那台；"模板条"是我们画的，原版页面里本来就有
+`PresetBar`。**复刻的东西被原件换掉，是这一批最值的一件事。**
+
+失败要抛：原版页面是"提交成功才关"，所以解码被拒、写入失败时 sink 抛出去，门留在原地、用户填的
+东西还在，只弹一句人话。
+
+**A 版留着三个洞，人定"先 A 后 B"：**
+
+1. **「统一供应商」那一类不进池。** 它是唯一绕过 `onSubmit` 的路：点下去开的是上游自己的
+   universal 表单。也就是说 A 版里"点了一个分类、结果没进池"仍然可能发生——这正是人这次要消灭的
+   事，所以 B 版第一件事就是关掉它。
+2. **模板身份记不下了。** 原版交出来的 payload 里没有 `presetId`（它只把 `presetCategory` 变成
+   `category`）。这不是"忘了传"，是那一格压根不在 payload 里——**D-13 那条"模板在首次创建时确定"
+   在 A 版因此失效**。有一条用例把这件事钉在原样上，免得下一个人以为它在工作。
+3. **claude 那一页会读 live 算 `claudeLiveBase`**，保存前可能走冲突流程。池不写任何生效文件，
+   这条路要么验一下不挡路，要么 B 版里关掉。（编辑页没这个问题：`EditProviderDialog` 本来就有
+   `isProxyTakeover`。）
+
+**这批撞到的两件小事**：我把 `pool.add`（原来是一句"添加到池"，D-14 撤了那条链接）改成了对象，
+`poolBundle.test.ts` 里那条"同屏按钮标签互不相同"盯的三个键已经不存在（表单换成原版之后，
+按钮文案来自上游 locale），改成盯同一行上并排的三颗（指派 / 收回 / 编辑）；另一条是我自己写错的
+断言——编辑提交时解码收到的是**预填的那份**配置（条目自己的地址），我写成了另一份。
+
+**数字**：`cargo test --lib downstream` **128 passed / 0 failed**（这批没动 Rust）；
+`tsc --noEmit` · `prettier --check` · `knip` 干净；前端 `tests/components/pool` **5 文件 60 条**、
+`components + hooks + utils` **275 文件 3326 条**、`config + lib + integration + …` **95 文件 1857 条**
+全绿；守卫 **8/8**（这批一格没花）。本地提交，**未推**（A-10）。
+
+**English:** the human looked at our own add dialog on the real window and said it was not good enough -
+use the original page, and remember that what it produces lands in the pool, not in an agent. It turned out
+that is cheaper than expected: both original pages already take an `onSubmit` prop, so the pool mounts them
+as-is and only swaps the submit for "decode the dialect into the pool's unified fields, then write the pool"
+(`usePoolEntrySink`). Zero touches; our hand-rolled dialog, its re-implemented two-step machine and the
+"template fixed at creation" strip are gone - the copy was replaced by the original. Failures throw, because
+the original page only closes after a resolved submit. Version A leaves three holes (universal providers
+bypass `onSubmit` and never reach the pool; the payload has no `presetId`, so D-13's template identity is
+void in A; the claude page still reads live config and may run the conflict flow) and the human chose
+"A first, B if it hurts" - B is one default-off prop on `AddProviderDialog` (T-78).
 
 ---
 

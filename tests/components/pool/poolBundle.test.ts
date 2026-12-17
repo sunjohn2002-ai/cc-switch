@@ -166,7 +166,14 @@ describe("每个状态的句子在每种语言里互不相同", () => {
 describe("同屏按钮的标签在每种语言里互不相同", () => {
   // 同屏 = 会一起出现在右栏那一片区域里的标签（池头那颗「添加供应商」来自上游
   // locale，不在这一份 bundle 里，所以它撞不撞由 `PoolRail.test.tsx` 盯着）
-  const SIDE_BY_SIDE = ["pool.add", "pool.form.submit", "pool.form.cancel"];
+  // 原来盯的是 `pool.add` / `pool.form.submit` / `pool.form.cancel`：那条次级链接和
+  // 我们自造的小表单。D-14 撤了链接、D-15 把表单换成了原版整页（它的按钮文案来自
+  // 上游 locale），那三把键都不存在了。今天同一行上并排的是这三颗。
+  const SIDE_BY_SIDE = [
+    "pool.row.assign",
+    "pool.row.unassign",
+    "pool.row.edit",
+  ];
 
   function label(bundle: unknown, path: string): string {
     const value = path

@@ -1,5 +1,5 @@
 /**
- * 右栏 Provider Pool（D-14 起的"池自己的视图"）。
+ * 右栏 Provider Pool（D-14 起的"池自己的视图" · D-15 起用原版的添加 / 编辑整页）。
  *
  * 三条实现纪律值得写在前头：
  *
@@ -7,27 +7,28 @@
  *    （`pool_all_assignments`），不是"当前 agent 那一份"——所以切 agent 时右栏一个像素
  *    都不变。指派与收回都要**显式选 agent**，没有"当前 agent"可以隐含。中栏那条计数条
  *    （`PoolAssignedView`）仍然是 per-agent 的，它归中栏，不归这里。
- * 2. **一切计数与四态都出自 `poolState.derivePoolView`**，组件自己不算数。
- * 3. **只做后端今天真支持的动作**：指派 / 收回 / 新建 / 编辑条目。归并向导与漂移的
- *    两个出口在这里都**画成说明，不画成按钮**——一个点了没反应的按钮比一句"还没做"更坏。
- *
- * 池头那颗「添加供应商」开的是池自己的对话框（`PoolEntryDialog`），条目落进池、不指派
- * （D-14）；它**不是**上游的 `AddProviderDialog`。
+ * 2. **添加与编辑用的是原版整页**（D-15）：`AddProviderDialog` / `EditProviderDialog` 本来
+ *    就收 `onSubmit`，所以池一个字不改上游，只把提交换成"解成统一语言 → 写池"
+ *    （`usePoolEntrySink`）。新建走原版两步（先选厂商模板、再填表），编辑走原版的预填表单。
+ * 3. **一切计数与四态都出自 `poolState.derivePoolView`**，组件自己不算数。
  */
 
-import { useMemo, useState } from "react";
+import { Suspense, lazy, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
+import type { AppId } from "@/lib/api/types";
+import type { Provider } from "@/types";
 import {
   useAssignPoolEntry,
   usePoolAllAssignments,
+  usePoolDraft,
   usePoolEntries,
   usePoolInventory,
   useUnassignPoolEntry,
 } from "@/lib/query/pool";
-import type { ApplyOutcome, PoolEntry } from "@/types/pool";
-import { PoolEntryDialog } from "./PoolEntryDialog";
+import type { ApplyOutcome, PoolEntry, PoolWire } from "@/types/pool";
 import { PoolEntryGlobalRow } from "./PoolEntryGlobalRow";
 import { PoolImportDialog } from "./PoolImportDialog";
 import {
@@ -35,10 +36,34 @@ import {
   driftedPoolIds,
   type RecentOutcome,
 } from "./poolState";
+import { usePoolEntrySink } from "./usePoolEntrySink";
 import { registerPoolBundle } from "@/i18n/pool";
 
 // 自有 bundle 在模块加载时挂上去：不碰上游 `src/i18n/index.ts`（I-5 零 diff）。
 registerPoolBundle();
+
+// 两扇门都懒加载（上游在 `App.tsx` 里也是这么用的）：它们各自带着几千行表单。
+const AddProviderDialog = lazy(() =>
+  import("@/components/providers/AddProviderDialog").then((m) => ({
+    default: m.AddProviderDialog,
+  })),
+);
+const EditProviderDialog = lazy(() =>
+  import("@/components/providers/EditProviderDialog").then((m) => ({
+    default: m.EditProviderDialog,
+  })),
+);
+
+/** 池只有这三门方言的读取器（`pool_translate` 的 `READABLE_APP_IDS`）。 */
+const DIALECTS: AppId[] = ["claude", "codex", "gemini"];
+
+/** 这条协议用哪门方言的表单与预设（编辑时定；新建时由下面那颗选择器给）。 */
+const DIALECT_FOR_WIRE: Record<PoolWire, AppId> = {
+  anthropic: "claude",
+  openai_chat: "codex",
+  openai_responses: "codex",
+  gemini_native: "gemini",
+};
 
 /**
  * 右栏**不收任何 agent 相关的东西**（D-14）。以前它收 `appType` / `appName`，
@@ -51,7 +76,9 @@ export function PoolRail() {
 
   // 漂移只来自"刚刚发生的写"：读路径今天不返回漂移（见 poolState.ts 的注释）。
   const [recent, setRecent] = useState<RecentOutcome[]>([]);
-  /** `null` = 关着；"new" = 新建；其余 = 编辑那个 id（T-69 / D-11 / D-13） */
+  const [adding, setAdding] = useState(false);
+  /** 新建时用哪门方言的预设与表单（池与 agent 无关，所以这是池自己的选择，不是"当前 agent"） */
+  const [dialect, setDialect] = useState<AppId>("claude");
   const [editing, setEditing] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   // 计数总览一次写入都没有，所以右栏一挂载就问它，不必等任何前置条件
@@ -69,6 +96,7 @@ export function PoolRail() {
 
   const assign = useAssignPoolEntry();
   const unassign = useUnassignPoolEntry();
+  const sink = usePoolEntrySink();
 
   const record = (poolId: string, outcome: ApplyOutcome) =>
     setRecent((prev) => [
@@ -88,6 +116,16 @@ export function PoolRail() {
     );
 
   const pending = assign.isPending || unassign.isPending;
+
+  const editingEntry =
+    editing === null
+      ? null
+      : (entries.data?.find((item) => item.id === editing) ?? null);
+  const editingDialect = editingEntry
+    ? DIALECT_FOR_WIRE[editingEntry.wire]
+    : "claude";
+  // 回填只在编辑门开着时问，且每次打开都重新问（`staleTime: 0`）
+  const draft = usePoolDraft(editingDialect, editing, editing !== null);
 
   const stateLine = () => {
     const count = view.counts;
@@ -111,11 +149,6 @@ export function PoolRail() {
     });
   };
 
-  const editingEntry =
-    editing && editing !== "new"
-      ? (entries.data?.find((item) => item.id === editing) ?? null)
-      : null;
-
   return (
     <aside
       aria-label={t("pool.title")}
@@ -136,22 +169,44 @@ export function PoolRail() {
           `variant="solid"`、同一句 `t("provider.addProvider")`、`data-tour="add-provider"`
           也跟着搬过来，新手引导指的就是这颗。
 
-          它点开的是**池自己的**对话框（D-14）：条目落进池、不指派，所以不会出现在中栏。
-          改这之前它开的是上游的 `AddProviderDialog`，写的是当前 agent 的私有 provider 行——
-          于是"添加供应商"之后那张卡直接出现在中栏，既不进池也不归池管。人定的原则是：
-          agent 侧那份方言 provider 是在池指派过去的基础信息之上建出来的，所以这条路在
-          池头关掉了（中栏空态那颗上游按钮仍在，它是上游自己的入口，不是我们的）。 */}
+          它点开的是**原版的添加整页**（D-15）：先选厂商模板、再填表——但提交换成我们的，
+          条目落进池、不指派，所以不会出现在中栏。改这之前它开的是上游的 `AddProviderDialog`
+          且提交也是上游的，写的是当前 agent 的私有 provider 行。人定的原则是：agent 侧那份
+          方言 provider 是在池指派过去的基础信息之上建出来的。 */}
       <div className="flex shrink-0 flex-col gap-1.5">
         <Button
           variant="solid"
           size="regular"
           className="w-full justify-center gap-1"
           data-tour="add-provider"
-          onClick={() => setEditing("new")}
+          onClick={() => setAdding(true)}
         >
           <Plus aria-hidden className="h-4 w-4" />
           {t("provider.addProvider")}
         </Button>
+        {/* 原版页面里没有"协议"那一格（它按 appId 走），所以方言在这里选：它决定
+            第 1 步给看哪些厂商模板、第 2 步是哪张表单；协议由提交时的解码结果给出。 */}
+        <label className="flex items-center gap-1.5 text-xs text-fg-3">
+          {t("pool.add.dialect", { defaultValue: "Add with" })}
+          <select
+            value={dialect}
+            onChange={(event) => setDialect(event.target.value as AppId)}
+            aria-label={t("pool.add.dialect", { defaultValue: "Add with" })}
+            className="rounded-md border border-border bg-transparent px-1.5 py-1 text-xs text-fg-2"
+          >
+            {DIALECTS.map((appId) => (
+              <option key={appId} value={appId}>
+                {APP_DISPLAY_NAME[appId] ?? appId}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p className="text-xs text-fg-4">
+          {t("pool.add.landsInPool", {
+            defaultValue:
+              "Opens the original add page. What you pick and fill in lands in the pool — nothing reaches an agent until you assign it.",
+          })}
+        </p>
         {/* 收拢的常驻入口，只在**池里已经有条目**时挂出来：池还空着的时候空态卡片
             自己就是那颗按钮，同一屏不该有两个入口。原版那边后来可能又添了几家，
             所以有了条目以后这条也得一直够得着。 */}
@@ -252,15 +307,61 @@ export function PoolRail() {
         </div>
       )}
 
-      <PoolEntryDialog
-        open={editing !== null}
-        onOpenChange={(next) => !next && setEditing(null)}
-        poolId={editing === "new" ? null : editing}
-        // 编辑页顶部那条"模板在首次创建时确定"要读条目自己记下的 `meta.presetId`（D-13）；
-        // 表单说哪门方言也由这条的协议决定（D-14：对话框同样不收"当前 agent"）。
-        entry={editingEntry}
-        onSaved={() => void entries.refetch()}
-      />
+      {/* 原版的添加整页（D-15）。`onOpenAuthCenter` 刻意不传：账号登录那几张开出去的是
+          授权中心，池装不下 OAuth 凭据；不传时它们会填进表单，保存时被解码拒并说明理由。 */}
+      {adding && (
+        <Suspense fallback={null}>
+          <AddProviderDialog
+            open={adding}
+            onOpenChange={setAdding}
+            appId={dialect}
+            onSubmit={(provider) => sink.submitNew(dialect, provider)}
+          />
+        </Suspense>
+      )}
+
+      {/* 原版的编辑整页（D-15）：预填用 `pool_translate` 回填的那份 + 条目自己的图标 /
+          备注；`isProxyTakeover` 关掉 live 读取——池不写任何生效文件（I-3），那句
+          "改动会写进 ~/.claude/settings.json" 在池模式下是假的。 */}
+      {editingEntry && draft.data && (
+        <Suspense fallback={null}>
+          <EditProviderDialog
+            open
+            onOpenChange={(next) => !next && setEditing(null)}
+            appId={editingDialect}
+            provider={
+              {
+                id: editingEntry.id,
+                name: draft.data.name,
+                settingsConfig: draft.data.settingsConfig as Record<
+                  string,
+                  unknown
+                >,
+                websiteUrl: editingEntry.websiteUrl ?? undefined,
+                notes: editingEntry.notes ?? undefined,
+                icon: editingEntry.icon ?? undefined,
+                iconColor: editingEntry.iconColor ?? undefined,
+                category:
+                  (editingEntry.category as Provider["category"]) ?? undefined,
+              } satisfies Provider
+            }
+            isProxyTakeover
+            onSubmit={({ provider }) =>
+              sink.submitEdit(editingEntry.id, editingDialect, provider)
+            }
+          />
+        </Suspense>
+      )}
+
+      {/* 回填失败（这条在这门方言里表达不出来）时**不开一扇空的门**，把理由说出来。 */}
+      {editingEntry && draft.isError && (
+        <p className="text-xs text-danger-text" data-testid="pool-draft-failed">
+          {t("pool.form.draftFailed", {
+            detail: draft.error.message,
+            defaultValue: `This entry cannot be expressed in the form's dialect, so there is nothing to edit here: ${draft.error.message}`,
+          })}
+        </p>
+      )}
 
       <PoolImportDialog
         open={importing}

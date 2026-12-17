@@ -251,7 +251,8 @@ beforeEach(() => {
   apiMocks.inventory.mockResolvedValue(INVENTORY_NONE);
 });
 
-const rail = () => render(<PoolRail />, { wrapper: setup().wrapper });
+const rail = () =>
+  render(<PoolRail currentApp="claude" />, { wrapper: setup().wrapper });
 
 describe("PoolRail：池自己的视图（D-14）", () => {
   /**
@@ -325,36 +326,52 @@ describe("PoolRail：池自己的视图（D-14）", () => {
     expectNoRawKeys(container);
   });
 
-  it("指派要显式选 agent，点了对那一家指派", async () => {
-    const user = userEvent.setup();
+  it("指派一键给左栏当前选中的 agent，不弹选择列表（D-16）", async () => {
     apiMocks.listEntries.mockResolvedValue([corner]);
     rail();
 
     await screen.findByText("Corner");
-    await user.click(screen.getByRole("button", { name: "Assign to…" }));
-    // 菜单里列的是还没持有这条的 agent；判定回来之前不许点（不做"多半能用"的假设）
-    const item = await screen.findByRole("menuitem", { name: /Claude Code/ });
-    await waitFor(() => expect(item).toBeEnabled());
-    await user.click(item);
+    // 判定回来之前不许点（不做"多半能用"的假设）
+    const button = screen.getByRole("button", {
+      name: "Assign to Claude Code",
+    });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
     await waitFor(() =>
       expect(apiMocks.assign).toHaveBeenCalledWith(corner.id, "claude"),
     );
+    // 没有"指派给…"那种列表：对象就是左栏那一家
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 
-  it("点不动的那一家带着理由留在菜单里，不藏掉", async () => {
-    const user = userEvent.setup();
+  it("当前 agent 接不了这条时，按钮点不动并把理由说出来", async () => {
     apiMocks.listEntries.mockResolvedValue([corner]);
-    apiMocks.decide.mockImplementation((appType: string) =>
-      Promise.resolve(appType === "claude" ? DIRECT : NO_CONVERT),
-    );
+    apiMocks.decide.mockResolvedValue(NO_CONVERT);
     rail();
 
     await screen.findByText("Corner");
-    await user.click(screen.getByRole("button", { name: "Assign to…" }));
-    const kimi = await screen.findByRole("menuitem", { name: /Kimi Code/ });
-    // Radix 的菜单项点不动时给的是 `aria-disabled` + `data-disabled`，不是 `disabled` 属性
-    await waitFor(() => expect(kimi).toHaveAttribute("aria-disabled", "true"));
-    expect(kimi.textContent).toMatch(/local router cannot convert/i);
+    const button = await screen.findByRole("button", {
+      name: /Assign to Claude Code/,
+    });
+    await waitFor(() => expect(button).toBeDisabled());
+    expect(button.getAttribute("aria-label")).toMatch(
+      /local router cannot convert/i,
+    );
+  });
+
+  it("当前 agent 已经持有时，指派按钮是禁用的并说明", async () => {
+    apiMocks.listEntries.mockResolvedValue([relay]);
+    apiMocks.allAssignments.mockResolvedValue([assignment(relay.id, "claude")]);
+    rail();
+
+    await screen.findByText("Relay");
+    const button = screen.getByRole("button", {
+      name: /Assign to Claude Code/,
+    });
+    expect(button).toBeDisabled();
+    expect(button.getAttribute("aria-label")).toMatch(
+      /already holds this entry/i,
+    );
   });
 
   it("收回只列真的持有者，点了对那一家收回", async () => {

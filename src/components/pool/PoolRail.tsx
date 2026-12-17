@@ -23,6 +23,7 @@ import type { Provider } from "@/types";
 import {
   useAssignPoolEntry,
   usePoolAllAssignments,
+  usePoolDecide,
   usePoolDraft,
   usePoolEntries,
   usePoolInventory,
@@ -34,6 +35,7 @@ import { PoolImportDialog } from "./PoolImportDialog";
 import {
   derivePoolView,
   driftedPoolIds,
+  type HolderRef,
   type RecentOutcome,
 } from "./poolState";
 import { usePoolEntrySink } from "./usePoolEntrySink";
@@ -65,11 +67,15 @@ const DIALECT_FOR_WIRE: Record<PoolWire, AppId> = {
   gemini_native: "gemini",
 };
 
-/**
- * 右栏**不收任何 agent 相关的东西**（D-14）。以前它收 `appType` / `appName`，
- * 那是因为它画的是"当前 agent 的指派视图"；现在它画池本身。
- */
-export function PoolRail() {
+export interface PoolRailProps {
+  /**
+   * 左栏当前选中的 agent。「指派」一键给的就是它（D-16）——**列表、持有者、计数仍然与它
+   * 无关**（D-14）：切 agent 时右栏只有那颗按钮的对象变了，别的一个像素都不变。
+   */
+  currentApp: string;
+}
+
+export function PoolRail({ currentApp }: PoolRailProps) {
   const { t } = useTranslation();
   const entries = usePoolEntries();
   const assignments = usePoolAllAssignments();
@@ -376,14 +382,15 @@ export function PoolRail() {
           <p className="text-xs text-fg-3">{stateLine()}</p>
           <ul className="flex flex-col gap-1.5">
             {entries.data.map((entry) => (
-              <PoolEntryGlobalRow
+              <PoolRailRow
                 key={entry.id}
                 entry={entry}
+                currentApp={currentApp}
                 holders={view.holders.get(entry.id) ?? []}
                 missing={view.missing.get(entry.id) ?? []}
                 drifted={view.driftedIds.has(entry.id)}
                 pending={pending}
-                onAssign={(appType) => onAssign(entry, appType)}
+                onAssign={() => onAssign(entry, currentApp)}
                 onUnassign={(appType) => onUnassign(entry, appType)}
                 // 重新投影 = 对那个 agent 再指派一次（幂等）
                 onReproject={(appType) => onAssign(entry, appType)}
@@ -394,5 +401,41 @@ export function PoolRail() {
         </>
       )}
     </aside>
+  );
+}
+
+/**
+ * 一行 = 一次判定查询（当前 agent 能不能接这条的协议）。
+ *
+ * `usePoolDecide` 的 key 是 `(appType, wire)`，所以十条同协议的条目只会打一次
+ * `pool_decide`；判定是纯函数，缓存到永远。
+ */
+function PoolRailRow({
+  entry,
+  currentApp,
+  ...rest
+}: {
+  entry: PoolEntry;
+  currentApp: string;
+  holders: HolderRef[];
+  missing: string[];
+  drifted: boolean;
+  pending: boolean;
+  onAssign: () => void;
+  onUnassign: (appId: string) => void;
+  onReproject: (appId: string) => void;
+  onEdit: () => void;
+}) {
+  const { data: decision } = usePoolDecide(currentApp, entry.wire);
+  return (
+    <PoolEntryGlobalRow
+      entry={entry}
+      assignTarget={{
+        appId: currentApp,
+        name: APP_DISPLAY_NAME[currentApp as AppId] ?? currentApp,
+      }}
+      decision={decision}
+      {...rest}
+    />
   );
 }

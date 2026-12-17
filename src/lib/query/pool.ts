@@ -14,12 +14,7 @@
  *    参数的三处（decide / scan / inventory）意思是"这个界面还活着吗"，不是"功能开着吗"。
  */
 
-import {
-  useMutation,
-  useQueries,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { poolApi } from "@/lib/api/pool";
 import type {
   PoolDraft,
@@ -96,28 +91,6 @@ export function usePoolAllAssignments() {
   return useQuery({
     queryKey: poolKeys.allAssignments(),
     queryFn: () => poolApi.allAssignments(),
-  });
-}
-
-/**
- * 一次问好几家的判定（"指派给 ▾" 那张菜单用）。
- *
- * 判定是确定性的纯函数，缓存到永远（`staleTime: Infinity`）：菜单第一次打开时发 N 条
- * `pool_decide`（N = 候选 agent 数，本机 IPC），之后同一条协议再打开都是零往返。
- * 菜单关着时 `enabled = false`，一条都不发。
- */
-export function usePoolDecisions(
-  appIds: string[],
-  wire: PoolWire,
-  enabled = true,
-) {
-  return useQueries({
-    queries: appIds.map((appId) => ({
-      queryKey: poolKeys.decide(appId, wire),
-      queryFn: () => poolApi.decide(appId, wire),
-      enabled: enabled && !!appId && !!wire,
-      staleTime: Infinity,
-    })),
   });
 }
 

@@ -113,11 +113,11 @@
       "reproject": "Re-project",
       "noHolders": "no agent holds this yet",
       "assign": "Assign",
-      "assignTo": "Assign to…",
       "unassign": "Unassign",
       "unassignFrom": "Unassign from…",
-      "noCandidates": "Every agent already holds this entry",
-      "missingCopy": "{{app}}'s copy was deleted"
+      "missingCopy": "{{app}}'s copy was deleted",
+      "assignToCurrent": "Assign to {{app}}",
+      "alreadyHeld": "{{app}} already holds this entry"
     },
     "card": {
       "unassign": "Unassign",

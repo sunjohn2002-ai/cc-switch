@@ -1016,8 +1016,9 @@ Changes to this document go through a PR whose body names the affected FR and in
 | **D-11** | **添加 / 编辑池条目的界面：自造小表单还是复用原版对话框**（人已于 2026-12-16 定：复用原版） | 今天有两扇门、两种语言：橙色的"添加供应商"开**上游对话框**→ 写成这个 agent 的私有 provider；下面那条"添加到池"开**我们自己的五格小表单**→ 进池。用户看见的是同一个动作的两个名字，而它们的落点完全不同 | 右栏的新增与编辑都起**上游那个表单组件**（`forms/ProviderForm`，props 全可注入：`appId / initialData / onSubmit / submitLabel / isProxyTakeover`），我们的对话框只做外壳 + 协议选择；**自造的那个小表单删掉**——它就是 [PoolRail.tsx](../src/components/pool/PoolRail.tsx) 注释里自己禁止的"看起来像但功能小一号"那颗。**0 个受控触点**（不动 `AddProviderDialog.tsx` / `EditProviderDialog.tsx`，直接 import 它们共用的表单）。两个已知代价写在这里不藏：**(i)** 表单会读 live 配置做冲突提示，池模式下那是错的，用 `isProxyTakeover: true` 绕开，等于借了它的一个内部开关；**(ii)** 上游表单能编辑池装不下的字段（成本倍率、User-Agent、`meta`…），提交时把这些字段回成一句"这些留不住"（复用 codec 的 `lost[]`，不新造机制）。为了双向翻译加**第 13 条命令** `pool_translate`（池条目 ⇄ 某 agent 的方言），命令面 12 → 13（T-72）|
 | **D-12** | **编辑池条目时要不要沿用"添加"那台厂商模板选择器**（人已于 2026-12-16 定：**不要**，0 触点） | 上游通用表单里那台选择器的开关是 `presetSelector = !initialData && <ProviderPresetSelector/>`（`ProviderForm.tsx:2795`）。我们新建时不传初值 → 那台机器**原样在**（"添加保持原版模板界面"因此已经成立，用的是上游那台，"通用供应商 universal"那一格因没传 `onUniversalPresetSelect` 被上游自己不画，见 `ProviderPresetSelector.tsx:728`）；编辑时必须传初值回填 → 同一道门把模板关掉。要留住 = 给 `ProviderForm` 加一个默认关闭的 prop，并把另外两处 `!initialData`（`:1024` codex 自定义模板种子、:1250 gemini 系自定义投影）一起放开 = **第 9 个受控触点**（NFR-1 今天 8/8 满）。另一条 0 触点的路不干净：`presetEntries` 的 id 是预设数组下标，`AddProviderDialog` 与 `useProviderCategory` 按下标回查，我们抄一份迟早错位 | **定的是**：不花那一格。今天要换厂商模板走两步——**新增一条（有模板）+ 把旧的收回**（收回不动池的母本，见 D-10）。**已知例外写进代码注释**：回填本身失败时（这家 agent 表达不出条目 → `pool_translate` 拒）`initialData` 也是 `undefined`，编辑态反而露出模板机而表单是空的；今天不拦（不点保存什么都不写），用例把它钉在原样上（`tests/components/pool/PoolRail.test.tsx` 的"翻译不回来"）。**这条门只是通用表单 `ProviderFormFull` 的**：kimi / qoder / copilot / claude-desktop 各自渲染自己的选择器（如 `KimiProviderForm.tsx:397`），将来加第四门方言要回来看这条。要翻案 = 1 格，账在这里 |
 | **D-13** | **新建池条目时模板怎么选、记不记**（人已于 2026-12-17 定） | 上游表单交出来的 `ProviderFormValues` 本来就带 `presetId` / `presetCategory` / 图标，我们一直没存；新建与编辑又长着两副面孔（新建是"顶部一张模板列表 + 下面表单"的一页，编辑是裸表单） | 定的是：新建走**两步**（第 1 步是上游那台厂商模板选择器，第 2 步是原版填写页；步骤机挂上游导出的 `PresetStepContext`，**0 触点**）；模板身份**建的时候**写进 `provider_pool.meta` 的 `presetId`，而 `update_entry` **根本不读它**——"编辑改不了模板"是写侧没有这条路，不是界面上不给点；编辑页顶部一句话说"模板在首次创建时确定"，没有记录的条目（收拢来的、记模板之前建的）直说没有记录，**不编一个厂商名**。编辑页顶部那条是**我们画的**，不是上游那颗 `PresetBar`（那要第 9 格，见 T-75） |
-| **D-14** | **池与 agent 的关系**（人已于 2026-12-17 定） | §4.6 自己有两句话在打架：它说右栏是"与 agent 无关的池"，又说动作槽"含义随顶部的指派上下文翻转"。实现跟着后半句走了——右栏的副标题、状态句、⊕/⊖ 全按当前 agent 算；池头那颗「添加供应商」开的还是**上游的**添加对话框，写的是当前 agent 的私有 provider 行，于是添加完那张卡直接落在中栏，既不进池也不归池管 | 定的是：**右栏是池自己的视图**——不收 `appType`、不读 `pool_providers_for_app`，读的是新加的 `pool_all_assignments`（全部接线，逐行带 `projected`）；每行显示持有者，指派与收回都**显式选 agent**（「指派给 ▾」/「收回 ▾」）；编辑对话框说哪门方言也由**这条的协议**决定。池头那颗按钮改成开池自己的对话框（只入池、不指派），**不保留**"给这个 agent 单独建一个"的次级入口——人定的原则是：agent 侧那份方言 provider 是在池指派过去的基础信息之上建出来的。**中栏不变**（它本来就是 agent 的视图，那条计数条仍然 per-agent）。右栏的四态从"这个 agent 与池的关系"换成池自己的四态（空 / idle / held / attention）。代价写在这里：命令面 **13 → 14**；指派菜单第一次打开要发 N 条 `pool_decide`（N = 候选 agent，缓存到永远）；FR-12 的"动作槽一键翻转"在右栏作废、在中栏仍然成立 |
+| **D-14** | **池与 agent 的关系**（人已于 2026-12-17 定） | §4.6 自己有两句话在打架：它说右栏是"与 agent 无关的池"，又说动作槽"含义随顶部的指派上下文翻转"。实现跟着后半句走了——右栏的副标题、状态句、⊕/⊖ 全按当前 agent 算；池头那颗「添加供应商」开的还是**上游的**添加对话框，写的是当前 agent 的私有 provider 行，于是添加完那张卡直接落在中栏，既不进池也不归池管 | 定的是：**右栏是池自己的视图**——不收 `appType`、不读 `pool_providers_for_app`，读的是新加的 `pool_all_assignments`（全部接线，逐行带 `projected`）；每行显示持有者，指派与收回都**显式选 agent**（「指派给 ▾」/「收回 ▾」）；编辑对话框说哪门方言也由**这条的协议**决定。池头那颗按钮改成开池自己的对话框（只入池、不指派），**不保留**"给这个 agent 单独建一个"的次级入口——人定的原则是：agent 侧那份方言 provider 是在池指派过去的基础信息之上建出来的。**中栏不变**（它本来就是 agent 的视图，那条计数条仍然 per-agent）。右栏的四态从"这个 agent 与池的关系"换成池自己的四态（空 / idle / held / attention）。代价写在这里：命令面 **13 → 14**；指派菜单第一次打开要发 N 条 `pool_decide`（N = 候选 agent，缓存到永远）；FR-12 的"动作槽一键翻转"在右栏作废、在中栏仍然成立。**指派那一格后来由 D-16 改了**（一键给当前 agent，不弹列表） |
 | **D-15** | **添加 / 编辑池条目用哪个页面**（人已于 2026-12-17 定：原版整页 + 我们的提交，先 A 后 B） | D-11 / D-13 那一版是我们自造的弹窗（外壳 + 协议格 + 模板条）。人看了真机说"不够完善"，要"直接用原版的页面"。查下来原版两个页面**本来就收 `onSubmit`**（`AddProviderDialog` / `EditProviderDialog`），所以不改上游一行也能用整页 | 定的是 **A 版（0 触点）**：池头那颗开原版 `AddProviderDialog`（`appId` = 池头选的方言，默认 claude；协议由提交时的解码结果给出），提交换成我们的（`settingsConfig` → `pool_translate` 解成统一语言 → `pool_create_entry`）；编辑开原版 `EditProviderDialog`（预填 = `pool_translate` 回填的那份 + 条目自己的图标 / 备注，`isProxyTakeover` 关掉 live 读取）。**自造的那个弹窗、它的两步外壳与模板条一并删掉。**A 版留着三个洞，写在这里不藏：**(1)**「统一供应商」那一类绕过 `onSubmit`、开的是上游自己的 universal 表单，**不进池**；**(2)** 原版交出来的 payload 里**没有 `presetId`**（它只把 `presetCategory` 变成 `category`），所以 D-13 的"模板身份"在 A 版**失效**；**(3)** claude 那一页会读 live 算 `claudeLiveBase`，保存前可能走冲突流程。**B 版**（+1 格，默认关闭的 prop）封这三个洞，人定"先 A 后 B"（T-78） |
+| **D-16** | **「指派」要不要弹 agent 选择列表**（人已于 2026-12-17 定：不弹，一键给左栏当前选中的 agent） | D-14 那版把指派做成了「指派给 ▾」菜单（候选逐家列、点不动的带理由）。人用下来觉得多余：指派本来就是"我在看这家 agent，给它挂上这条"，多一次选择是白问 | 定的是：**「指派」一键给左栏当前选中的 agent**，不弹列表；接不了时按钮禁用并把理由写在提示里（不把按钮藏掉），已经持有时同样禁用并说明。「收回」仍是选持有者——收回的对象常常不是当前这家。这颗按钮的对象因此是右栏**唯一**随 agent 变的东西；列表、持有者、计数仍与 agent 无关（D-14 不变）。顺带删掉 `usePoolDecisions`（菜单没了，没人用它） |
 
 **当前假设（若与后续事实冲突，按本文变更控制更新）**
 
@@ -1842,6 +1843,27 @@ the original page only closes after a resolved submit. Version A leaves three ho
 bypass `onSubmit` and never reach the pool; the payload has no `presetId`, so D-13's template identity is
 void in A; the claude page still reads live config and may run the conflict flow) and the human chose
 "A first, B if it hurts" - B is one default-off prop on `AddProviderDialog` (T-78).
+
+### 13.26 指派一键给当前 agent（D-16）
+
+D-14 把指派做成了「指派给 ▾」菜单，人用下来一句话："指派按钮不应弹出选择列表，应该直接指派给当前左侧
+选中的 agent"。照做：**「指派」一颗按钮、一次点击，对象就是左栏选中的那家**；接不了时禁用并把理由写在
+提示里，已经持有时也禁用并说明。「收回」保持选持有者——收回的对象常常不是当前这家。
+
+于是右栏里**随 agent 变的只剩这一颗按钮的对象**；列表、持有者、计数仍与 agent 无关（D-14 的承诺没动）。
+菜单没了，`usePoolDecisions`（一次问 N 家判定的那条查询）也就没人用了，一并删掉——不留没人调的东西。
+`downstream/screenshots/d14-assign-menu-with-reasons.png` 那张图因此变成历史图（和五态那批一样），
+README 里标了。
+
+三条用例钉住：一键指派给当前 agent 且**没有菜单**；当前 agent 接不了时按钮禁用、理由在 accessible
+name 里；当前 agent 已持有时禁用并说明。
+
+**English:** the assign button no longer opens a picker - one click assigns to the agent selected in the
+left rail (D-16). Blocked and already-held cases keep the button visible but disabled, with the reason in
+its tooltip / accessible name. Unassign still picks a holder, because the one you want to unassign is often
+not the agent you are looking at. The only thing in the rail that still varies with the selected agent is
+that button's target; the list, the holders and the counts stay agent-independent (D-14). The now-unused
+`usePoolDecisions` hook went with the menu, and the menu screenshot became a historical one.
 
 ---
 

@@ -1899,9 +1899,9 @@ function App() {
             ⋯ / 窗口按钮，页头也就铺不到最右边——挂在正文这层，页头自然铺满整窗。 */}
         <div className="flex min-h-0 flex-1">
           <div className="flex min-w-0 flex-1 flex-col">{body}</div>
-          {/* 右栏是**池自己的视图**（D-14）：它不收 `appType` / `appName`，读的是全部接线，
-              所以切 agent 时右栏一个字节都不变。指派与收回在行上显式选 agent。 */}
-          <PoolRail />
+          {/* 右栏是**池自己的视图**（D-14）：它读的是全部接线，所以切 agent 时列表、持有者、
+              计数一个字节都不变；只有「指派」那颗按钮的对象是左栏当前选中的 agent（D-16）。 */}
+          <PoolRail currentApp={activeApp} />
         </div>
       </>
     );

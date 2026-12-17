@@ -102,6 +102,8 @@ await __TAURI__.core.invoke("pool_assign", {
 | 新增 / 编辑池条目换成**原版整页**：`AddProviderDialog` / `EditProviderDialog` 原样挂，提交换成 `usePoolEntrySink`（解码成统一语言 → 写池） | **D-15（0 触点）** | 两个页面本来就收 `onSubmit`，上游一行没改。自造的弹窗、两步外壳、模板条一并删掉——复刻的东西被原件换掉 |
 | A 版三个洞写进 §11 D-15 与 §13.25：统一供应商不进池 / payload 没有 `presetId`（**D-13 的模板身份在 A 版失效**）/ claude 那页仍读 live | D-15 / T-78 | 人定"先 A 后 B"；第二条有用例钉在原样上，免得下一个人以为它在工作 |
 
+| 「指派」改成**一键给左栏当前选中的 agent**（不弹列表）；接不了 / 已持有时按钮禁用并说明；「收回」仍是选持有者 | **D-16（0 触点）** | 右栏里随 agent 变的只剩这一颗按钮的对象，列表 / 持有者 / 计数仍与 agent 无关（D-14 不变）。菜单没了，`usePoolDecisions` 一并删掉 |
+
 ## 3. 验证（本地结果，不是 CI 结果）
 
 | 命令 | 结果 |
@@ -153,6 +155,8 @@ await __TAURI__.core.invoke("pool_assign", {
 
 | `npx vitest run tests/components/pool` | **5 文件 / 60 条全绿** | 右栏那两组按 D-15 重写（开的是原版页面的桩）；`poolBundle.test.ts` 那条"同屏标签"改成盯同一行的三颗 |
 | `components + hooks + utils` · `config + lib + integration + …` | **275 文件 3326 条** · **95 文件 1857 条**全绿 | `App.test.tsx` 那条回到上游的形状：池头那颗开的又是 `add-provider-dialog` |
+
+| `npx vitest run tests/components/pool` | **5 文件 / 61 条全绿** | 指派那三条按 D-16 重写（一键给当前 agent 且没有菜单 / 接不了时禁用带理由 / 已持有时禁用） |
 
 ## 4. 为什么你的库是安全的
 
@@ -329,6 +333,13 @@ the two-step fallback fired one commit early because Radix portals the dialog co
 items use `aria-disabled`, not `disabled`. One subagent's half-finished `pool_decide_many` was stopped
 and reverted, its `all_assignments` resurrected as the reason for command 14 - written down so nobody
 assumes it never existed. Guards still 8/8.
+
+**Then D-16 (0 touches).** The human tried the rail and said the assign button should not open a picker:
+it should assign straight to the agent selected in the left rail. So it does - one click, and the only
+thing in the rail that still varies with the selected agent is that button's target (blocked and
+already-held keep the button visible but disabled, with the reason in the tooltip and accessible name).
+Unassign still picks a holder. The picker took `usePoolDecisions` with it, and its screenshot became
+historical.
 
 **Next batch (D-15, 0 touches).** The human looked at our add dialog on the live window and said: use the
 original page - and remember what it produces lands in the pool, not in an agent. That turned out to be

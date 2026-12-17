@@ -4,16 +4,16 @@
  * 与 `PoolEntryRow`（中栏那条"这个 agent 与池的关系"）是两回事，别混用：这一行**不随
  * 选中的 agent 变**，它画的是"这条池条目此刻被谁拿着"。
  *
- * 三条纪律从 `PoolEntryRow` 继承过来，只改一条：
+ * 三条纪律：
  * 1. **收回永远不画成垃圾桶**（FR-6 / I-7）：收回是"解除接线，凭据留在池里"。
- * 2. **能不能指派由后端说**：菜单里每一家能不能点、点不动时显示什么理由，都来自
- *    `pool_decide`（I-8 判定表只有一份），组件自己不看协议。
- * 3. **动作槽恒定**在这里改成"两颗显式的菜单"：指派要选 agent、收回也要选 agent——
- *    因为行本身不再属于任何一个 agent，没有"当前 agent"可以隐含（FR-12 那条
- *    "⊕/⊖ 一键翻转"的纪律随"池与 agent 解耦"一起作废，理由写在 DEV-PLAN §11 D-14）。
+ * 2. **能不能指派由后端说**：按钮点不点得动、点不动时显示什么理由，都来自 `pool_decide`
+ *    （I-8 判定表只有一份），组件自己不看协议。判定没回来之前**保持禁用**，不做
+ *    "多半能用，先点了再说"的假设。
+ * 3. **「指派」不弹选择列表**（D-16）：一键指派给**左栏当前选中的那个 agent**。指派本来就是
+ *    "我在看这家 agent，给它挂上这条"，多一次选择是多余的。「收回」仍是选持有者——因为收回
+ *    的对象常常不是当前这家（那家的卡可能还在中栏）。
  */
 
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Minus, Pencil, Plus, TriangleAlert } from "lucide-react";
 import {
@@ -27,12 +27,8 @@ import {
 import { HoverTip } from "@/components/ui/hover-tip";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import type { AppId } from "@/lib/api/types";
-import { usePoolDecisions } from "@/lib/query/pool";
-import type { PoolEntry, PoolWire } from "@/types/pool";
+import type { DecisionView, PoolEntry } from "@/types/pool";
 import type { HolderRef } from "./poolState";
-
-/** 全部 agent（从上游那张显示名表里取，不另抄一份清单——抄一份就会漂）。 */
-const APP_IDS = Object.keys(APP_DISPLAY_NAME) as AppId[];
 
 const appName = (appId: string) => APP_DISPLAY_NAME[appId as AppId] ?? appId;
 
@@ -43,8 +39,12 @@ export interface PoolEntryGlobalRowProps {
   missing: string[];
   /** 最近一次写有 agent 被跳过（手改过的那份没被覆盖） */
   drifted: boolean;
+  /** 「指派」的对象 = 左栏当前选中的 agent（D-16：一键，不弹列表） */
+  assignTarget: { appId: string; name: string };
+  /** 当前 agent 能不能接这条（`pool_decide`）；没回来时是 `undefined` */
+  decision?: DecisionView;
   pending?: boolean;
-  onAssign: (appId: string) => void;
+  onAssign: () => void;
   onUnassign: (appId: string) => void;
   /** 重新投影 = 对那个 agent 再 `pool_assign` 一次（幂等） */
   onReproject: (appId: string) => void;
@@ -56,6 +56,8 @@ export function PoolEntryGlobalRow({
   holders,
   missing,
   drifted,
+  assignTarget,
+  decision,
   pending = false,
   onAssign,
   onUnassign,
@@ -63,6 +65,27 @@ export function PoolEntryGlobalRow({
   onEdit,
 }: PoolEntryGlobalRowProps) {
   const { t } = useTranslation();
+
+  const heldByTarget = holders.some(
+    (holder) => holder.enabled && holder.appId === assignTarget.appId,
+  );
+  const canAssign = decision?.canAssign === true;
+  const blockedReason = decision?.reasonCode
+    ? t(`pool.reason.${decision.reasonCode}`, {
+        defaultValue: decision.reasonCode,
+      })
+    : null;
+  const assignLabel = t("pool.row.assignToCurrent", {
+    app: assignTarget.name,
+    defaultValue: `Assign to ${assignTarget.name}`,
+  });
+  const assignTip = heldByTarget
+    ? t("pool.row.alreadyHeld", {
+        app: assignTarget.name,
+        defaultValue: `${assignTarget.name} already holds this entry`,
+      })
+    : (blockedReason ?? assignLabel);
+
   return (
     <li
       className="flex flex-col gap-1.5 rounded-lg border border-border px-2.5 py-2"
@@ -114,14 +137,24 @@ export function PoolEntryGlobalRow({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          <AssignMenu
-            wire={entry.wire}
-            holderIds={holders
-              .filter((holder) => holder.enabled)
-              .map((h) => h.appId)}
-            pending={pending}
-            onPick={onAssign}
-          />
+          {/* 一键指派给左栏当前选中的 agent（D-16）。点不动时把理由写在提示里，
+              不把按钮藏掉——"不可指派项保留可见并附理由"。 */}
+          <HoverTip content={assignTip} side="left">
+            <button
+              type="button"
+              onClick={onAssign}
+              disabled={pending || heldByTarget || !canAssign}
+              aria-label={
+                heldByTarget || blockedReason
+                  ? `${assignLabel} — ${assignTip}`
+                  : assignLabel
+              }
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-2 text-xs text-fg-2 hover:bg-subtle disabled:opacity-40"
+            >
+              <Plus aria-hidden className="size-3.5" />
+              {t("pool.row.assign", { defaultValue: "Assign" })}
+            </button>
+          </HoverTip>
           <UnassignMenu
             holders={holders}
             pending={pending}
@@ -174,113 +207,6 @@ export function PoolEntryGlobalRow({
         <p className="text-xs text-fg-3">{t("pool.drift.pending")}</p>
       )}
     </li>
-  );
-}
-
-/** 「指派给 ▾」：列出还没持有这条的 agent；点不动的那些**带着理由**留着，不藏掉。 */
-function AssignMenu({
-  wire,
-  holderIds,
-  pending,
-  onPick,
-}: {
-  wire: PoolWire;
-  holderIds: string[];
-  pending: boolean;
-  onPick: (appId: string) => void;
-}) {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
-  const candidates = APP_IDS.filter((appId) => !holderIds.includes(appId));
-  return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
-      <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          disabled={pending}
-          aria-label={t("pool.row.assignTo", { defaultValue: "Assign to…" })}
-          className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-2 text-xs text-fg-2 hover:bg-subtle disabled:opacity-40"
-        >
-          <Plus aria-hidden className="size-3.5" />
-          {t("pool.row.assign", { defaultValue: "Assign" })}
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="end"
-        className="max-h-80 w-64 overflow-y-auto"
-      >
-        <DropdownMenuLabel>
-          {t("pool.row.assignTo", { defaultValue: "Assign to…" })}
-        </DropdownMenuLabel>
-        <DropdownMenuSeparator />
-        {/* 内容只在菜单开着时挂载（Radix 关着时不渲染），所以那 N 条判定也只在
-            这时候才发——见 `usePoolDecisions` 的注释。 */}
-        {open && (
-          <AssignCandidates
-            wire={wire}
-            candidates={candidates}
-            pending={pending}
-            onPick={(appId) => {
-              setOpen(false);
-              onPick(appId);
-            }}
-          />
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-function AssignCandidates({
-  wire,
-  candidates,
-  pending,
-  onPick,
-}: {
-  wire: PoolWire;
-  candidates: string[];
-  pending: boolean;
-  onPick: (appId: string) => void;
-}) {
-  const { t } = useTranslation();
-  const decisions = usePoolDecisions(candidates, wire, true);
-  if (candidates.length === 0) {
-    return (
-      <p className="px-2 py-1.5 text-xs text-fg-3">
-        {t("pool.row.noCandidates", {
-          defaultValue: "Every agent already holds this entry",
-        })}
-      </p>
-    );
-  }
-  return (
-    <>
-      {candidates.map((appId, index) => {
-        const decision = decisions[index]?.data;
-        const can = decision?.canAssign === true;
-        const reason = decision?.reasonCode
-          ? t(`pool.reason.${decision.reasonCode}`, {
-              defaultValue: decision.reasonCode,
-            })
-          : null;
-        return (
-          <DropdownMenuItem
-            key={appId}
-            disabled={pending || !can}
-            onSelect={() => onPick(appId)}
-            className="flex flex-col items-start gap-0.5"
-          >
-            <span>{appName(appId)}</span>
-            <span className="text-[11px] text-fg-4">
-              {/* 判定没回来之前不写"多半能用"：先显示在读 */}
-              {decision
-                ? (reason ?? t("pool.via.direct"))
-                : t("common.loading")}
-            </span>
-          </DropdownMenuItem>
-        );
-      })}
-    </>
   );
 }
 

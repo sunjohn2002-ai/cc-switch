@@ -101,11 +101,11 @@
       "reproject": "重新投影",
       "noHolders": "还没有 agent 持有",
       "assign": "指派",
-      "assignTo": "指派给…",
       "unassign": "收回",
       "unassignFrom": "从…收回",
-      "noCandidates": "每一家都已经持有这条了",
-      "missingCopy": "{{app}} 的那份副本被删掉了"
+      "missingCopy": "{{app}} 的那份副本被删掉了",
+      "assignToCurrent": "指派给 {{app}}",
+      "alreadyHeld": "{{app}} 已经持有这条了"
     },
     "card": {
       "unassign": "收回",

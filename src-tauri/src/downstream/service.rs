@@ -821,6 +821,9 @@ mod tests {
             notes: None,
             website_url: None,
             sort_index: None,
+            // 服务层内部造的那份是校验用的空壳，模板身份在这条路上没有意义
+            preset_id: None,
+            preset_name: None,
         };
         assert!(dao::validate(&bad).is_err());
     }

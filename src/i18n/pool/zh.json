@@ -116,7 +116,10 @@
       "dialectFailed": "这个 agent 表达不了这条条目，表单是空的：{{detail}}",
       "decodeFailed": "读不出一个能进池的供应商",
       "badJson": "那段配置文本不是合法 JSON",
-      "lost": "这几个字段装不进池，被留在了 agent 这一侧：{{fields}}"
+      "lost": "这几个字段装不进池，被留在了 agent 这一侧：{{fields}}",
+      "templateLocked": "模板在首次创建时确定，编辑时不换；要换厂商请新增一条并把这条收回。",
+      "templateUnknown": "这条没有模板记录（收拢进来的，或记模板身份之前建的）。",
+      "backToPick": "返回模板列表"
     }
   }
 }

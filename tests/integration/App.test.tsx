@@ -425,23 +425,24 @@ describe("App integration with MSW", () => {
     expect(unassignCalls).toHaveLength(0);
   }, 15_000);
 
-  it("opens the shared add-provider dialog from Qoder's standard header", async () => {
+  it("the rail's add button opens the pool dialog, not the shared add-provider dialog (D-14)", async () => {
     const { default: App } = await import("@/App");
     renderApp(App);
     await waitFor(() =>
       expect(screen.getByTestId("provider-list")).toBeInTheDocument(),
     );
     fireEvent.click(sidebarApp("Qoder CLI"));
-    // Qoder 现在用通用的页头、新增对话框和供应商列表（这里都是替身）
+    // Qoder 用通用的页头和供应商列表（这里都是替身）
     await waitFor(() =>
       expect(
         document.querySelector("#content-area header")?.textContent,
       ).toContain("Qoder CLI"),
     );
-    // 下游分支改的一处：那颗「添加供应商」搬进了右栏池头（DEV-PLAN §4.6「添加只在
-    // 池头发生」，新手引导的 data-tour 锚点也一起搬了过去），Provider Pool 没有
-    // 关闭态（§11 D-9），所以这里从池头点它。本测试原本要证的三样——通用页头、
-    // 共用对话框、上游供应商列表——一个字都没改，页头那句 agent 名也照旧断言。
+    // 这条以前断言的是"池头那颗开上游共用的新增对话框"。D-14 把它改了：池头那颗
+    // 现在开的是**池自己的**对话框，条目落进池、不指派，也就不出现在中栏——
+    // agent 侧那份方言 provider 是在池指派过去的基础信息之上建出来的，所以"凭空
+    // 在 agent 侧手建一个"这条路在池头关掉了。上游共用的对话框仍由它自己的入口
+    // （列表空态那颗）打开，这里不再经由右栏。
     const rail = document.querySelector("[data-pool-rail]") as HTMLElement;
     expect(rail).not.toBeNull();
     fireEvent.click(
@@ -450,9 +451,8 @@ describe("App integration with MSW", () => {
         hidden: true,
       }),
     );
-    expect(
-      await screen.findByTestId("add-provider-dialog"),
-    ).toBeInTheDocument();
+    expect(await screen.findByTestId("pool-entry-dialog")).toBeInTheDocument();
+    expect(screen.queryByTestId("add-provider-dialog")).toBeNull();
   }, 15_000);
 
   it("refreshes the route pointer when the proxy fails over to another provider", async () => {

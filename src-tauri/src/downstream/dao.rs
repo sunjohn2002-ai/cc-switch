@@ -34,6 +34,13 @@ pub struct PoolEntryInput {
     pub website_url: Option<String>,
     #[serde(default)]
     pub sort_index: Option<i64>,
+    /// 建这条目时选的是哪个厂商模板（上游表单交出来的 `presetId`，如 `"claude-7"`）。
+    /// **只有 `create_entry` 认它**——模板在首次创建时就定下，之后不改（DEV-PLAN §11 D-13）。
+    #[serde(default)]
+    pub preset_id: Option<String>,
+    /// 那个模板当时显示的名字（人看的）。和 `preset_id` 同一条规则：只在建的时候记。
+    #[serde(default)]
+    pub preset_name: Option<String>,
 }
 
 /// `pool_delete` 的返回（FR-13）：删除一个仍被指派的条目本身就是一次扇出，
@@ -124,6 +131,31 @@ pub fn get_entry(conn: &Connection, id: &str) -> Result<Option<PoolEntry>, AppEr
     .map_err(|e| AppError::Database(e.to_string()))
 }
 
+/// 模板身份住在 `meta` 里，不加列：`provider_pool.meta` 本来就是"这条目的来历"那一格
+/// （§4.11 收拢时从源行读出来的 `model` 也住在这儿）——加键不用迁移，加列要。
+///
+/// **只有 `create_entry` 调它。** `update_entry` 故意不调：模板在首次创建时就定下、之后不改
+/// （DEV-PLAN §11 D-13），所以"编辑改不了模板"不是界面上少画一颗按钮，而是**写侧根本没有这条路**。
+fn stamp_preset(mut meta: serde_json::Value, input: &PoolEntryInput) -> serde_json::Value {
+    let Some(id) = input.preset_id.as_deref().map(str::trim) else {
+        return meta;
+    };
+    if id.is_empty() {
+        return meta;
+    }
+    if let Some(obj) = meta.as_object_mut() {
+        obj.insert("presetId".to_string(), serde_json::json!(id));
+        let name = input
+            .preset_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(id);
+        obj.insert("presetName".to_string(), serde_json::json!(name));
+    }
+    meta
+}
+
 pub fn create_entry(conn: &Connection, input: PoolEntryInput) -> Result<PoolEntry, AppError> {
     validate(&input)?;
     if let Some(candidate) = input.id.as_deref() {
@@ -131,6 +163,8 @@ pub fn create_entry(conn: &Connection, input: PoolEntryInput) -> Result<PoolEntr
             return Err(bad("pool entry id already exists"));
         }
     }
+    // 先算 meta：结构体字面量里 `id` 那一行会把 `input.id` 搬走，之后再 `&input` 就是部分搬运
+    let meta = stamp_preset(serde_json::json!({}), &input);
     let entry = PoolEntry {
         id: input.id.unwrap_or_else(new_pool_id).trim().to_string(),
         name: input.name.trim().to_string(),
@@ -142,14 +176,14 @@ pub fn create_entry(conn: &Connection, input: PoolEntryInput) -> Result<PoolEntr
         icon_color: input.icon_color.clone(),
         notes: input.notes.clone(),
         website_url: input.website_url.clone(),
-        meta: serde_json::json!({}),
+        meta,
         sort_index: input.sort_index,
         created_at: Some(chrono::Utc::now().timestamp_millis()),
     };
     conn.execute(
         "INSERT INTO provider_pool (id, name, base_url, api_key, wire_protocol, category, icon,
                                     icon_color, notes, website_url, meta, sort_index, created_at)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'{}',?11,?12)",
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
         params![
             entry.id,
             entry.name,
@@ -161,6 +195,7 @@ pub fn create_entry(conn: &Connection, input: PoolEntryInput) -> Result<PoolEntr
             entry.icon_color,
             entry.notes,
             entry.website_url,
+            entry.meta.to_string(),
             entry.sort_index,
             entry.created_at
         ],
@@ -169,6 +204,8 @@ pub fn create_entry(conn: &Connection, input: PoolEntryInput) -> Result<PoolEntr
     Ok(entry)
 }
 
+/// 更新一条池条目。**不接受模板身份**（`preset_id` / `preset_name` 在这里被忽略）：
+/// 建的时候用哪个厂商模板定的，往后编辑就不换（D-13）。要换厂商 = 新建一条 + 把旧的收回。
 pub fn update_entry(conn: &Connection, input: PoolEntryInput) -> Result<PoolEntry, AppError> {
     validate(&input)?;
     let id = input
@@ -439,6 +476,9 @@ pub fn adopt_entry(conn: &Connection, input: AdoptInput) -> Result<Adopted, AppE
         notes: None,
         website_url: None,
         sort_index: None,
+        // 收拢来的条目没有"用了哪个厂商模板"这回事——它的来历记在 `source_key` 上
+        preset_id: None,
+        preset_name: None,
     })?;
 
     if let Some(existing) = entry_by_source_key(conn, &input.source_key)? {
@@ -515,6 +555,50 @@ mod tests {
         conn
     }
 
+    /// 模板身份：建的时候记下（进 `meta`），**编辑改不动**——写侧没有这条路（D-13）。
+    #[test]
+    fn preset_identity_is_stamped_on_create_and_immutable_after() {
+        let conn = db();
+
+        let mut first = input("DeepSeek", "https://192.0.2.20");
+        first.preset_id = Some("claude-7".to_string());
+        first.preset_name = Some("DeepSeek".to_string());
+        let created = create_entry(&conn, first).unwrap();
+        assert_eq!(
+            created.meta["presetId"].as_str(),
+            Some("claude-7"),
+            "建条目时选的模板要记进 meta，编辑页据此说'用的是哪一家的模板'"
+        );
+        assert_eq!(created.meta["presetName"].as_str(), Some("DeepSeek"));
+
+        // 编辑：就算前端硬塞一个新模板身份，update 也不认（不是界面不给点，是写侧没这条路）
+        let mut edited = input("DeepSeek 改名", "https://192.0.2.21");
+        edited.id = Some(created.id.clone());
+        edited.preset_id = Some("codex-3".to_string());
+        edited.preset_name = Some("换成别家".to_string());
+        let after = update_entry(&conn, edited).unwrap();
+        assert_eq!(
+            after.meta["presetId"].as_str(),
+            Some("claude-7"),
+            "编辑不许换模板（首次创建时确定）"
+        );
+        assert_eq!(after.meta["presetName"].as_str(), Some("DeepSeek"));
+        assert_eq!(after.name, "DeepSeek 改名", "其余字段照改不误");
+    }
+
+    /// 没给模板身份时不许在 `meta` 里留出空键——空串和"没有"是两件事，
+    /// 编辑页要靠这个键区分"没记过"与"记成了空"。
+    #[test]
+    fn no_preset_means_no_preset_keys_in_meta() {
+        let conn = db();
+        let blank = create_entry(&conn, input("Plain", "https://192.0.2.30")).unwrap();
+        assert_eq!(blank.meta, serde_json::json!({}));
+        let mut empty_str = input("Blank", "https://192.0.2.31");
+        empty_str.preset_id = Some("   ".to_string());
+        let spaced = create_entry(&conn, empty_str).unwrap();
+        assert_eq!(spaced.meta, serde_json::json!({}), "空白 id 等于没给");
+    }
+
     fn input(name: &str, url: &str) -> PoolEntryInput {
         PoolEntryInput {
             id: None,
@@ -528,6 +612,8 @@ mod tests {
             notes: None,
             website_url: None,
             sort_index: None,
+            preset_id: None,
+            preset_name: None,
         }
     }
 

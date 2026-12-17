@@ -29,47 +29,78 @@ vi.mock("@/lib/api/pool", () => ({ poolApi: apiMocks }));
  * 只会让这堆测试变慢而不变更可信。**桩证明的是接线**——我们传给了它哪个 agent、
  * 回填了什么、有没有把 live 读取关掉；表单自己长什么样由上游的测试管。
  */
-vi.mock("@/components/providers/forms/ProviderForm", () => ({
-  ProviderForm: ({
-    appId,
-    initialData,
-    submitLabel,
-    onSubmit,
-    isProxyTakeover,
-  }: {
-    appId: string;
-    initialData?: { name?: string };
-    submitLabel?: string;
-    onSubmit: (values: Record<string, unknown>) => void;
-    isProxyTakeover?: boolean;
-  }) => (
-    <div
-      data-testid="stub-form"
-      data-app={appId}
-      data-proxy={String(isProxyTakeover)}
-      // 上游那张表单里"厂商模板选择器"的开关就是它（`ProviderForm.tsx` 的
-      // `presetSelector = !initialData && …`）——把 initialData 传没传暴露出来，
-      // 上面那两条用例才钉得住 D-12 那个决定（见"新建那一条"里的注释）。
-      data-initial={initialData ? "yes" : "none"}
-    >
-      <input data-testid="stub-name" readOnly value={initialData?.name ?? ""} />
-      <button
-        type="button"
-        onClick={() =>
-          onSubmit({
-            name: "Renamed Relay",
-            // 上游表单把配置当一段 JSON **文本**交出来（schemas/provider.ts）
-            settingsConfig: JSON.stringify({
-              env: { ANTHROPIC_BASE_URL: "https://192.0.2.99" },
-            }),
-          })
-        }
-      >
-        {submitLabel}
-      </button>
-    </div>
-  ),
-}));
+vi.mock("@/components/providers/forms/ProviderForm", async () => {
+  const { usePresetStep } = await import(
+    "@/components/providers/forms/presetStep"
+  );
+  const { useEffect } = await import("react");
+  return {
+    ProviderForm: ({
+      appId,
+      initialData,
+      submitLabel,
+      onSubmit,
+      isProxyTakeover,
+    }: {
+      appId: string;
+      initialData?: { name?: string };
+      submitLabel?: string;
+      onSubmit: (values: Record<string, unknown>) => void;
+      isProxyTakeover?: boolean;
+    }) => {
+      // 真实那台厂商模板选择器挂上时会登记（`ProviderPresetSelector.tsx` 的
+      // `useEffect(() => registerSelector?.(), …)`），选中时再把步骤推到 "form"。
+      // 桩不登记的话，我们外壳里"表单里没有选择器就直接进第 2 步"那条退路会立刻生效，
+      // "新建是两步"那条用例就什么也没证。
+      const step = usePresetStep();
+      useEffect(() => step?.registerSelector?.(), [step]);
+      return (
+        <div
+          data-testid="stub-form"
+          data-app={appId}
+          data-proxy={String(isProxyTakeover)}
+          // 上游那张表单里"厂商模板选择器"的开关就是它（`ProviderForm.tsx` 的
+          // `presetSelector = !initialData && …`）——把 initialData 传没传暴露出来，
+          // 上面那两条用例才钉得住 D-12 那个决定（见"新建那一条"里的注释）。
+          data-initial={initialData ? "yes" : "none"}
+        >
+          <input
+            data-testid="stub-name"
+            readOnly
+            value={initialData?.name ?? ""}
+          />
+          <button
+            type="button"
+            data-testid="stub-pick"
+            onClick={() => step?.setStep("form")}
+          >
+            stub pick a template
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              onSubmit({
+                name: "Renamed Relay",
+                // 上游表单把配置当一段 JSON **文本**交出来（schemas/provider.ts）
+                settingsConfig: JSON.stringify({
+                  env: { ANTHROPIC_BASE_URL: "https://192.0.2.99" },
+                }),
+                // 上游 `ProviderFormValues` 本来就带模板身份与图标（D-13）。分类那格叫
+                // `presetCategory`（`ProviderFormData` 上并没有 `category` 字段）。
+                presetId: "claude-7",
+                presetCategory: "third_party",
+                icon: "deepseek",
+                iconColor: "#4d6bfe",
+              })
+            }
+          >
+            {submitLabel}
+          </button>
+        </div>
+      );
+    },
+  };
+});
 
 import { PoolAssignedView } from "@/components/pool/PoolAssignedView";
 import { PoolRail } from "@/components/pool/PoolRail";
@@ -442,28 +473,24 @@ describe("PoolAssignedView 的中栏包层", () => {
  * `tests/lib/registeredCommands.test.ts` 把"注册了却没人调的命令"当缺陷（§5.4）。
  */
 describe("「添加」只在池头", () => {
-  const rail = (onAddProvider = vi.fn()) =>
-    render(
-      <PoolRail
-        appType="claude"
-        appName="Claude Code"
-        onAddProvider={onAddProvider}
-      />,
-      { wrapper: setup().wrapper },
-    );
+  const rail = () =>
+    render(<PoolRail appType="claude" appName="Claude Code" />, {
+      wrapper: setup().wrapper,
+    });
 
-  it("池头那颗读的是上游的文案键，点了把上游的对话框叫回来", async () => {
+  it("池头那颗读的是上游的文案键，点了开的是池自己的对话框（D-14）", async () => {
     apiMocks.listEntries.mockResolvedValue([relay]);
     apiMocks.providersForApp.mockResolvedValue([assignment("pool-relay")]);
-    const onAddProvider = vi.fn();
-    const { container } = rail(onAddProvider);
+    const { container } = rail();
 
     const buttons = await screen.findAllByRole("button", {
       name: ADD_PROVIDER_LABEL,
     });
     expect(buttons).toHaveLength(1);
     fireEvent.click(buttons[0]);
-    expect(onAddProvider).toHaveBeenCalledTimes(1);
+    // 开的**不是**上游那个 `AddProviderDialog`（那会写当前 agent 的私有行、落中栏），
+    // 而是池的对话框：新建是两步，第 1 步就是上游那台厂商模板选择器（D-13）。
+    expect(await screen.findByTestId("pool-pick-host")).toBeInTheDocument();
     expectNoRawKeys(container);
   });
 
@@ -490,12 +517,14 @@ describe("「添加」只在池头", () => {
    * 能做的事却少一截，正是本仓库注释里自己禁止的那类东西。这条测试因此换了对象——
    * 证的还是同一句承诺（"先攒进池、暂不指派"），但门变成了上游那扇。
    */
-  it("次级那条才写 pool_create_entry：点开的是上游那张表单，不是我们小一号的（D-11）", async () => {
+  it("池头这一颗写的是 pool_create_entry：点开的是上游那张表单，不是我们小一号的（D-11）", async () => {
     apiMocks.listEntries.mockResolvedValue([relay]);
     apiMocks.providersForApp.mockResolvedValue([]);
     const { container } = rail();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Add to pool" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: ADD_PROVIDER_LABEL }),
+    );
     const form = await screen.findByTestId("stub-form");
     // 表单语言 = 当前 agent（判定说能直连，就不必换语言）
     expect(form).toHaveAttribute("data-app", "claude");
@@ -661,7 +690,7 @@ describe("「添加」只在池头", () => {
     );
   });
 
-  it("没把上游那颗接过来时（右栏被单独挂载）不画一颗点了没反应的按钮", async () => {
+  it("这颗按钮每一段都在：池的入口与当前看哪一段、与选中哪个 agent 都无关（D-14）", async () => {
     apiMocks.listEntries.mockResolvedValue([relay]);
     apiMocks.providersForApp.mockResolvedValue([]);
     render(<PoolRail appType="claude" appName="Claude Code" />, {
@@ -670,7 +699,138 @@ describe("「添加」只在池头", () => {
 
     await screen.findByText("Relay");
     expect(
-      screen.queryByRole("button", { name: ADD_PROVIDER_LABEL }),
-    ).toBeNull();
+      screen.getByRole("button", { name: ADD_PROVIDER_LABEL }),
+    ).toBeInTheDocument();
+  });
+});
+
+/**
+ * D-13：新建是两步（先选厂商模板、再填表），模板身份建的时候记下、编辑时不换。
+ *
+ * 这三件事各有一条用例，因为它们各自会**静默**坏掉：
+ * ① 步骤机是我们外壳自己拼的（上游只导出了 Context），哪天退路写错，新建的第 1 步会
+ *    变成一张空白页，或者反过来直接跳到表单、等于没有"先选厂商"这回事；
+ * ② 模板身份是 `ProviderFormValues.presetId` 带出来的，我们不传它就丢了，而丢掉它
+ *    界面不会有任何异样——编辑页只是少说一句"模板已定"；
+ * ③ 编辑那条路**不传** `presetId` 是有意的（写侧也不认），传了反而是给"编辑换模板"
+ *    留了后门。
+ */
+describe("D-13 两步与模板身份", () => {
+  const renderRail = () =>
+    render(<PoolRail appType="claude" appName="Claude Code" />, {
+      wrapper: setup().wrapper,
+    });
+
+  const draftOf = (poolId: string | null | undefined) =>
+    poolId
+      ? {
+          settingsConfig: { env: { ANTHROPIC_BASE_URL: relay.baseUrl } },
+          name: "Relay",
+          wire: "anthropic",
+        }
+      : {
+          baseUrl: "https://192.0.2.99",
+          apiKey: "sk-****decoded-fake",
+          wire: "anthropic",
+          readVia: "template",
+          lost: [],
+        };
+
+  it("新建先停在选厂商那一步，选完才进填写页", async () => {
+    apiMocks.listEntries.mockResolvedValue([]);
+    apiMocks.createEntry.mockResolvedValue({ entry: relay, outcomes: [] });
+    renderRail();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: ADD_PROVIDER_LABEL }),
+    );
+    expect(await screen.findByTestId("pool-pick-host")).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toHaveAttribute("data-step", "pick");
+
+    // 用 findBy：外壳在判定回来之前只画第 1 步的画布，表单是晚一点才挂的
+    fireEvent.click(await screen.findByTestId("stub-pick"));
+    await waitFor(() =>
+      expect(screen.getByRole("dialog")).toHaveAttribute("data-step", "form"),
+    );
+    expect(screen.queryByTestId("pool-pick-host")).toBeNull();
+  });
+
+  it("建条目时把选中的模板身份和图标一起写进 create 的入参", async () => {
+    apiMocks.listEntries.mockResolvedValue([]);
+    apiMocks.createEntry.mockResolvedValue({ entry: relay, outcomes: [] });
+    apiMocks.translate.mockImplementation(
+      (_appType: string, poolId: string | null | undefined) =>
+        Promise.resolve(draftOf(poolId)),
+    );
+    renderRail();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: ADD_PROVIDER_LABEL }),
+    );
+    fireEvent.click(await screen.findByTestId("stub-pick"));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Create entry" }),
+    );
+
+    await waitFor(() => expect(apiMocks.createEntry).toHaveBeenCalled());
+    expect(apiMocks.createEntry.mock.calls[0][0]).toMatchObject({
+      presetId: "claude-7",
+      icon: "deepseek",
+      iconColor: "#4d6bfe",
+      category: "third_party",
+      baseUrl: "https://192.0.2.99",
+    });
+  });
+
+  it("编辑页顶部说出模板在首次创建时确定，保存时也不传模板身份", async () => {
+    const withTemplate = {
+      ...relay,
+      meta: { presetId: "claude-7" },
+    } as PoolEntry;
+    apiMocks.listEntries.mockResolvedValue([withTemplate]);
+    apiMocks.providersForApp.mockResolvedValue([assignment("pool-relay")]);
+    apiMocks.translate.mockImplementation(
+      (_appType: string, poolId: string | null | undefined) =>
+        Promise.resolve(draftOf(poolId)),
+    );
+    apiMocks.updateEntry.mockResolvedValue({
+      entry: withTemplate,
+      outcomes: [],
+    });
+    renderRail();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Edit pool entry" }),
+    );
+    const strip = await screen.findByTestId("pool-template-strip");
+    expect(strip).toHaveAttribute("data-preset-id", "claude-7");
+    expect(strip.textContent).toMatch(/fixed at creation/i);
+    // 编辑态没有第 1 步：模板已定，不再选
+    expect(screen.queryByTestId("pool-pick-host")).toBeNull();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+    await waitFor(() => expect(apiMocks.updateEntry).toHaveBeenCalled());
+    expect(
+      apiMocks.updateEntry.mock.calls[0][0].presetId,
+      "编辑不许传模板身份：写了就是给换模板留了后门",
+    ).toBeUndefined();
+  });
+
+  it("没有模板记录的条目直说没有记录，不编一个厂商名", async () => {
+    apiMocks.listEntries.mockResolvedValue([relay]);
+    apiMocks.providersForApp.mockResolvedValue([assignment("pool-relay")]);
+    apiMocks.translate.mockResolvedValue({
+      settingsConfig: { env: { ANTHROPIC_BASE_URL: relay.baseUrl } },
+      name: "Relay",
+      wire: "anthropic",
+    });
+    renderRail();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Edit pool entry" }),
+    );
+    const strip = await screen.findByTestId("pool-template-strip");
+    expect(strip).toHaveAttribute("data-preset-id", "");
+    expect(strip.textContent).toMatch(/no template on record/i);
   });
 });

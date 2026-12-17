@@ -33,6 +33,12 @@ export interface PoolEntry {
   websiteUrl?: string | null;
   sortIndex?: number | null;
   createdAt?: number | null;
+  /**
+   * 条目的来历（后端 `provider_pool.meta`，原样序列化）。收拢时读出来的 `model` 与
+   * **模板身份** `presetId` / `presetName` 住在这里（D-13：模板身份只在建的时候写）。
+   * 老条目与收拢来的条目没有那个键。
+   */
+  meta?: Record<string, unknown> | null;
 }
 
 /** 一个池条目与一个 agent 之间的接线。删掉它 = 收回，凭据仍在池里（FR-6）。 */
@@ -67,6 +73,13 @@ export interface PoolEntryInput {
   notes?: string | null;
   websiteUrl?: string | null;
   sortIndex?: number | null;
+  /**
+   * 建这条目时选的是哪个厂商模板（上游表单交出来的 `presetId`）。
+   * **只在新建时传**：后端 `update_entry` 根本不认它——模板在首次创建时确定（D-13）。
+   */
+  presetId?: string | null;
+  /** 那个模板当时显示的名字；同上，只在建的时候记。 */
+  presetName?: string | null;
 }
 
 /**

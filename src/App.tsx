@@ -1902,14 +1902,9 @@ function App() {
           <PoolRail
             appType={activeApp}
             appName={APP_DISPLAY_NAME[activeApp] ?? activeApp}
-            // 「添加供应商」只在 providers 这一段给，条件和上游页头那颗原本的一模一样
-            // （`currentView === "providers"`）：池常驻以后右栏在 agent 的每一段都在，
-            // 别处冒出一颗原版没有的按钮就是加戏。
-            onAddProvider={
-              currentView === "providers"
-                ? () => openAddProvider(currentModeView)
-                : undefined
-            }
+            // 池头那颗「添加供应商」**不再**由这里接上游的 `AddProviderDialog`（D-14）：
+            // 它现在开的是池自己的对话框，条目落进池、不指派，也就不出现在中栏。
+            // 上游的添加入口仍在它自己该在的地方（中栏空态那两颗）。
           />
         </div>
       </>

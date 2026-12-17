@@ -79,6 +79,8 @@ fn input(id: &str, name: &str, base_url: &str, wire: Wire) -> PoolEntryInput {
         notes: None,
         website_url: None,
         sort_index: None,
+        preset_id: None,
+        preset_name: None,
     }
 }
 

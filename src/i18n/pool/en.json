@@ -128,7 +128,10 @@
       "dialectFailed": "This agent can't express the entry, so the form is empty: {{detail}}",
       "decodeFailed": "Couldn't read a poolable provider from this form",
       "badJson": "The config text isn't valid JSON",
-      "lost": "These fields don't fit in the pool and were left on the agent side: {{fields}}"
+      "lost": "These fields don't fit in the pool and were left on the agent side: {{fields}}",
+      "templateLocked": "Template fixed at creation — to switch vendors, add a new entry and unassign this one.",
+      "templateUnknown": "No template on record (imported, or created before templates were recorded).",
+      "backToPick": "Back to the template list"
     }
   }
 }

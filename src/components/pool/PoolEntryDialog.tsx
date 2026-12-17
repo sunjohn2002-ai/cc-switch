@@ -52,7 +52,7 @@
  * **新增一条（有模板）+ 把旧的收回**。
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Dialog,
@@ -68,6 +68,10 @@ import {
   type ProviderFormValues,
 } from "@/components/providers/forms/ProviderForm";
 import {
+  PresetStepContext,
+  type PresetStepState,
+} from "@/components/providers/forms/presetStep";
+import {
   useCreatePoolEntry,
   useDecodePoolDraft,
   usePoolDecide,
@@ -75,7 +79,7 @@ import {
   useUpdatePoolEntry,
 } from "@/lib/query/pool";
 import { toast } from "@/lib/toast";
-import type { PoolWire } from "@/types/pool";
+import type { PoolEntry, PoolWire } from "@/types/pool";
 import { translateRefusalCode } from "@/types/pool";
 
 const WIRES: PoolWire[] = [
@@ -103,6 +107,68 @@ const REFUSAL_KEYS: Record<string, string> = {
   BROKEN_DIALECT: "pool.import.refusal.brokenDialect",
 };
 
+/**
+ * 条目记下的模板身份（`meta.presetId`）。**只在建的时候写**（D-13）；收拢来的条目和
+ * 记模板身份之前建的条目没有这个键——"没有"和"有"必须分得清，空串不算有。
+ */
+function presetIdOf(entry: PoolEntry): string | null {
+  // 按结构读 `meta`：`PoolEntry` 的类型声明与这条实现同一批落地，这里不依赖它的先后。
+  const meta = (entry as PoolEntry & { meta?: Record<string, unknown> | null })
+    .meta;
+  const id = meta?.presetId;
+  return typeof id === "string" && id.trim() !== "" ? id : null;
+}
+
+/**
+ * 新建时的两步外壳（D-13）：**先选厂商模板，再填表**。
+ *
+ * 这台步骤机是上游 `AddProviderDialog` 那台的复刻——`PresetStepContext` 本身是导出的
+ * （`presetStep.tsx`），但导出的只有 Context 和状态类型，Provider 是上游自己 new 的。
+ * 所以这里要自己拼一份 `PresetStepState`：上游那台选择器据此决定画"整页选择列表"还是
+ * "顶部那一条 PresetBar"，并把第 1 步 portal 进 `host`。
+ *
+ * 复刻的代价要说清：**上游哪天改了步骤语义，这里不会跟着变**。三条断言钉住我们这一份的行为
+ * （见 `PoolRail.test.tsx` 的"新建是两步"那一组）。
+ *
+ * 编辑态从 `"form"` 起步、不画 `host`：模板在首次创建时确定（D-13），编辑时不换。
+ */
+function usePresetStepShell(
+  appId: AppId,
+  open: boolean,
+  isEdit: boolean,
+  formMounted: boolean,
+) {
+  const [step, setStep] = useState<"pick" | "form">(isEdit ? "form" : "pick");
+  const [host, setHost] = useState<HTMLDivElement | null>(null);
+  const selectorCount = useRef(0);
+  const registerSelector = useCallback(() => {
+    selectorCount.current += 1;
+    return () => {
+      selectorCount.current -= 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (open) setStep(isEdit ? "form" : "pick");
+  }, [open, isEdit, appId]);
+
+  // 表单里根本没有选择器时（这门方言的预设表是空的、或者表单分支不带选择器），
+  // 不能把用户卡在一张空白的第 1 步上——直接进第 2 步。上游那台是同一句逻辑。
+  // `formMounted` 还没到时不判：否则把"表单还没挂"误当成"没有选择器"，等真挂上来
+  // 步骤已经跳过去了。子组件的 effect 先于父组件跑，所以挂载当拍就能数对。
+  useEffect(() => {
+    if (open && formMounted && step === "pick" && selectorCount.current === 0) {
+      setStep("form");
+    }
+  }, [open, formMounted, step]);
+
+  const value = useMemo<PresetStepState>(
+    () => ({ appId, step, setStep, host, registerSelector }),
+    [appId, step, host, registerSelector],
+  );
+  return { step, value, setHost };
+}
+
 export interface PoolEntryDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -111,6 +177,8 @@ export interface PoolEntryDialogProps {
   appName: string;
   /** `null` = 新建（FR-1：只入池、不指派） */
   poolId?: string | null;
+  /** 被编辑的那条目本身（只为了画顶部那条"模板在首次创建时确定"） */
+  entry?: PoolEntry | null;
   /** 保存成功后回调（右栏据此刷新条目） */
   onSaved?: () => void;
 }
@@ -121,6 +189,7 @@ export function PoolEntryDialog({
   appType,
   appName,
   poolId = null,
+  entry = null,
   onSaved,
 }: PoolEntryDialogProps) {
   const { t } = useTranslation();
@@ -179,6 +248,11 @@ export function PoolEntryDialog({
   const waitingForDraft = isEdit && draft.isPending;
   const submitting = pending || waitingForDraft || !dialectReady;
 
+  const appId = dialectApp as AppId;
+  // 两步外壳（D-13）：新建先选厂商模板再填表；编辑直接从第 2 步开始（模板已定）。
+  // `formMounted` 必须跟"表单此刻画没画"一致（`submitting` 为真时那里是那句"读取中"）。
+  const shell = usePresetStepShell(appId, open, isEdit, !submitting);
+
   const submit = async (values: ProviderFormValues) => {
     // 上游表单把配置当**一段 JSON 文本**收（`schemas/provider.ts` 的 `settingsConfig`
     // 是 z.string().min(1) + JSON.parse 校验），所以这里 parse 一次再交给 codec。
@@ -228,6 +302,14 @@ export function PoolEntryDialog({
       wire,
       websiteUrl: values.websiteUrl ? values.websiteUrl : null,
       notes: values.notes ? values.notes : null,
+      // 图标 / 分类是上游表单照着模板填出来的，池条目原样留着：编辑页顶部那条
+      // "模板在首次创建时确定"要用它画那个厂商的图标。
+      icon: values.icon ? values.icon : null,
+      iconColor: values.iconColor ? values.iconColor : null,
+      category: values.presetCategory ?? null,
+      // **模板身份只在建的时候记**（D-13）：编辑这条路径上根本不传它，后端
+      // `update_entry` 也不认——"编辑改不了模板"是写侧没有这条路，不是界面上不给点。
+      ...(isEdit ? {} : { presetId: values.presetId }),
     };
 
     // 装不下的字段：先说，再保存。顺序反过来的话，用户会先看到"已保存"，
@@ -258,11 +340,13 @@ export function PoolEntryDialog({
     }
   };
 
-  const appId = dialectApp as AppId;
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent
+        className="max-w-2xl"
+        data-step={shell.step}
+        data-testid="pool-entry-dialog"
+      >
         <DialogHeader>
           <DialogTitle>
             {isEdit
@@ -326,22 +410,70 @@ export function PoolEntryDialog({
           </p>
         )}
 
-        {submitting ? (
-          <p className="py-6 text-sm text-fg-3">{t("pool.loading")}</p>
-        ) : (
-          <ProviderForm
-            // 换条目 / 换语言时整份重建，别把上一份的草稿留在表单里
-            key={`${dialectApp}:${poolId ?? "new"}`}
-            appId={appId}
-            initialData={initialData}
-            submitLabel={isEdit ? t("pool.form.save") : t("pool.form.submit")}
-            // 池条目不直接写生效文件（I-3）——关掉上游表单那套"改动会写进配置文件"
-            // 的 live 读取与提示，它在池模式下说的是假话。见文件头第 1 条。
-            isProxyTakeover
-            onSubmit={(values) => void submit(values)}
-            onCancel={() => onOpenChange(false)}
-          />
+        {/* 编辑页顶部那条：模板在首次创建时确定，编辑时不换（D-13）。它不是上游那颗
+            PresetBar（那要花第 9 格），是我们自己的一句话——但说的是同一件事，并且
+            收拢来的 / 记模板身份之前建的条目老老实实说"没有记录"，不编一个厂商名。 */}
+        {isEdit && entry && (
+          <p
+            className="text-xs text-fg-3"
+            data-testid="pool-template-strip"
+            data-preset-id={presetIdOf(entry) ?? ""}
+          >
+            {presetIdOf(entry)
+              ? t("pool.form.templateLocked", {
+                  defaultValue:
+                    "Template fixed at creation — to switch vendors, add a new entry and unassign this one.",
+                })
+              : t("pool.form.templateUnknown", {
+                  defaultValue:
+                    "No template on record (imported, or created before templates were recorded).",
+                })}
+          </p>
         )}
+
+        {!isEdit && shell.step === "form" && (
+          <button
+            type="button"
+            className="self-start text-xs text-fg-3 underline decoration-dotted underline-offset-2"
+            onClick={() => shell.value.setStep("pick")}
+          >
+            {t("pool.form.backToPick", {
+              defaultValue: "Back to the template list",
+            })}
+          </button>
+        )}
+
+        <PresetStepContext.Provider value={shell.value}>
+          {/* 第 1 步的画布：上游那台选择器把自己 portal 进这里（D-13）。编辑态不画它。 */}
+          {!isEdit && shell.step === "pick" && (
+            <div
+              ref={shell.setHost}
+              className="min-h-[420px]"
+              data-testid="pool-pick-host"
+            />
+          )}
+          {/* 表单在第 1 步也挂着（只是不显示）：选择器靠它登记，表单状态也不会被重灌。 */}
+          <div className={shell.step === "pick" ? "hidden" : undefined}>
+            {submitting ? (
+              <p className="py-6 text-sm text-fg-3">{t("pool.loading")}</p>
+            ) : (
+              <ProviderForm
+                // 换条目 / 换语言时整份重建，别把上一份的草稿留在表单里
+                key={`${dialectApp}:${poolId ?? "new"}`}
+                appId={appId}
+                initialData={initialData}
+                submitLabel={
+                  isEdit ? t("pool.form.save") : t("pool.form.submit")
+                }
+                // 池条目不直接写生效文件（I-3）——关掉上游表单那套"改动会写进配置文件"
+                // 的 live 读取与提示，它在池模式下说的是假话。见文件头第 1 条。
+                isProxyTakeover
+                onSubmit={(values) => void submit(values)}
+                onCancel={() => onOpenChange(false)}
+              />
+            )}
+          </div>
+        </PresetStepContext.Provider>
       </DialogContent>
     </Dialog>
   );

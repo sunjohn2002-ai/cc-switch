@@ -46,15 +46,9 @@ export interface PoolRailProps {
   appType: string;
   /** 显示名；缺省时用 appType 原样，避免为了一个名字再加一次查询 */
   appName?: string;
-  /**
-   * 池头那颗「添加供应商」要做的事：由 `App.tsx` 交过来，就是上游那颗按钮原本做的事
-   * （打开 `AddProviderDialog`，带预设与各家 agent 自己的表单）。表单留在 App 那边，
-   * 右栏不接管它的状态——我们只把入口搬过来，不复制一份对话框。
-   */
-  onAddProvider?: () => void;
 }
 
-export function PoolRail({ appType, appName, onAddProvider }: PoolRailProps) {
+export function PoolRail({ appType, appName }: PoolRailProps) {
   const { t } = useTranslation();
   const entries = usePoolEntries();
   const forApp = usePoolProvidersForApp(appType);
@@ -147,35 +141,31 @@ export function PoolRail({ appType, appName, onAddProvider }: PoolRailProps) {
             DEV-PLAN §11 D-9 里被划掉了：池没有"关着"的样子。 */}
       </header>
 
-      {/* 「添加」只在池头发生（FR-7 / §4.6），而且**就是上游那颗按钮**：同一个
-          `variant="solid"`、同一句 `t("provider.addProvider")`、点开同一个上游新增
-          对话框——`data-tour="add-provider"` 也跟着搬了过来，新手引导指的就是这颗。
-          我们不自造一颗"看起来像但功能小一号"的按钮。
+      {/* 「添加」只在池头发生（FR-7 / §4.6），而且**沿用上游那颗按钮的长相**：同一个
+          `variant="solid"`、同一句 `t("provider.addProvider")`、`data-tour="add-provider"`
+          也跟着搬过来，新手引导指的就是这颗。
 
-          下面那条次级链接是真正写 `pool_create_entry` 的入口：先攒进池、暂不指派，
-          点开的是 `PoolEntryDialog`——**里面就是上游那张表单**（D-11），不是我们
-          自造的五格小表单（那颗已删）。它必须留着一个界面调用点——上游守卫
-          `tests/lib/registeredCommands.test.ts` 把"注册了却没人调的命令"当缺陷（§5.4）。 */}
+          **但它现在点开的是我们自己的池对话框**（D-14）：新建的条目落进池里、不指派，
+          所以不会出现在中栏。改这之前它点开的是上游的 `AddProviderDialog`，写的是
+          **当前 agent 的私有 provider 行**——于是"添加供应商"之后那张卡直接出现在中栏，
+          既不进池也不归池管。人定的原则是：agent 侧那份方言 provider 是池指派过去之后
+          在基础信息之上建出来的，所以这条路在池头关掉了（中栏空态那颗上游按钮仍在，
+          它是上游自己的入口，不是我们的）。
+
+          这颗按钮**每一段都在**（不再按 `currentView === "providers"` 藏）：它现在是池的
+          入口，池与 agent、与当前在看哪一段都无关。原来那条次级小字"添加到池"撤掉了——
+          同一件事不该有两个入口。 */}
       <div className="flex shrink-0 flex-col gap-1.5">
-        {onAddProvider && (
-          <Button
-            variant="solid"
-            size="regular"
-            className="w-full justify-center gap-1"
-            data-tour="add-provider"
-            onClick={onAddProvider}
-          >
-            <Plus aria-hidden className="h-4 w-4" />
-            {t("provider.addProvider")}
-          </Button>
-        )}
-        <button
-          type="button"
-          className="self-start text-xs text-fg-3 underline decoration-fg-3 decoration-dotted underline-offset-2"
+        <Button
+          variant="solid"
+          size="regular"
+          className="w-full justify-center gap-1"
+          data-tour="add-provider"
           onClick={() => setEditing("new")}
         >
-          {t("pool.add")}
-        </button>
+          <Plus aria-hidden className="h-4 w-4" />
+          {t("provider.addProvider")}
+        </Button>
         {/* 收拢的常驻入口，只在**池里已经有条目**时挂出来：池还空着的时候空态卡片
             自己就是那颗按钮，同一屏不该有两个入口。原版那边后来可能又添了几家，
             所以有了条目以后这条也得一直够得着。 */}
@@ -282,6 +272,12 @@ export function PoolRail({ appType, appName, onAddProvider }: PoolRailProps) {
         appType={appType}
         appName={label}
         poolId={editing === "new" ? null : editing}
+        // 编辑页顶部那条"模板在首次创建时确定"要读条目自己记下的 `meta.presetId`（D-13）
+        entry={
+          editing && editing !== "new"
+            ? (entries.data?.find((item) => item.id === editing) ?? null)
+            : null
+        }
         onSaved={() => void entries.refetch()}
       />
 

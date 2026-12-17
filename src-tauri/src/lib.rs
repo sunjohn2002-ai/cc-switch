@@ -2065,12 +2065,14 @@ pub fn run() {
             // ─── 下游分支自有功能：Provider Pool ───
             // 受控触点 1 的另一半（`mod downstream;` 在本文件顶部）。加性、末尾追加，
             // 上游的命令一个都没动；见 downstream/DEV-PLAN.md §4.1 的受控触点登记表。
-            // 十三条。原来排在前面的 pool_status / pool_set_enabled 随总开关一起删了
+            // 十四条。原来排在前面的 pool_status / pool_set_enabled 随总开关一起删了
             // （池没有"关掉"这个状态，DEV-PLAN §11 D-9）；第十三条 pool_translate 是
             // D-11 要的"池条目 ⇄ 某个 agent 的方言"，池的编辑器靠它复用上游那张表单。
+            // 第十四条 pool_all_assignments 是 D-14 要的：右栏与 agent 解耦之后读的是全部接线。
             downstream::commands::pool_list_entries,
             downstream::commands::pool_entry_holders,
             downstream::commands::pool_providers_for_app,
+            downstream::commands::pool_all_assignments,
             downstream::commands::pool_create_entry,
             downstream::commands::pool_update_entry,
             downstream::commands::pool_delete_entry,

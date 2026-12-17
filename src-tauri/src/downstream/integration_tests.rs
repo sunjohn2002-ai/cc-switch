@@ -392,6 +392,60 @@ fn a_deleted_projected_row_is_reported_and_re_projection_heals_it() {
     );
 }
 
+/// D-14：右栏读的是**全部**接线（与选中哪个 agent 无关），每一行带自己的 `projected`。
+///
+/// `projected` 是逐 agent 的事实：`providers` 主键是 `(id, app_type)`，所以这里只删 claude
+/// 那张卡，claude 那行要是 `false`、codex 那行仍要是 `true`——把两边收成一张集合就错了。
+#[test]
+#[serial]
+fn the_rail_reads_every_assignment_with_its_own_projected_flag() {
+    let _home = isolated_home();
+    let (db, state) = test_state();
+    let a = create(&db, input("pool-a", "Vendor A", OLD_URL, Wire::Anthropic));
+    let b = create(
+        &db,
+        // codex 原生说的是 `openai_responses`：写成 `openai_chat` 会被判成 NeedsRouter，
+        // 那样它本来就没有投影行，`projected` 这个逐 agent 的事实就测不出来了。
+        input("pool-b", "Vendor B", OTHER_URL, Wire::OpenAiResponses),
+    );
+    assign(&db, &a.id, "claude");
+    assign(&db, &b.id, "codex");
+    service::apply_to_one_app(&state, &a.id, "claude").expect("project claude");
+    service::apply_to_one_app(&state, &b.id, "codex").expect("project codex");
+
+    {
+        let conn = conn_of(&db);
+        let removed = conn
+            .execute(
+                "DELETE FROM providers WHERE id = ?1 AND app_type = ?2",
+                rusqlite::params![a.id, "claude"],
+            )
+            .expect("simulate upstream's delete");
+        assert_eq!(removed, 1, "夹具没删到东西，后面断言无意义");
+    }
+
+    let views = crate::downstream::commands::all_assignment_views(&conn_of(&db))
+        .expect("read every assignment");
+    let seen: Vec<(String, String, bool)> = views
+        .iter()
+        .map(|view| {
+            (
+                view.assignment.pool_id.clone(),
+                view.assignment.app_id.clone(),
+                view.projected,
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        vec![
+            ("pool-a".to_string(), "claude".to_string(), false),
+            ("pool-b".to_string(), "codex".to_string(), true),
+        ],
+        "顺序按 (pool_id, app_id)；projected 逐 agent 算"
+    );
+}
+
 /// 接线在不在，逐条回答（`pool_providers_for_app` 的读法，剥掉 Tauri 外壳）。
 fn projected_for(db: &Database, app_id: &str, pool_id: &str) -> Option<bool> {
     let conn = conn_of(db);

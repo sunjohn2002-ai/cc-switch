@@ -270,6 +270,24 @@ pub fn assignments_for_app(conn: &Connection, app_id: &str) -> Result<Vec<Assign
         .map_err(|e| AppError::Database(e.to_string()))
 }
 
+/// **每一条**接线：不分 agent、也不看 `enabled`（[`assignments_for_app`] 两个条件都带）。
+///
+/// 顺序固定按 `(pool_id, app_id)`——调用方按位置断言时不会因为插入顺序而抖。
+/// D-14 之后右栏是池自己的视图（切 agent 一个字节都不变），所以它读这一份。
+pub fn all_assignments(conn: &Connection) -> Result<Vec<Assignment>, AppError> {
+    let mut stmt = conn
+        .prepare(&format!(
+            "SELECT {} FROM provider_assignment ORDER BY pool_id, app_id",
+            Assignment::SELECT_COLUMNS
+        ))
+        .map_err(|e| AppError::Database(e.to_string()))?;
+    let rows = stmt
+        .query_map([], Assignment::from_row)
+        .map_err(|e| AppError::Database(e.to_string()))?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| AppError::Database(e.to_string()))
+}
+
 /// 这个 agent 的 `providers` 表里此刻有哪些 `pool-` 开头的行。
 ///
 /// T-70 要的就是这一份：接线行在、投影行没了（上游那条删除只管自己那张卡，

@@ -14,7 +14,12 @@
  *    参数的三处（decide / scan / inventory）意思是"这个界面还活着吗"，不是"功能开着吗"。
  */
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { poolApi } from "@/lib/api/pool";
 import type {
   PoolDraft,
@@ -29,6 +34,7 @@ export const poolKeys = {
   entries: () => [...poolKeys.all, "entries"] as const,
   holders: (poolId: string) => [...poolKeys.all, "holders", poolId] as const,
   forApp: (appType: string) => [...poolKeys.all, "forApp", appType] as const,
+  allAssignments: () => [...poolKeys.all, "allAssignments"] as const,
   decide: (appType: string, wire: string) =>
     [...poolKeys.all, "decide", appType, wire] as const,
   inventory: () => [...poolKeys.all, "inventory"] as const,
@@ -85,6 +91,36 @@ export function usePoolProvidersForApp(appType: string) {
   });
 }
 
+/** **全部**接线（D-14）：右栏与 agent 解耦之后读的是这一份，而不是"当前 agent 那一份"。 */
+export function usePoolAllAssignments() {
+  return useQuery({
+    queryKey: poolKeys.allAssignments(),
+    queryFn: () => poolApi.allAssignments(),
+  });
+}
+
+/**
+ * 一次问好几家的判定（"指派给 ▾" 那张菜单用）。
+ *
+ * 判定是确定性的纯函数，缓存到永远（`staleTime: Infinity`）：菜单第一次打开时发 N 条
+ * `pool_decide`（N = 候选 agent 数，本机 IPC），之后同一条协议再打开都是零往返。
+ * 菜单关着时 `enabled = false`，一条都不发。
+ */
+export function usePoolDecisions(
+  appIds: string[],
+  wire: PoolWire,
+  enabled = true,
+) {
+  return useQueries({
+    queries: appIds.map((appId) => ({
+      queryKey: poolKeys.decide(appId, wire),
+      queryFn: () => poolApi.decide(appId, wire),
+      enabled: enabled && !!appId && !!wire,
+      staleTime: Infinity,
+    })),
+  });
+}
+
 /**
  * 判定（`＋` 点不点得动 + 理由码）。纯函数、不碰库，所以新条目还没入库也能问。
  * 结果是确定性的，缓存到永远：变了只可能是因为我们改了登记表（那必然是一次发版）。
@@ -121,6 +157,8 @@ export function useUpdatePoolEntry() {
       queryClient.invalidateQueries({ queryKey: poolKeys.entries() });
       // forApp 的 key 带 appType 后缀，用前缀失效才能一次覆盖所有 agent
       queryClient.invalidateQueries({ queryKey: [...poolKeys.all, "forApp"] });
+      // 右栏读的是全部接线（D-14），编辑会改持有者那一格
+      queryClient.invalidateQueries({ queryKey: poolKeys.allAssignments() });
       // 一次编辑 = 一次扇出：哪些 agent 的行被改了由后端决定，按前缀全覆盖
       invalidateAgentProviders(queryClient);
     },
@@ -194,6 +232,8 @@ export function useAssignPoolEntry() {
     onSuccess: (_outcome, { poolId, appType }) => {
       queryClient.invalidateQueries({ queryKey: ["pool", "forApp"] });
       queryClient.invalidateQueries({ queryKey: poolKeys.holders(poolId) });
+      // 右栏的持有者名单来自全部接线（D-14）
+      queryClient.invalidateQueries({ queryKey: poolKeys.allAssignments() });
       // 指派会造出一张新卡片（T-71：不刷这条，中栏要切一次页才看得见）
       invalidateAgentProviders(queryClient, appType);
     },
@@ -208,6 +248,8 @@ export function useUnassignPoolEntry() {
     onSuccess: (_outcome, { poolId, appType }) => {
       queryClient.invalidateQueries({ queryKey: ["pool", "forApp"] });
       queryClient.invalidateQueries({ queryKey: poolKeys.holders(poolId) });
+      // 右栏的持有者名单来自全部接线（D-14）
+      queryClient.invalidateQueries({ queryKey: poolKeys.allAssignments() });
       // 收回会让那张卡消失（或被手改过而降成本地供应商）——两种都得立刻看见
       invalidateAgentProviders(queryClient, appType);
     },

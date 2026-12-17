@@ -63,7 +63,10 @@
       "partial_one": "{{assigned}} of {{pooled}} pooled entry is assigned to {{app}}.",
       "partial_other": "{{assigned}} of {{pooled}} pooled entries are assigned to {{app}}.",
       "drift_one": "{{count}} pooled entry has a hand-edited copy that was not overwritten.",
-      "drift_other": "{{count}} pooled entries have a hand-edited copy that was not overwritten."
+      "drift_other": "{{count}} pooled entries have a hand-edited copy that was not overwritten.",
+      "idle": "No agent holds any of the {{count}} pooled entries yet.",
+      "held": "{{held}} of {{pooled}} pooled entries are held by at least one agent.",
+      "attention": "{{count}} entries need a look."
     },
     "assign": "Assign to {{app}}",
     "unassign": "Unassign from {{app}} — credential kept in pool",
@@ -104,7 +107,14 @@
     "row": {
       "edit": "Edit pool entry",
       "missingRow": "That agent's copy was deleted",
-      "reproject": "Re-project"
+      "reproject": "Re-project",
+      "noHolders": "no agent holds this yet",
+      "assign": "Assign",
+      "assignTo": "Assign to…",
+      "unassign": "Unassign",
+      "unassignFrom": "Unassign from…",
+      "noCandidates": "Every agent already holds this entry",
+      "missingCopy": "{{app}}'s copy was deleted"
     },
     "card": {
       "unassign": "Unassign",
@@ -124,14 +134,15 @@
       "editTitle": "Edit pool entry",
       "addHint": "Goes into the pool only — assigning it to an agent is a separate click.",
       "editHint": "Saved through the same form as upstream's provider editor. Saving fans out to every agent that holds this entry.",
-      "dialectNote": "This agent has no dialect of its own yet, so the form speaks {{dialect}}'s. Only the address, key and model go into the pool.",
-      "dialectFailed": "This agent can't express the entry, so the form is empty: {{detail}}",
+      "dialectFailed": "This entry cannot be expressed in the form's dialect, so the form is empty: {{detail}}",
       "decodeFailed": "Couldn't read a poolable provider from this form",
       "badJson": "The config text isn't valid JSON",
       "lost": "These fields don't fit in the pool and were left on the agent side: {{fields}}",
       "templateLocked": "Template fixed at creation — to switch vendors, add a new entry and unassign this one.",
       "templateUnknown": "No template on record (imported, or created before templates were recorded).",
-      "backToPick": "Back to the template list"
-    }
+      "backToPick": "Back to the template list",
+      "dialectLine": "This entry speaks {{wire}}, so the form uses {{dialect}}'s dialect. Only the address, key and model go into the pool."
+    },
+    "subtitle": "One master copy — independent of any agent"
   }
 }

@@ -94,6 +94,11 @@ await __TAURI__.core.invoke("pool_assign", {
 | 三条断言钉住那道门：新建 `data-initial="none"` / 回填成功 `"yes"` / **回填失败 `"none"`（编辑态反而露出模板机）** | T-69 的测试那一半（**0 触点**） | 那是上游的内部语义，界面上没有任何东西会说"你刚把模板机弄没了"；哪天新增时"顺手"塞个空初值，那台机器会整台静默消失 |
 | 两处我说过的话要说错，订正进 §13.23：①"没方言不退就白屏"（其实那台表单不崩，`:453` 的 throw 是不可达守卫）②"预设那格根本不存在"（新建时它在） | §13.23 | **代码逻辑一行没改**，改的是说它的三处注释 + 一条用例名。错因：说"会崩"之前只 grep 了 `throw`，没读入口分发（`:412-427`） |
 
+| `PoolEntryDialog`：新建改成**两步**（挂上游导出的 `PresetStepContext`），模板身份建时写进 `provider_pool.meta`（`update_entry` 不读它）；编辑页顶部一条"模板在首次创建时确定" | **D-13（0 触点）** | 步骤机是我们拼的（上游只导出 Context），三条用例钉住它；`PoolEntryRow` 之外另起 `PoolEntryGlobalRow`，不碰中栏那一行 |
+| 右栏改成**池自己的视图**：不收 `appType`、读新加的 `pool_all_assignments`；每行画持有者，指派 / 收回都显式选 agent；编辑对话框的方言由**这条的协议**决定 | **D-14（0 触点 · 命令面 13 → 14）** | §4.6 自己那两句（"右栏与 agent 无关" vs "动作槽随指派上下文翻转"）终于只留一句；中栏不变，它本来就是 agent 的视图 |
+| 池头那颗「添加供应商」开池自己的对话框（只入池、不指派），「添加到池」那条次级小字撤掉；**不保留**"给这个 agent 单独建一个"的入口 | **D-14（0 触点）** | 人定的原则：agent 侧那份方言 provider 是在池指派过去的基础信息之上建出来的 |
+| 两次被守卫拦下：`App.tsx` 里把注释写成了 JSX 子节点（那两行会画到界面上，`has no CJK text in JSX` 抓到）；新集成用例漏了 `#[serial]`，撞出别人那条"HOME 隔离没生效"的刹车 | §13.24 | 两条都不是别人的 bug，是这一批自己撞出来的；都改在出错的原地 |
+
 ## 3. 验证（本地结果，不是 CI 结果）
 
 | 命令 | 结果 |
@@ -136,6 +141,12 @@ await __TAURI__.core.invoke("pool_assign", {
 | `npx vitest run tests/components/pool` | **5 文件 / 48 条全绿**（新加的那条"翻译不回来"在内） | 兜底句中文化→英文化之后重跑；这批一格没花，**守卫仍 8/8** |
 | `npx vitest run tests/components/WindowControls.test.tsx …`（4 个受影响的宿主文件） | **4 文件 / 47 条全绿** | 它们没有一处断言兜底中文——兜底只在 bundle 缺席时才露脸，而守卫 `localeParity` 管着键的齐平 |
 | `npx tsc --noEmit` · `prettier --check` | 全清 | — |
+
+| `cargo test --lib downstream::` | **128 passed / 0 failed**（+1：新加的"全部接线逐行带 projected"） | 中途那两条红（`#[serial]` 漏了、codex 用了 `openai_chat` 判成 NeedsRouter）都改在用例上，产品行为没动 |
+| `cargo clippy --lib` · `cargo fmt --all -- --check` | 无警告 · 干净 | — |
+| `npx vitest run tests/components/pool` | **5 文件 / 62 条全绿**（右栏那 20 条按 D-14 重写，`poolState` 补了 8 条全局视图的） | — |
+| `components + hooks + utils` · `config + lib + integration + …` | **275 文件 3328 条** · **95 文件 1857 条**全绿 | — |
+| `npx tsc --noEmit` · `prettier --check` · `knip` · 守卫 | 全清 · **8/8**（这批一格没花） | — |
 
 ## 4. 为什么你的库是安全的
 
@@ -204,6 +215,9 @@ DEV-PLAN §4.8 原写"首次启动建表（关闭状态）"。实现一直是**�
 
 | 编辑态的厂商模板选择器（D-12 翻案才做，T-75） | 人 2026-12-16 定：不买那一格。今天换厂商模板 = 新增一条（有模板）+ 把旧的收回 |
 | 你自己那个窗口的英文 | **不是没做，是不该由我改**：语言解析链 `localStorage` → 系统语言 → `settings.language`，你那台已存过偏好，改代码默认值影响不到它。设置 → 语言，点一次即可（A-10：我不写你的 `~/.cc-switch`） |
+
+| 指派菜单的批量判定（T-76） | 菜单第一次打开发 N 条 `pool_decide`（N = 候选 agent，缓存到永远）。嫌慢再加成一条批量读 |
+| 把中栏那一格（直连 / 路由 / 聚合）传进池编辑器（T-77） | 人 2026-12-17 选"先不接"：池与 agent 无关，表单按 agent 实际生效模式画 |
 
 ## 7. 你早上可能要做的七个决定
 
@@ -288,4 +302,23 @@ Two findings from writing this are the ones that justified the tests. First, a c
 Measured on this box: `cargo test --lib downstream::` **125 / 0** (+6 tests, of which the three integration ones use a temp HOME and an in-memory database); `cargo fmt --all -- --check`, `cargo clippy --lib`, `tsc --noEmit`, `prettier --check` and `knip` clean (knip caught `translateRefusalCode` as an unused export and the fix *uses* it in one place rather than deleting it); frontend green in three batches — **87 files / 1747** (pool + config + lib), **275 files / 3313** (components + hooks + utils, re-run after the test-file move below), **12 files / 153** (integration + contexts + i18n + icons + tray-panel + types). One earlier run of the middle batch showed 5 reds that went fully green when the identical command was re-run; this time the failing file names were not captured, so the honest sentence is "the §13.11 family", not "unrelated to this batch". Two traps now documented, because each cost a red: **this machine renders the UI in Chinese** (OS locale), so asserting a hard-coded English sentence goes red here and a hard-coded Chinese one goes red elsewhere — pin *which sentence is said* with both languages; and the `ConfirmDialog` inside `App.test.tsx` is a stub that drops `confirmText`, so dialog titles and button copy can only be covered by component tests. Touches are 8/8; the own-code share is **97.3% measured on code alone** (454 upstream-added lines) and ~98.6% once the batch's docs are in - the live number is one command away, so it is not hard-coded here. Committed locally, **not pushed** - A-10: one approval covers one push.
 
 **Next batch (D-12 / T-75, 0 touches).** Two asks: *reuse Add's vendor-template form when editing*, and *make the UI copy English*. The template question turned out to be one upstream expression - `presetSelector = !initialData && …` (`ProviderForm.tsx:2795`) - which means Add **already** shows upstream's real template picker (ours included, since we mount that same form without initial data), while Edit hides it because it must prefill. Keeping it in Edit costs a 9th controlled touch plus two sibling `!initialData` sites; the human chose not to buy it, so switching vendors today means two steps: create an entry with a template, then unassign the old one. Three assertions now pin that gate, including the one that looks like a contradiction: when the prefill itself fails, the edit dialog *does* show the picker over an empty form. The English ask was answered at the fallback layer - 22 inline `defaultValue` strings in our own components, aligned word for word with `en.json` (a 23rd sat in upstream's `shell/WindowControls.tsx` - the guard caught it and the line went back; second batch in a row that this guard has caught me) - and deliberately not in `App.tsx`, where the 21 Chinese fallbacks belong to upstream's lines. Language itself still follows the system, per the human's call, and we wrote down why "flip the default constant and your window turns English" is false: a window that already stored a preference never reads the constant. Two sentences from the previous batch were wrong and are corrected in §13.23 (the form does not throw for dialect-less agents, so falling back prevents an empty form plus borrowed labels, not a white screen; and the preset slot does exist on Add) - logic unchanged, only the words that describe it. The lesson worth carrying: **before writing "this crashes", read the component's dispatch, not its error string.** Guards still 8/8 - this batch spent nothing.
+
+**Next batch (D-13 / D-14, 0 touches).** Two decisions the human made after seeing the rail live:
+*create = pick a vendor template first, then fill the form, and the template is fixed at creation*
+(D-13) and *the pool is independent of the agent* (D-14). D-13 needed no new surface at all: the
+upstream form already hands back `presetId` / `presetCategory` / icon, so we store them in
+`provider_pool.meta` at create time and `update_entry` does not read them - editing cannot change the
+template because there is no write path, not because a button is missing. The two-step shell reuses
+upstream's exported `PresetStepContext`; the read-only line at the top of the edit page is ours, not
+upstream's `PresetBar` (that still costs a 9th touch, T-75). D-14 finally makes §4.6's own sentence
+true - the rail takes no `appType`, reads the new `pool_all_assignments` command (surface 13 -> 14),
+shows holders per row, and both assign and unassign pick an agent explicitly; the add button opens the
+pool dialog, so an entry lands in the pool instead of a private provider row in the centre column. The
+centre column is untouched - it was always an agent's view. Four reds, all self-inflicted: a `//`
+comment inside JSX children is text, not a comment (the `has no CJK text in JSX` guard caught it before
+it shipped); a new integration test without `#[serial]` tripped another test's HOME-isolation brake;
+the two-step fallback fired one commit early because Radix portals the dialog content; and Radix menu
+items use `aria-disabled`, not `disabled`. One subagent's half-finished `pool_decide_many` was stopped
+and reverted, its `all_assignments` resurrected as the reason for command 14 - written down so nobody
+assumes it never existed. Guards still 8/8.
 

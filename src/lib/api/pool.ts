@@ -44,6 +44,14 @@ export const poolApi = {
     return invoke("pool_providers_for_app", { appType });
   },
 
+  /**
+   * **全部**接线，每一行带自己的 `projected`（D-14：右栏与 agent 解耦之后的数据源）。
+   * 切 agent 时右栏读的是这一份，所以它一个字节都不变。
+   */
+  async allAssignments(): Promise<PoolAssignment[]> {
+    return invoke("pool_all_assignments");
+  },
+
   /** 新建条目：只入池，不指派（FR-1） */
   async createEntry(input: PoolEntryInput): Promise<PoolEntry> {
     return invoke("pool_create_entry", { input });

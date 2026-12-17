@@ -1899,13 +1899,9 @@ function App() {
             ⋯ / 窗口按钮，页头也就铺不到最右边——挂在正文这层，页头自然铺满整窗。 */}
         <div className="flex min-h-0 flex-1">
           <div className="flex min-w-0 flex-1 flex-col">{body}</div>
-          <PoolRail
-            appType={activeApp}
-            appName={APP_DISPLAY_NAME[activeApp] ?? activeApp}
-            // 池头那颗「添加供应商」**不再**由这里接上游的 `AddProviderDialog`（D-14）：
-            // 它现在开的是池自己的对话框，条目落进池、不指派，也就不出现在中栏。
-            // 上游的添加入口仍在它自己该在的地方（中栏空态那两颗）。
-          />
+          {/* 右栏是**池自己的视图**（D-14）：它不收 `appType` / `appName`，读的是全部接线，
+              所以切 agent 时右栏一个字节都不变。指派与收回在行上显式选 agent。 */}
+          <PoolRail />
         </div>
       </>
     );

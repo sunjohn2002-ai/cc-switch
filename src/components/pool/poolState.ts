@@ -116,3 +116,100 @@ export function driftedPoolIds(reports: RecentOutcome[]): Set<string> {
   }
   return ids;
 }
+
+// ─── 与 agent 无关的那一份（D-14）───────────────────────────────────────
+//
+// 上面那套 `deriveRailView` 说的是"**这个 agent** 与池的关系"，它今天仍然归中栏那条
+// 计数条（`PoolAssignedView`）用。右栏从 D-14 起是**池自己的视图**：切 agent 时一个像素
+// 都不许变，所以它另算一份——分子分母都是"条目 × 所有 agent"，不再有"当前 agent"这回事。
+
+/**
+ * 池自己的四态。与 `RailState` 是两回事，别混用：
+ * - `empty` 池里一条都没有；
+ * - `idle` 有条目，但还没有任何 agent 持有；
+ * - `held` 至少有一条被持有；
+ * - `attention` 有条目需要人看一眼（某个持有者的副本被上游删了 / 刚发生的写跳过了某家）。
+ */
+export type PoolState = "empty" | "idle" | "held" | "attention";
+
+export interface HolderRef {
+  appId: string;
+  enabled: boolean;
+  /** 这一份副本此刻还在不在（`undefined` = 后端没报，不当成缺失） */
+  projected: boolean;
+}
+
+export interface PoolCounts {
+  pooled: number;
+  /** 至少被一个 agent 持有的条目数 */
+  held: number;
+  unheld: number;
+}
+
+export interface PoolView {
+  state: PoolState;
+  counts: PoolCounts;
+  /** poolId → 持有者（含 `enabled = false` 的，界面自己灰掉） */
+  holders: Map<string, HolderRef[]>;
+  /** poolId → 副本已被上游删掉的那些 agent（T-70；这是逐 agent 的事实） */
+  missing: Map<string, string[]>;
+  driftedIds: Set<string>;
+}
+
+/**
+ * 算出右栏（池自己的视图）要看的东西。
+ *
+ * 两条纪律与 `deriveRailView` 一样：一切计数出自同一份数据；协议能不能说由后端判定表
+ * 说了算（这里不知道任何协议规则）。多一条：**池里已经没有的条目，其接线不进任何计数**，
+ * 否则"持有者"会点到一条已经不存在的条目上。
+ */
+export function derivePoolView(input: {
+  entries: PoolEntry[];
+  assignments: PoolAssignment[];
+  driftedIds?: Iterable<string>;
+}): PoolView {
+  const known = new Set(input.entries.map((entry) => entry.id));
+  const holders = new Map<string, HolderRef[]>();
+  const missing = new Map<string, string[]>();
+  for (const assignment of input.assignments) {
+    if (!known.has(assignment.poolId)) continue;
+    const list = holders.get(assignment.poolId) ?? [];
+    list.push({
+      appId: assignment.appId,
+      enabled: assignment.enabled,
+      projected: assignment.projected !== false,
+    });
+    holders.set(assignment.poolId, list);
+    if (assignment.projected === false) {
+      const gone = missing.get(assignment.poolId) ?? [];
+      gone.push(assignment.appId);
+      missing.set(assignment.poolId, gone);
+    }
+  }
+
+  let held = 0;
+  for (const list of holders.values()) {
+    if (list.some((holder) => holder.enabled)) held += 1;
+  }
+  const driftedIds = new Set(
+    [...(input.driftedIds ?? [])].filter((id) => known.has(id)),
+  );
+
+  let state: PoolState;
+  if (input.entries.length === 0) state = "empty";
+  else if (missing.size > 0 || driftedIds.size > 0) state = "attention";
+  else if (held > 0) state = "held";
+  else state = "idle";
+
+  return {
+    state,
+    counts: {
+      pooled: input.entries.length,
+      held,
+      unheld: input.entries.length - held,
+    },
+    holders,
+    missing,
+    driftedIds,
+  };
+}

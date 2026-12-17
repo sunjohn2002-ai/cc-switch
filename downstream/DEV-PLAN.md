@@ -525,6 +525,11 @@ Four implementation constraints: **(1) one Save is one fan-out** — nothing hit
 
 **4.6 UI states (cont.) — symbols live in one fixed slot.** Every pool row carries an **action slot** at its right edge whose meaning is set by the assignment context shown at the top of the rail: `⊕` when the row is not assigned to the current agent (one click assigns it, no dialog), `⊖` when it is (one click unassigns it). **The position never moves; only the meaning flips.** The centre column's complement rows use the same `⊕` next to a verdict badge, and assigned cards replace their wordy "Unassign" button with `⊖`. Hiding assign behind "hover the agent chip and discover it" (v0.1/v0.2) was a design failure, not a copy problem — revoke was visible while assign was not, so **hover must never be the only discovery path**. The agent-chip strip stays as the secondary path for assigning to *other* agents (dim = unassigned, filled = assigned, `⊕`/`⊖` overlaid on hover or focus), and since 19 agents cannot fit in a chip strip, **long-pressing the action slot or pressing `A`** opens a multi-select popover that lists every agent with its verdict and keeps blocked ones visible with their reason rather than folding them into "will succeed".
 
+**D-14 的订正（2026-12-17）**：上面那段"动作槽含义随顶部的指派上下文翻转"只在**中栏**成立。
+右栏在 D-14 之后是池自己的视图，没有"当前 agent"这个上下文，所以它的行上不再是 ⊕/⊖ 一键翻转，
+而是「指派给 ▾」与「收回 ▾」两颗**显式选 agent** 的菜单——§4.6 那句 "the right rail is the pool
+(agent-agnostic)" 因此第一次真的成立。agent 芯片条与"长按动作槽弹多选"那个方案没有采用：菜单里
+已经逐家列了理由，点不动的那几家带着理由留着，不折叠成"将成功"。
 Symbol discipline: **state is shown by fill, action by glyph**; every glyph has a tooltip and an `aria-label`, and **words stay in toasts, dialogs and consequence confirmations** — symbols carry the high-frequency repeated action, words carry the irreversible consequence. The set is capped at twelve and new glyphs go through §10. **Glyph coverage was measured, not assumed**: under Segoe UI on this machine `⏻` (U+23FB) and `⭘` (U+2B58) have no glyph, so "in the file but not yet in the process" uses `◐`; `⌁ ⊕ ⊖ ✓ ◌ ⚠ ✗ ↻ ◐ ⬤ ⣿` render. **Implementation must ship SVG icons** — the Unicode here is for the mockup only.
 
 Pool rows also carry a fan-out strip (`⌁2 ◌1 ⚠1 ✗1↻` plus `edited <time>`), the post-save toast lists per-agent outcomes, the rail footer aggregates what needs attention (`⚠ 1 skipped · ✗ 1 failed → review`), and a failed row offers `↻` that retries that single agent. The strip's parts must sum to the assignment count, same single-query rule as every other count.
@@ -822,6 +827,8 @@ pool_update_entry（人手按保存，没有自动路径）
 | **T-73** | **`lost[]` 不该由我们自己造成**：投影写进方言的 `model_reasoning_effort`（codex）与 `env.GEMINI_MODEL`（gemini）在回读时算"装不进池"，于是这两家每次保存都被提醒一次 | T-72 | 自有文件（`codec.rs` / `project.rs` / `PoolEntryDialog.tsx`） | S | 0.5d | 三条路线选一（接进 `override_json` / `translate_out` 标出"模板写的" / 回读时按来源分组）；改完那两条 `want_lost` 断言跟着变，**先改测试再改实现** |
 | **T-74** | 中文里的虚线下划线（`decoration-dotted` 在 CJK 上几乎看不见）与 `ListItem` 把描述拼进 accessible name 那两处真机观察 | T-30 | 自有文件 | S | 0.5d | 中文截图上"次级链接"仍是次级；a11y 树里那条不再拼地址/Key 计数 |
 | **T-75** | **编辑态的厂商模板**（D-12 翻案时才做）：给 `ProviderForm` 一个默认关闭的 prop，连同 `:1024` / `:1250` 两处 `!initialData` 一起放开；顺带决定"模板覆盖已填地址"要不要二次确认 | D-12 | 新增 | S | 0.5d | 受控触点 +1（≤9）· 上游行为默认不变 |
+| **T-76** | 「指派给 ▾」第一次打开要发 N 条 `pool_decide`（N = 候选 agent，19 以内）；嫌慢就加一条批量读 `pool_decide_many(wire)`，菜单改成一次往返 | D-14 | 新增 | S | 0.5d | 命令面 14 → 15 · 判定逻辑不许复制（仍走 `decide_entry`） |
+| **T-77** | 把中栏当前那一格（直连 / 路由 / 聚合）顺着 `App.tsx → PoolRail → PoolEntryDialog` 传进池编辑器，让聚合那一格用聚合的简化表单。**人 2026-12-17 选"先不接"**：池与 agent 无关，表单按 agent 实际生效模式画 | D-14 | 新增 | S | 0.5d | 0 触点（`App.tsx` 已登记） |
 | **M4** | **P3 收拢与安全** | | | | | |
 | T-40 | 重复检测启发式（URL+Key 归一化） | T-11 | 新增 | M | 2d | 假阳性样本入测试 |
 | T-41 | 收拢向导 UI + 自动备份 | T-40 | 新增 | L | 3d | AC-8.1（默认不勾选） |
@@ -1007,6 +1014,8 @@ Changes to this document go through a PR whose body names the affected FR and in
 | **D-10** | **投影到 agent 的那张卡在中栏说什么语言**（人已于 2026-12-16 定：说池的语言） | 一张上游真卡片自带三样上游行为：`Delete`（删的是投影行，**不解除接线**）、`编辑`（改的也是投影行，等于每次手改都制造漂移）、以及"使用中删不掉"这条上游本就有的保护。还有两个查出来的洞：**(a)** 非当前的投影行能被上游删掉，接线行毫发无损地留在原地 → 右栏继续显示"已指派"、中栏没有卡，下一次扇出又静默把行造回来；**(b)** 中栏那条计数条只挂在**没有连接模式**的 agent 上，Claude Code / Codex 整条不挂 | **定的是**：`Delete` 换成「收回」（经 `App.tsx` 分流到 `pool_unassign`，凭据留在池里）；**`编辑` 保持上游语义**——改投影行就是 §4.3 两出口里的"把手改留在 agent 侧"，要改池的母本去右栏行上那颗编辑（T-69），把编辑也改走会让漂移那条逃生通道没有入口；**使用中不可删**由上游既有守卫继续承担（前端灰 + 后端 `is_referenced` 拒，[mod.rs:7619](../src-tauri/src/services/provider/mod.rs#L7619)，真机核对过，不改）。**代价：一格新触点（§4.1 第 9 条），NFR-1 ≤7 → ≤8**。洞 (a) 由 T-37a 堵正常门 + T-70 读侧自检兜历史数据；洞 (b) = T-68 |
 | **D-11** | **添加 / 编辑池条目的界面：自造小表单还是复用原版对话框**（人已于 2026-12-16 定：复用原版） | 今天有两扇门、两种语言：橙色的"添加供应商"开**上游对话框**→ 写成这个 agent 的私有 provider；下面那条"添加到池"开**我们自己的五格小表单**→ 进池。用户看见的是同一个动作的两个名字，而它们的落点完全不同 | 右栏的新增与编辑都起**上游那个表单组件**（`forms/ProviderForm`，props 全可注入：`appId / initialData / onSubmit / submitLabel / isProxyTakeover`），我们的对话框只做外壳 + 协议选择；**自造的那个小表单删掉**——它就是 [PoolRail.tsx](../src/components/pool/PoolRail.tsx) 注释里自己禁止的"看起来像但功能小一号"那颗。**0 个受控触点**（不动 `AddProviderDialog.tsx` / `EditProviderDialog.tsx`，直接 import 它们共用的表单）。两个已知代价写在这里不藏：**(i)** 表单会读 live 配置做冲突提示，池模式下那是错的，用 `isProxyTakeover: true` 绕开，等于借了它的一个内部开关；**(ii)** 上游表单能编辑池装不下的字段（成本倍率、User-Agent、`meta`…），提交时把这些字段回成一句"这些留不住"（复用 codec 的 `lost[]`，不新造机制）。为了双向翻译加**第 13 条命令** `pool_translate`（池条目 ⇄ 某 agent 的方言），命令面 12 → 13（T-72）|
 | **D-12** | **编辑池条目时要不要沿用"添加"那台厂商模板选择器**（人已于 2026-12-16 定：**不要**，0 触点） | 上游通用表单里那台选择器的开关是 `presetSelector = !initialData && <ProviderPresetSelector/>`（`ProviderForm.tsx:2795`）。我们新建时不传初值 → 那台机器**原样在**（"添加保持原版模板界面"因此已经成立，用的是上游那台，"通用供应商 universal"那一格因没传 `onUniversalPresetSelect` 被上游自己不画，见 `ProviderPresetSelector.tsx:728`）；编辑时必须传初值回填 → 同一道门把模板关掉。要留住 = 给 `ProviderForm` 加一个默认关闭的 prop，并把另外两处 `!initialData`（`:1024` codex 自定义模板种子、:1250 gemini 系自定义投影）一起放开 = **第 9 个受控触点**（NFR-1 今天 8/8 满）。另一条 0 触点的路不干净：`presetEntries` 的 id 是预设数组下标，`AddProviderDialog` 与 `useProviderCategory` 按下标回查，我们抄一份迟早错位 | **定的是**：不花那一格。今天要换厂商模板走两步——**新增一条（有模板）+ 把旧的收回**（收回不动池的母本，见 D-10）。**已知例外写进代码注释**：回填本身失败时（这家 agent 表达不出条目 → `pool_translate` 拒）`initialData` 也是 `undefined`，编辑态反而露出模板机而表单是空的；今天不拦（不点保存什么都不写），用例把它钉在原样上（`tests/components/pool/PoolRail.test.tsx` 的"翻译不回来"）。**这条门只是通用表单 `ProviderFormFull` 的**：kimi / qoder / copilot / claude-desktop 各自渲染自己的选择器（如 `KimiProviderForm.tsx:397`），将来加第四门方言要回来看这条。要翻案 = 1 格，账在这里 |
+| **D-13** | **新建池条目时模板怎么选、记不记**（人已于 2026-12-17 定） | 上游表单交出来的 `ProviderFormValues` 本来就带 `presetId` / `presetCategory` / 图标，我们一直没存；新建与编辑又长着两副面孔（新建是"顶部一张模板列表 + 下面表单"的一页，编辑是裸表单） | 定的是：新建走**两步**（第 1 步是上游那台厂商模板选择器，第 2 步是原版填写页；步骤机挂上游导出的 `PresetStepContext`，**0 触点**）；模板身份**建的时候**写进 `provider_pool.meta` 的 `presetId`，而 `update_entry` **根本不读它**——"编辑改不了模板"是写侧没有这条路，不是界面上不给点；编辑页顶部一句话说"模板在首次创建时确定"，没有记录的条目（收拢来的、记模板之前建的）直说没有记录，**不编一个厂商名**。编辑页顶部那条是**我们画的**，不是上游那颗 `PresetBar`（那要第 9 格，见 T-75） |
+| **D-14** | **池与 agent 的关系**（人已于 2026-12-17 定） | §4.6 自己有两句话在打架：它说右栏是"与 agent 无关的池"，又说动作槽"含义随顶部的指派上下文翻转"。实现跟着后半句走了——右栏的副标题、状态句、⊕/⊖ 全按当前 agent 算；池头那颗「添加供应商」开的还是**上游的**添加对话框，写的是当前 agent 的私有 provider 行，于是添加完那张卡直接落在中栏，既不进池也不归池管 | 定的是：**右栏是池自己的视图**——不收 `appType`、不读 `pool_providers_for_app`，读的是新加的 `pool_all_assignments`（全部接线，逐行带 `projected`）；每行显示持有者，指派与收回都**显式选 agent**（「指派给 ▾」/「收回 ▾」）；编辑对话框说哪门方言也由**这条的协议**决定。池头那颗按钮改成开池自己的对话框（只入池、不指派），**不保留**"给这个 agent 单独建一个"的次级入口——人定的原则是：agent 侧那份方言 provider 是在池指派过去的基础信息之上建出来的。**中栏不变**（它本来就是 agent 的视图，那条计数条仍然 per-agent）。右栏的四态从"这个 agent 与池的关系"换成池自己的四态（空 / idle / held / attention）。代价写在这里：命令面 **13 → 14**；指派菜单第一次打开要发 N 条 `pool_decide`（N = 候选 agent，缓存到永远）；FR-12 的"动作槽一键翻转"在右栏作废、在中栏仍然成立 |
 
 **当前假设（若与后续事实冲突，按本文变更控制更新）**
 
@@ -1731,6 +1740,57 @@ guard), so the real cost of not falling back is an empty form plus labels in ano
 screen; and "the preset slot simply doesn't exist" was wrong too — it exists on Add. Logic unchanged in both
 cases; the comments and one test name now say what's true. The lesson is specific: before claiming "this
 crashes", read the component's dispatch, not its error string.
+
+### 13.24 池与 agent 解耦（D-14）· 两步新建与模板身份（D-13）· 这一批的四次真红
+
+这一批落地的是人定的两条：**D-13**（新建先选厂商模板再填表，模板建时记下、编辑不换）与
+**D-14**（右栏是池自己的视图；池头那颗「添加供应商」落池不落中栏）。
+
+**右栏现在不收 `appType`。** 它读的是新加的 `pool_all_assignments`（全部接线，逐行带
+`projected`），所以切 agent 时它一个字节都不变；每行画持有者，指派与收回都显式选 agent。
+编辑对话框说哪门方言也改了口径：由**这条的协议**决定（`anthropic → claude`、`openai_* → codex`、
+`gemini_native → gemini`），不再问"当前 agent 说不说得通"。`pool_decide` 那条查询从对话框里
+拿掉了——它现在只归中栏与指派菜单。
+
+**命令面 13 → 14**，多出来的就是那一条只读命令。它顺带带回了两个 dao 函数（我先停了子代理、
+撤了它写到一半的东西，后来想清楚"19 次读不如一次读"又捡回一半——`pool_decide_many` 没要）。
+**撤掉又捡回来的东西要写下来**，否则下一个人会以为它从来没存在过。
+
+**四次真红都是这一批自己撞出来的，一条条写在这里：**
+
+1. **我把注释写进了 JSX 子节点。** `App.tsx` 里我写了 `// 右栏是…` 然后 `<PoolRail />`——JSX
+   子节点里的 `//` 不是注释，是**文本**，prettier 把它排成三行，照原样会画到界面上。
+   守卫 `tests/config/localeParity.test.ts` 的 `has no CJK text in JSX` 当场红了。这条守卫存在的
+   理由就是它；这次是我第一次被它抓到。
+2. **新集成用例漏了 `#[serial]`。** 同文件其余用例都靠 `isolated_home()` 串行，漏了它就并发改
+   HOME，于是**别人的刹车断言**（"HOME 隔离没生效——再往下跑就会写真实用户目录"）红了。
+   那条红不是别人的 bug，是我的用例把它撞出来的；补上 `#[serial]` 即绿。
+3. **步骤机的退路在 Radix 的 portal 下早判了一拍。** `DialogContent` 是 portal 出去的，比父组件
+   的 effect 晚一拍挂载，所以 `open` 翻真的那一拍选择器还没登记、退路就把步骤推到了第 2 步——
+   "先选厂商"直接没了。判据从"表单该挂"改成"**host 真的挂上了**"（`host !== null`）；
+   上游那台外壳没有这层 portal，所以它只看计数就够了。
+4. **"点不动的那一家"断言写错了判据。** Radix 的菜单项点不动时给的是 `aria-disabled` +
+   `data-disabled`，不是 `disabled` 属性；`toBeDisabled()` 只认后者。改断言，不改组件。
+
+**数字**：`cargo test --lib downstream` **128 passed / 0 failed**（+1）；`cargo clippy --lib` ·
+`cargo fmt --all -- --check` 无警告；`tsc --noEmit` · `prettier --check` · `knip` 干净；前端
+`tests/components/pool` **5 文件 62 条**、`components + hooks + utils` **275 文件 3328 条**、
+`config + lib + integration + …` **95 文件 1857 条**全绿。守卫仍是 **8/8**（这批一格没花）。
+本地提交，**未推**（A-10）。
+
+**English:** D-13 (create = pick a vendor template first, then fill the form; the template identity
+is written once at creation and `update_entry` does not even read it) and D-14 (the rail is the pool's
+own view: it takes no `appType`, reads the new `pool_all_assignments` command, and both assign and
+unassign pick an agent explicitly; the rail's add button now opens the pool dialog, so an entry lands
+in the pool instead of a private provider row in the centre column). The centre column is unchanged -
+it was always an agent's view, so its count strip stays per-agent. Command surface 13 to 14. Four real
+reds, all self-inflicted and all worth keeping: a `//` comment inside JSX children is *text* (the
+`has no CJK text in JSX` guard caught it before it shipped); a new integration test without `#[serial]`
+tripped another test's "HOME isolation did not take" brake; the two-step fallback fired one commit too
+early because Radix portals the dialog content (fixed by waiting for the step host to mount); and a
+wrong assumption that Radix menu items use the `disabled` attribute. One thing was reverted and then
+half-resurrected - a stopped subagent's `pool_decide_many` stayed out, its `all_assignments` came back
+as the reason for command 14 - and that is written down so nobody later assumes it never existed.
 
 ---
 

@@ -1,7 +1,11 @@
 import { expect, it } from "vitest";
 import type { PoolAssignment, PoolEntry } from "@/types/pool";
 
-import { deriveRailView, driftedPoolIds } from "@/components/pool/poolState";
+import {
+  derivePoolView,
+  deriveRailView,
+  driftedPoolIds,
+} from "@/components/pool/poolState";
 
 /**
  * 四态与计数条的算法本身（DEV-PLAN §4.6）。纯函数，所以这里不用渲染。
@@ -135,4 +139,98 @@ it("池里已经没有的条目不进 missingIds（它也不进分子）", () =>
   expect(view.missingIds.size).toBe(0);
   // 池里没有的那条不进分子（既有纪律，见上面"分子不数池里已经没有的条目"）
   expect(view.counts).toEqual({ pooled: 1, assigned: 0, notAssigned: 1 });
+});
+
+/**
+ * 池自己的那一份（D-14）。与上面那组的关键差别：这里**没有"当前 agent"**——
+ * 分子分母都是"条目 × 所有 agent"，所以切 agent 时它一个字节都不变。
+ */
+describe("derivePoolView（池自己的视图）", () => {
+  it("空池 → empty", () => {
+    expect(derivePoolView({ entries: [], assignments: [] }).state).toBe(
+      "empty",
+    );
+  });
+
+  it("有条目、没有任何 agent 持有 → idle，补集就是全部", () => {
+    const view = derivePoolView({
+      entries: [entry("a"), entry("b")],
+      assignments: [],
+    });
+    expect(view.state).toBe("idle");
+    expect(view.counts).toEqual({ pooled: 2, held: 0, unheld: 2 });
+    expect(view.holders.size).toBe(0);
+  });
+
+  it("一条被两家持有、另一条没人拿 → held，持有者逐条给", () => {
+    const view = derivePoolView({
+      entries: [entry("a"), entry("b")],
+      assignments: [assign("a", true, "claude"), assign("a", true, "codex")],
+    });
+    expect(view.state).toBe("held");
+    expect(view.counts).toEqual({ pooled: 2, held: 1, unheld: 1 });
+    expect(view.holders.get("a")?.map((holder) => holder.appId)).toEqual([
+      "claude",
+      "codex",
+    ]);
+    expect(view.holders.has("b")).toBe(false);
+  });
+
+  it("停用的持有者仍在名单里（界面划掉），但不算「被持有」", () => {
+    const view = derivePoolView({
+      entries: [entry("a")],
+      assignments: [assign("a", false, "claude")],
+    });
+    expect(view.counts.held).toBe(0);
+    expect(view.state).toBe("idle");
+    expect(view.holders.get("a")?.[0]).toMatchObject({
+      appId: "claude",
+      enabled: false,
+    });
+  });
+
+  it("某家的副本被上游删了 → attention，且只点名那一家", () => {
+    const view = derivePoolView({
+      entries: [entry("a")],
+      assignments: [
+        { ...assign("a", true, "claude"), projected: false },
+        { ...assign("a", true, "codex"), projected: true },
+      ],
+    });
+    expect(view.state).toBe("attention");
+    expect(view.missing.get("a")).toEqual(["claude"]);
+    expect(view.holders.get("a")?.map((holder) => holder.projected)).toEqual([
+      false,
+      true,
+    ]);
+  });
+
+  it("后端没报 projected（undefined）不当成缺失", () => {
+    const view = derivePoolView({
+      entries: [entry("a")],
+      assignments: [assign("a")],
+    });
+    expect(view.state).toBe("held");
+    expect(view.missing.size).toBe(0);
+  });
+
+  it("池里已经没有的条目，它的接线不进任何计数", () => {
+    const view = derivePoolView({
+      entries: [entry("a")],
+      assignments: [assign("gone"), { ...assign("gone"), projected: false }],
+    });
+    expect(view.counts).toEqual({ pooled: 1, held: 0, unheld: 1 });
+    expect(view.holders.size).toBe(0);
+    expect(view.missing.size).toBe(0);
+  });
+
+  it("漂移压过好消息：刚被跳过的那条不能被「有持有者」盖住", () => {
+    const view = derivePoolView({
+      entries: [entry("a")],
+      assignments: [assign("a")],
+      driftedIds: ["a"],
+    });
+    expect(view.state).toBe("attention");
+    expect([...view.driftedIds]).toEqual(["a"]);
+  });
 });

@@ -21,12 +21,10 @@
  * 2. **装不下的字段要说出来**。上游表单能编辑成本倍率、自定义 User-Agent、`meta`…
  *    池条目只有 `baseUrl` / `apiKey` / `wire` / `model` 这一份最小事实。解码时
  *    codec 已经把这些算成 `lost[]`，我们把它原样列出来，**不静默丢**。
- * 3. **表单说哪个 agent 的方言是问出来的，不是猜的**（见下面 `dialectApp`）。
- *    今天只有 3/19 家有方言，所以大多数窗口里这支笔打开的是"老家人"的表单，界面上
- *    方那句话就是为这个准备的。不退的后果不是崩（这一点我先前写错过，DEV-PLAN §13.23
- *    认账）：19 家各有各的表单分支，`ProviderForm` 那句 throw 只是 claude-desktop 的
- *    不可达守卫。不退的后果是**空表 + 假话**——没方言 = `pool_translate` 直接拒，
- *    表单里那些字段名说的又是另一个 agent 的话。
+ * 3. **表单说哪门方言由这条的协议决定**（D-14）。今天只有 3/19 家有方言（claude /
+ *    codex / gemini），所以 `anthropic` 的条目用 claude 的表单、`openai_*` 用 codex 的、
+ *    `gemini_native` 用 gemini 的，界面上那句话把这件事说出来。这扇门**不收**"当前
+ *    agent"：池与 agent 无关，切 agent 时它不许换脸。
  *
  * 还有一条**决定**记在这里（DEV-PLAN §11 D-12，人是这么定的）：**编辑态不给厂商模板选择器**。
  *
@@ -74,7 +72,6 @@ import {
 import {
   useCreatePoolEntry,
   useDecodePoolDraft,
-  usePoolDecide,
   usePoolDraft,
   useUpdatePoolEntry,
 } from "@/lib/query/pool";
@@ -157,10 +154,19 @@ function usePresetStepShell(
   // `formMounted` 还没到时不判：否则把"表单还没挂"误当成"没有选择器"，等真挂上来
   // 步骤已经跳过去了。子组件的 effect 先于父组件跑，所以挂载当拍就能数对。
   useEffect(() => {
-    if (open && formMounted && step === "pick" && selectorCount.current === 0) {
+    // **`host !== null` 是"内容真的挂上来了"的判据**：Radix 的 `DialogContent` 是 portal
+    // 出去的，它比父组件的 effect 晚一拍挂载——在 `open` 翻真的那一拍，选择器还没登记，
+    // 数到的永远是 0。上游那台外壳没有这层 portal，所以它可以只看计数。
+    if (
+      open &&
+      formMounted &&
+      host !== null &&
+      step === "pick" &&
+      selectorCount.current === 0
+    ) {
       setStep("form");
     }
-  }, [open, formMounted, step]);
+  }, [open, formMounted, host, step]);
 
   const value = useMemo<PresetStepState>(
     () => ({ appId, step, setStep, host, registerSelector }),
@@ -172,12 +178,12 @@ function usePresetStepShell(
 export interface PoolEntryDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** 当前这个 agent：编辑时用它当翻译语言，新建时先试它、不行再按协议换 */
-  appType: string;
-  appName: string;
   /** `null` = 新建（FR-1：只入池、不指派） */
   poolId?: string | null;
-  /** 被编辑的那条目本身（只为了画顶部那条"模板在首次创建时确定"） */
+  /**
+   * 被编辑的那条目本身：画顶部那条"模板在首次创建时确定"（D-13），并定表单说哪门方言
+   * （D-14：对话框**不收**"当前 agent"——池与 agent 无关，切 agent 时这扇门不许换脸）。
+   */
   entry?: PoolEntry | null;
   /** 保存成功后回调（右栏据此刷新条目） */
   onSaved?: () => void;
@@ -186,8 +192,6 @@ export interface PoolEntryDialogProps {
 export function PoolEntryDialog({
   open,
   onOpenChange,
-  appType,
-  appName,
   poolId = null,
   entry = null,
   onSaved,
@@ -197,28 +201,16 @@ export function PoolEntryDialog({
   const decode = useDecodePoolDraft();
   const create = useCreatePoolEntry();
   const update = useUpdatePoolEntry();
-  const [wire, setWire] = useState<PoolWire>("anthropic");
+  // 协议是条目自己带的；编辑时从条目读，省得先用错的方言问一次再换
+  const [wire, setWire] = useState<PoolWire>(entry?.wire ?? "anthropic");
+  useEffect(() => {
+    if (open) setWire(entry?.wire ?? "anthropic");
+  }, [open, entry?.wire]);
 
-  // 用哪个 agent 的方言当表单语言。**问后端，不抄表**（I-8：判定表只有一份）：
-  // 当前这个 agent 说得通这个协议就用它，说不通才退到"这个协议的老家人"。
-  //
-  // 编辑时**也要退**。理由不是"表单会崩"（我先前这么写，读宽了 `ProviderForm.tsx:453`
-  // 那句 throw——它只是 claude-desktop 落进通用表单时的不可达守卫，19 家各有各的分支），
-  // 而是：没有方言 = `pool_translate` 拒（`CAPABILITY_UNKNOWN`），表单**空着**打开，
-  // 而且字段名说的是另一个 agent 的话。空表 + 假话，比少个功能更糟。
-  const { data: decision, isError: decideFailed } = usePoolDecide(
-    appType,
-    wire,
-    open,
-  );
-  // 判定没回来之前**不挂载表单**：先用错的 agent 挂一次再换，`key` 一变整份重建，
-  // 用户正在打的字就没了（ProviderForm 拿 initialData 当 useEffect 依赖，见下面）。
-  const dialectReady = decision !== undefined || decideFailed;
-  const dialectApp = decision?.canAssign
-    ? appType
-    : (DIALECT_FOR_WIRE[wire] ?? "claude");
-  // 退到了别人的方言 = 表单上那些字段是"另一个 agent 的说法"，得说出来
-  const fallbackDialect = dialectReady && dialectApp !== appType;
+  // 表单说哪门方言由**这条的协议**决定（D-14）。`DIALECT_FOR_WIRE` 只是"哪个 agent 能
+  // 直连说这个协议"——判定表仍在后端那一份（I-8），这里只是不再发一次 `pool_decide`：
+  // 池与 agent 无关，"当前 agent"这回事在这扇门里已经没有了。
+  const dialectApp = DIALECT_FOR_WIRE[wire] ?? "claude";
 
   const draft = usePoolDraft(dialectApp, poolId ?? null, open);
   // 编辑时协议是条目自己带的，回填一进来就对上；新建时默认 anthropic，用户可改
@@ -246,7 +238,7 @@ export function PoolEntryDialog({
   // 新建时 draft 那条查询是 `enabled: false`——它在 v5 里永远停在 pending，
   // 所以**只有编辑**才等它，否则"新增"这个入口会永远转圈（挂载即死）。
   const waitingForDraft = isEdit && draft.isPending;
-  const submitting = pending || waitingForDraft || !dialectReady;
+  const submitting = pending || waitingForDraft;
 
   const appId = dialectApp as AppId;
   // 两步外壳（D-13）：新建先选厂商模板再填表；编辑直接从第 2 步开始（模板已定）。
@@ -360,7 +352,6 @@ export function PoolEntryDialog({
           <DialogDescription>
             {isEdit
               ? t("pool.form.editHint", {
-                  app: appName,
                   defaultValue:
                     "Saved through the same form as upstream's provider editor. Saving fans out to every agent that holds this entry.",
                 })
@@ -389,23 +380,21 @@ export function PoolEntryDialog({
           </select>
         </label>
 
-        {/* 说的是另一个 agent 的方言时，这句话必须出现在表单上方——否则用户会以为
-            自己在编辑 claude-desktop 的字段，而那一格其实是 claude 的说法。 */}
-        {fallbackDialect && (
-          <p className="text-xs text-fg-3">
-            {t("pool.form.dialectNote", {
-              dialect: APP_DISPLAY_NAME[dialectApp as AppId] ?? dialectApp,
-              defaultValue: `This agent has no dialect of its own yet, so the form speaks ${APP_DISPLAY_NAME[dialectApp as AppId] ?? dialectApp}'s. Only the address, key and model go into the pool.`,
-            })}
-          </p>
-        )}
+        {/* 表单说的是哪门方言要写在表单上方：字段名是那一门的说法，不是"每一家都通用"的。
+            这一句与选中的 agent 无关（D-14），它只跟这条的协议走。 */}
+        <p className="text-xs text-fg-3" data-testid="pool-dialect-line">
+          {t("pool.form.dialectLine", {
+            dialect: APP_DISPLAY_NAME[dialectApp as AppId] ?? dialectApp,
+            wire,
+            defaultValue: `This entry speaks ${wire}, so the form uses ${APP_DISPLAY_NAME[dialectApp as AppId] ?? dialectApp}'s dialect. Only the address, key and model go into the pool.`,
+          })}
+        </p>
 
         {draft.error && (
           <p className="text-xs text-danger-text">
             {t("pool.form.dialectFailed", {
-              app: appName,
               detail: draft.error.message,
-              defaultValue: `This agent can't express the entry, so the form is empty: ${draft.error.message}`,
+              defaultValue: `This entry cannot be expressed in the form's dialect, so the form is empty: ${draft.error.message}`,
             })}
           </p>
         )}

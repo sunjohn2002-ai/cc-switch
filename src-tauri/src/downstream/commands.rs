@@ -122,6 +122,40 @@ pub(super) fn projected_flag(
     }
 }
 
+/// **全部**接线 + 每一行此刻还在不在（D-14：右栏与 agent 解耦之后的数据源）。
+///
+/// 与 [`pool_providers_for_app`] 只差"带不带 agent 过滤"——右栏现在是池自己的视图，
+/// 切 agent 时一个字节都不该变，所以它读这一份。`projected` 是**逐 agent** 的事实
+/// （`providers` 的主键是 `(id, app_type)`，同一条目在两个 agent 下是两行），所以
+/// "哪些行还在"按 agent 各取一次：最多 19 次查询，不随条目数增长。
+pub(super) fn all_assignment_views(
+    conn: &rusqlite::Connection,
+) -> Result<Vec<AssignmentView>, crate::error::AppError> {
+    let rows = dao::all_assignments(conn)?;
+    let mut alive: std::collections::HashMap<String, std::collections::HashSet<String>> =
+        std::collections::HashMap::new();
+    let mut out = Vec::with_capacity(rows.len());
+    for assignment in rows {
+        let app_id = assignment.app_id.clone();
+        if !alive.contains_key(&app_id) {
+            let ids = dao::projected_ids_for_app(conn, &app_id)?;
+            alive.insert(app_id.clone(), ids.into_iter().collect());
+        }
+        let set = &alive[&app_id];
+        out.push(projected_flag(assignment, set));
+    }
+    Ok(out)
+}
+
+/// 全部接线（含 `enabled = 0` 的、以及 `projected = false` 的）。右栏画"持有者"用。
+#[tauri::command]
+pub async fn pool_all_assignments(
+    state: State<'_, AppState>,
+) -> Result<Vec<AssignmentView>, String> {
+    let conn = ready(&state)?;
+    all_assignment_views(&conn).map_err(err_text)
+}
+
 /// 新建条目：**只入池，不指派**（FR-1）。指派是另一只手的事（[`pool_assign]`）。
 #[tauri::command]
 pub async fn pool_create_entry(
@@ -611,6 +645,7 @@ mod tests {
         let body = production_src();
         for name in [
             "pub async fn pool_list_entries",
+            "pub async fn pool_all_assignments",
             "pub async fn pool_entry_holders",
             "pub async fn pool_providers_for_app",
             "pub async fn pool_create_entry",

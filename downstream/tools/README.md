@@ -15,6 +15,9 @@ jsdom 里的 21 条组件测试证不了像素，也证不出一句中文文案�
 
 **D-14 之后又补了两张**（同一天晚些时候，跑的是 D-13 / D-14 落地后的那一版）：`d14-rail-same-on-another-agent.png` = 选中 Codex 时右栏与选中 Claude Code 时**一模一样**（同一行、同一个持有者徽标、同一句计数），而中栏换了 agent 自己的列表；`d14-assign-menu-with-reasons.png` = 「指派给…」菜单里点不动的那几家**带着理由留着**（"这个 agent 的能力还没登记" / "本地路由器转不了这一对协议"），已经持有的 Claude Code 不在候选里。
 
+
+**D-15 之后又补了一张**：`d15-original-edit-page.png` = 池条目那一行的笔现在开的是**原版整页**（标题「编辑 DeepSeek · Claude Code」、返回键、取消 / 保存），预填的是 `pool_translate` 回填的那份（名称 / 官网 / Key / 请求地址 / 高级选项），而提交换成我们的解码入池。添加页同理开原版整页，区别只在提交；真机上已经用它在 dev 库里建出一条只进池、不落中栏的条目（`provider_pool` 多一行、`providers` 没有多一行）。
+
 Windows 专用（PowerShell + UI Automation），不参与 CI，也不进构建产物。
 
 

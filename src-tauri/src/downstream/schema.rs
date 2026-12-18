@@ -15,7 +15,7 @@ use rusqlite::{params, Connection};
 use crate::error::AppError;
 
 /// 自有 schema 的版本。改表结构时递增，并在 [`ensure`] 里补对应的幂等迁移步骤。
-pub const DOWNSTREAM_SCHEMA_VERSION: i32 = 2;
+pub const DOWNSTREAM_SCHEMA_VERSION: i32 = 3;
 
 /// 版本记录键。与上游 `settings` 共用一表，键名带 `downstream_` 前缀避免撞名。
 pub const VERSION_KEY: &str = "downstream_schema_version";
@@ -58,13 +58,25 @@ CREATE TABLE IF NOT EXISTS provider_assignment (
 );
 
 CREATE INDEX IF NOT EXISTS idx_assign_app ON provider_assignment(app_id, enabled);
+
+CREATE TABLE IF NOT EXISTS provider_pool_source (
+  source_key   TEXT PRIMARY KEY,
+  pool_id      TEXT NOT NULL,
+  collected_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_pool_source_map ON provider_pool_source(pool_id);
 "#;
 
 /// 建表并记录版本。**必须在 `Database::init()` 之后调用**：版本要写进上游的
 /// `settings` 表，该表由上游 schema 创建。
 ///
 /// 幂等：`CREATE TABLE IF NOT EXISTS` + 补列 + UPSERT 版本键，重复调用无副作用。
-/// 只碰上面两张表与 `settings` 里我们自己的那一行，不读不写 `providers`。
+/// 只碰上面三张自有表与 `settings` 里我们自己的那一行，不读不写 `providers`。
+///
+/// v2 → v3 加的是 `provider_pool_source`（D-23）：一条池条目可以被多个 agent 的源行
+/// 收拢而来（去重并集），同一份身份的后续源行记在这里，而不是撞 `provider_pool.source_key`
+/// 的唯一索引。它是一条纯新增表，`CREATE TABLE IF NOT EXISTS` 对 v1/v2 老库同样幂等。
 pub fn ensure(conn: &Connection) -> Result<(), AppError> {
     conn.execute_batch(DDL)
         .map_err(|e| AppError::Config(format!("provider pool schema failed: {e}")))?;
@@ -166,7 +178,7 @@ mod tests {
     }
 
     #[test]
-    fn ensure_creates_two_tables_and_one_index() {
+    fn ensure_creates_three_tables_and_their_indexes() {
         let conn = conn_with_upstream_settings();
         ensure(&conn).expect("first ensure");
 
@@ -181,18 +193,21 @@ mod tests {
             tables,
             vec![
                 "provider_assignment".to_string(),
-                "provider_pool".to_string()
+                "provider_pool".to_string(),
+                "provider_pool_source".to_string()
             ]
         );
 
-        let idx: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_assign_app'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(idx, 1);
+        for index in ["idx_assign_app", "idx_pool_source_map"] {
+            let idx: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name=?1",
+                    params![index],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(idx, 1, "缺索引 {index}");
+        }
     }
 
     /// 幂等是 I-2 的一部分：第二次启动、以及每次同步上游后重跑，都必须无事发生。

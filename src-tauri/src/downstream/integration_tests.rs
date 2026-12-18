@@ -457,7 +457,135 @@ fn projected_for(db: &Database, app_id: &str, pool_id: &str) -> Option<bool> {
         .expect("assignments")
         .into_iter()
         .find(|assignment| assignment.pool_id == pool_id)
-        .map(|assignment| crate::downstream::commands::projected_flag(assignment, &alive).projected)
+        .map(|assignment| {
+            crate::downstream::commands::projected_flag(assignment, &alive, false).projected
+        })
+}
+
+/// **判定拒掉的指派，接线也不写**（§13.1："被拒的组合在任何写入发生之前就被拒"）。
+///
+/// 这是真机跑出来的洞：早先的指派先写接线、再投影，投影被判定拒掉之后接线还留着，
+/// 于是界面画的是"这一份被删掉了 · 重新投影"——而"重新投影"会再撞一次同样的墙。
+/// 现在被拒的组合**一个字节都不写**：库里既没有接线，也没有那一行。
+#[test]
+#[serial]
+fn a_refused_assignment_writes_no_wiring_at_all() {
+    let _home = isolated_home();
+    let (db, state) = test_state();
+
+    // gemini 原生说的是 gemini_native，路由器也转不动 anthropic → 判定表拒
+    let entry = create(
+        &db,
+        input("pool-refused", "Vendor", OLD_URL, Wire::Anthropic),
+    );
+
+    let outcome = service::assign(&state, &entry.id, "gemini").expect("assign returns an outcome");
+    assert_eq!(outcome.state, service::ApplyState::Blocked);
+    assert_eq!(outcome.reason, Some("ROUTER_CANNOT_CONVERT"));
+
+    let conn = conn_of(&db);
+    let wired: Vec<String> = dao::assignments_for_app(&conn, "gemini")
+        .expect("assignments")
+        .into_iter()
+        .map(|a| a.pool_id)
+        .collect();
+    assert!(wired.is_empty(), "被拒的指派不该留下接线：{wired:?}");
+}
+
+/// **路由投影写出的那一行，就是中栏里那张卡**（T-25b）。
+///
+/// codex 原生说的是 openai_responses，这条是 anthropic → 判定为 Routed。以前这一格
+/// 什么都不写（"路由投影尚未实现"），于是指派完中栏里什么都没有；现在它写出一行
+/// 描述**真上游**的卡，带协议标记，让上游那条路（本地路由）去改写协议。
+#[test]
+#[serial]
+fn a_routed_assignment_writes_the_row_the_centre_column_shows() {
+    let _home = isolated_home();
+    let (db, state) = test_state();
+
+    let entry = create(
+        &db,
+        input("pool-routed", "Vendor", OLD_URL, Wire::Anthropic),
+    );
+
+    let outcome = service::assign(&state, &entry.id, "codex").expect("assign returns an outcome");
+    assert_eq!(outcome.state, service::ApplyState::NeedsRouter);
+    assert_eq!(outcome.reason, Some("PROTOCOL_VIA_ROUTER"));
+
+    {
+        let conn = conn_of(&db);
+        let projected = dao::projected_ids_for_app(&conn, "codex").expect("projected ids");
+        assert_eq!(
+            projected,
+            vec![entry.id.clone()],
+            "路由投影的那一行要真的落在 providers 表里——中栏读的就是那张表"
+        );
+    }
+
+    // read_provider 返回 Option<Result<Provider, Unreadable>>：读不出来的行
+    // 在我们这里等同于"没有可用行"。（它自己要拿连接，所以上面那把锁必须先放开。）
+    let row = db
+        .read_provider(&AppType::Codex, &entry.id)
+        .ok()
+        .flatten()
+        .and_then(|r| r.ok())
+        .expect("codex row exists");
+    assert_eq!(
+        row.meta.as_ref().and_then(|m| m.api_format.as_deref()),
+        Some("anthropic"),
+        "标记就是上游协议串：上游靠它决定路由怎么改写协议"
+    );
+    let written = serde_json::to_string(&row.settings_config).unwrap();
+    assert!(
+        !written.contains("127.0.0.1"),
+        "行里不该有路由器地址：路由器地址是设备本地状态，不进这一行"
+    );
+}
+
+/// **"行不在"分两种，界面说的话不一样**（T-70 的误诊）。
+///
+/// - 投影出来过、后来那一行没了 → `ever_projected = true` → 界面说"被删掉了 · 重新投影"。
+/// - 一次都没投影出来过 → `ever_projected = false` → 说"被删掉了"是撒谎。
+#[test]
+#[serial]
+fn a_wiring_that_was_never_projected_is_not_reported_as_deleted() {
+    let _home = isolated_home();
+    let (db, _state) = test_state();
+
+    let entry = create(&db, input("pool-never", "Vendor", OLD_URL, Wire::Anthropic));
+    // 只写接线，不投影：投影被拒之后接线还留着的那个形状
+    assign(&db, &entry.id, "claude");
+
+    {
+        let conn = conn_of(&db);
+        let views = crate::downstream::commands::all_assignment_views(&conn).expect("views");
+        let view = views
+            .iter()
+            .find(|v| v.assignment.pool_id == entry.id)
+            .expect("the wiring is there");
+        assert!(!view.projected, "那一行确实不在");
+        assert!(
+            !view.ever_projected,
+            "从来没投影过（接线行上没有指纹）——不能报成'被删掉了'"
+        );
+    }
+
+    // 投影过一次再删掉那一行：这次才是"被删掉了"
+    {
+        let conn = conn_of(&db);
+        dao::set_projected_hash(&conn, &entry.id, "claude", "sha256:fake").expect("hash");
+    }
+    let conn = conn_of(&db);
+    let views = crate::downstream::commands::all_assignment_views(&conn).expect("views");
+    let view = views
+        .iter()
+        .find(|v| v.assignment.pool_id == entry.id)
+        .expect("the wiring is there");
+    assert!(!view.projected, "那一行确实不在");
+    assert!(
+        view.ever_projected,
+        "投影过（接线行上有指纹）——这才叫'被删掉了'"
+    );
 }
 
 /// **没指派也要能打开编辑器**（D-11 / T-69）：新建条目只入池（FR-1），那时没有接线行，
@@ -508,10 +636,343 @@ fn translating_for_an_agent_without_a_dialect_refuses_with_a_reason_code() {
     let (db, _state) = test_state();
     let entry = create(&db, input("pool-a", "Vendor A", OLD_URL, Wire::Anthropic));
     let conn = conn_of(&db);
-    let err = crate::downstream::commands::translate_out(&conn, &AppType::Kimi, &entry.id)
-        .expect_err("kimi 的方言今天没有登记，必须拒");
+    let err = crate::downstream::commands::translate_out(&conn, &AppType::WorkBuddy, &entry.id)
+        .expect_err("workbuddy 只走 chat，anthropic 条目在这一门方言里表达不出来，必须拒");
     assert!(
-        err.starts_with("CAPABILITY_UNKNOWN:"),
+        err.starts_with("PROTOCOL_UNSUPPORTED_NO_ROUTER:"),
         "拒绝码要在最前面：{err}"
+    );
+}
+
+/// Hermes 是累加式应用：指派（投影）写进 `providers` 表的同时，立刻同步到
+/// `~/.hermes/config.yaml` 的 `custom_providers`；收回时两处一起摘掉。
+#[test]
+#[serial]
+fn hermes_assignment_reaches_and_leaves_the_live_yaml() {
+    let _home = isolated_home();
+    let (db, state) = test_state();
+    let entry = create(
+        &db,
+        input("pool-h", "Hermes Vendor", OLD_URL, Wire::Anthropic),
+    );
+
+    let outcome = service::assign(&state, &entry.id, "hermes").expect("assign hermes");
+    assert_eq!(
+        outcome.state,
+        crate::downstream::service::ApplyState::AppliedLive,
+        "累加式应用没有当前项：投影出来就是 live，拿到 {:?}",
+        outcome.state
+    );
+
+    let providers = crate::hermes_config::get_providers().expect("read hermes providers");
+    let provider = providers
+        .get("pool-h")
+        .expect("hermes 的 custom_providers 里有它");
+    assert_eq!(provider["base_url"], OLD_URL);
+    assert_eq!(provider["api_key"], FAKE_KEY);
+    assert_eq!(provider["api_mode"], "anthropic_messages");
+
+    let unassigned = service::unassign(&state, &entry.id, "hermes").expect("unassign hermes");
+    assert_eq!(
+        unassigned.state,
+        crate::downstream::service::ApplyState::AppliedLive,
+        "累加式应用收回也要把 live 同步掉，拿到 {:?}",
+        unassigned.state
+    );
+    let providers = crate::hermes_config::get_providers().expect("read hermes providers");
+    assert!(
+        providers.get("pool-h").is_none(),
+        "收回要从 live 摘掉：{providers:?}"
+    );
+    assert!(
+        db.read_provider(&AppType::Hermes, &entry.id)
+            .ok()
+            .flatten()
+            .is_none(),
+        "库里那行也一起删掉"
+    );
+}
+
+/// Pi 不走 `sync_current_to_live`（上游那条总同步跳过它）：指派后要经池自己的直写路径把行
+/// 落进 `~/.pi/agent/models.json`，收回时再摘掉（D-20）。
+#[test]
+#[serial]
+fn pi_assignment_reaches_and_leaves_the_live_models_json() {
+    let _home = isolated_home();
+    let (db, state) = test_state();
+    let entry = create(&db, input("pool-pi", "Pi Vendor", OLD_URL, Wire::Anthropic));
+
+    let outcome = service::assign(&state, &entry.id, "pi").expect("assign pi");
+    assert_eq!(
+        outcome.state,
+        crate::downstream::service::ApplyState::AppliedLive,
+        "累加式应用投影出来就是 live，拿到 {:?}",
+        outcome.state
+    );
+    let providers = crate::pi_config::read_pi_native_providers().expect("read pi providers");
+    let provider = providers.get("pool-pi").expect("pi 的 models.json 里有它");
+    assert_eq!(provider["baseUrl"], OLD_URL);
+    assert_eq!(provider["apiKey"], FAKE_KEY);
+    assert_eq!(provider["api"], "anthropic-messages");
+
+    let unassigned = service::unassign(&state, &entry.id, "pi").expect("unassign pi");
+    assert_eq!(
+        unassigned.state,
+        crate::downstream::service::ApplyState::AppliedLive
+    );
+    let providers = crate::pi_config::read_pi_native_providers().expect("read pi providers");
+    assert!(providers.get("pool-pi").is_none(), "收回要从 live 摘掉");
+    assert!(db
+        .read_provider(&AppType::Pi, &entry.id)
+        .ok()
+        .flatten()
+        .is_none());
+}
+
+/// Mcode 的行要过 `mcode_config::validate_provider`（至少一个模型），所以它验证的是
+/// "模型必填的方言也能指派"：池条目没有模型名时用协议默认名占位。
+#[test]
+#[serial]
+fn mcode_assignment_reaches_and_leaves_the_live_config() {
+    let _home = isolated_home();
+    let (db, state) = test_state();
+    let entry = create(
+        &db,
+        input("pool-mc", "Mcode Vendor", OLD_URL, Wire::Anthropic),
+    );
+
+    let outcome = service::assign(&state, &entry.id, "mcode").expect("assign mcode");
+    assert_eq!(
+        outcome.state,
+        crate::downstream::service::ApplyState::AppliedLive,
+        "拿到 {:?} / {:?}",
+        outcome.state,
+        outcome.detail
+    );
+    let providers = crate::mcode_config::get_providers().expect("read mcode providers");
+    let provider = providers.get("pool-mc").expect("mcode live 里有它");
+    assert_eq!(provider["options"]["baseURL"], OLD_URL);
+    assert_eq!(provider["api"], "anthropic-messages");
+    assert!(provider["models"]
+        .as_object()
+        .is_some_and(|m| !m.is_empty()));
+
+    let unassigned = service::unassign(&state, &entry.id, "mcode").expect("unassign mcode");
+    assert_eq!(
+        unassigned.state,
+        crate::downstream::service::ApplyState::AppliedLive
+    );
+    let providers = crate::mcode_config::get_providers().expect("read mcode providers");
+    assert!(providers.get("pool-mc").is_none(), "收回要从 live 摘掉");
+}
+
+/// 该 agent 的原生配置文件里现在有没有这家（读法走各应用自己的 `get_providers`）。
+fn live_contains(app: &AppType, id: &str) -> bool {
+    match app {
+        AppType::OpenCode => crate::opencode_config::get_providers()
+            .unwrap()
+            .contains_key(id),
+        AppType::OpenClaw => crate::openclaw_config::get_providers()
+            .unwrap()
+            .contains_key(id),
+        AppType::Hermes => crate::hermes_config::get_providers()
+            .unwrap()
+            .contains_key(id),
+        AppType::Pi => crate::pi_config::read_pi_native_providers()
+            .unwrap()
+            .contains_key(id),
+        AppType::Mcode => crate::mcode_config::get_providers()
+            .unwrap()
+            .contains_key(id),
+        AppType::Kimi => crate::kimi_config::get_providers()
+            .unwrap()
+            .contains_key(id),
+        AppType::Dsh => crate::dsh_config::get_providers().unwrap().contains_key(id),
+        AppType::Omp => crate::omp_config::get_providers().unwrap().contains_key(id),
+        AppType::Copilot => crate::copilot_config::get_providers()
+            .unwrap()
+            .contains_key(id),
+        AppType::WorkBuddy => crate::workbuddy_config::get_providers()
+            .unwrap()
+            .contains_key(id),
+        AppType::Codebuddy => crate::codebuddy_config::get_providers()
+            .unwrap()
+            .contains_key(id),
+        AppType::ZCode => crate::zcode_config::get_providers()
+            .unwrap()
+            .contains_key(id),
+        AppType::Qoder => crate::qoder_models::providers(crate::qoder_config::current_edition())
+            .unwrap()
+            .contains_key(id),
+        other => panic!("{other:?} 不是累加式应用，live_contains 不适用"),
+    }
+}
+
+/// 真实使用路径上，指派之后中栏会读一次 `ProviderService::list`——累加式应用的 list 会把
+/// 原生文件里的形状**回写** DB 行（Kimi 补 `provider`、Copilot 展开成文件条目……）；启动时
+/// 上游的 `import_*_providers_from_live` 也会把 live 读回的条目写回库（Hermes 补 `name` 与
+/// `_cc_source`）。如果回写的形状和我们投影的指纹对不上，收回就会被当成"被手改过"而留下
+/// 副本与 live 条目。这一条把 13 家累加式应用逐个走完
+/// assign → list → import_from_live → unassign。
+#[test]
+#[serial]
+fn every_additive_agent_survives_a_list_round_trip_before_unassign() {
+    use crate::downstream::service::ApplyState;
+
+    let _home = isolated_home();
+    let (db, state) = test_state();
+    let cases: &[(&str, AppType, Wire)] = &[
+        ("opencode", AppType::OpenCode, Wire::Anthropic),
+        ("openclaw", AppType::OpenClaw, Wire::Anthropic),
+        ("hermes", AppType::Hermes, Wire::Anthropic),
+        ("pi", AppType::Pi, Wire::Anthropic),
+        ("mcode", AppType::Mcode, Wire::Anthropic),
+        ("kimi", AppType::Kimi, Wire::Anthropic),
+        ("dsh", AppType::Dsh, Wire::Anthropic),
+        ("omp", AppType::Omp, Wire::Anthropic),
+        ("copilot", AppType::Copilot, Wire::Anthropic),
+        ("workbuddy", AppType::WorkBuddy, Wire::OpenAiChat),
+        ("codebuddy", AppType::Codebuddy, Wire::OpenAiChat),
+        ("zcode", AppType::ZCode, Wire::Anthropic),
+        ("qoder", AppType::Qoder, Wire::Anthropic),
+    ];
+    for (app_id, app, wire) in cases {
+        let id = format!("pool-{app_id}");
+        let entry = create(&db, input(&id, &format!("{app_id} vendor"), OLD_URL, *wire));
+        let outcome = service::assign(&state, &entry.id, app_id)
+            .unwrap_or_else(|e| panic!("{app_id} assign: {e}"));
+        assert_eq!(
+            outcome.state,
+            ApplyState::AppliedLive,
+            "{app_id} assign 没到 live：{:?} / {:?}",
+            outcome.state,
+            outcome.detail
+        );
+        assert!(live_contains(app, &id), "{app_id} 的 live 里没写进这家");
+
+        crate::services::ProviderService::list(&state, app.clone())
+            .unwrap_or_else(|e| panic!("{app_id} list: {e}"));
+        // 启动时上游还会把 live 里的原生条目导回库里（`lib.rs` 的 import_*_providers_from_live）。
+        // 它们在已有 id 上会更新 settings_config——投影的形状必须是读回的固定点，否则
+        // 指纹对不上，收回会被当成"被手改过"而留下副本与 live 条目（真机在 Hermes 上撞到过）。
+        let imported = match app {
+            AppType::OpenCode => {
+                crate::services::provider::import_opencode_providers_from_live(&state)
+            }
+            AppType::OpenClaw => {
+                crate::services::provider::import_openclaw_providers_from_live(&state)
+            }
+            AppType::Hermes => crate::services::provider::import_hermes_providers_from_live(&state),
+            AppType::Pi => crate::services::provider::import_pi_providers_from_live(&state),
+            AppType::Omp => crate::services::provider::import_omp_providers_from_live(&state),
+            AppType::ZCode => crate::services::provider::import_zcode_providers_from_live(&state),
+            _ => Ok(0),
+        };
+        imported.unwrap_or_else(|e| panic!("{app_id} import_from_live: {e}"));
+
+        if *app_id == "kimi" {
+            // 上游不变量：Kimi config.toml 里 `default_model` 所属的那家不能被摘掉。
+            // 真实用户的 Kimi 里总有另一家（官方登录或别的配置）；这里补上一家，
+            // 让收回走"先把默认交出去、再摘掉"的那条路（见 `yield_kimi_default`）。
+            crate::kimi_config::set_provider("kimi-self", kimi_provider_config("kimi-self"))
+                .expect("seed another kimi provider");
+        }
+
+        let un = service::unassign(&state, &entry.id, app_id)
+            .unwrap_or_else(|e| panic!("{app_id} unassign: {e}"));
+        assert!(
+            db.read_provider(app, &id).ok().flatten().is_none(),
+            "{app_id} 收回后库里那行还在（list 回写让指纹对不上 → 被当成手改？）"
+        );
+        assert!(
+            !live_contains(app, &id),
+            "{app_id} 收回后 live 里那家还在（{:?}）",
+            un.state
+        );
+        if *app_id == "kimi" {
+            assert_eq!(
+                crate::kimi_config::current_provider().expect("read kimi default"),
+                "kimi-self",
+                "收回后 Kimi 的默认模型要交回另一家（否则上游不让摘）"
+            );
+            assert!(live_contains(app, "kimi-self"), "接过去的那家还在");
+        }
+    }
+}
+
+/// 一份能过 `kimi_config::validate_provider` 的供应商（假 Key · RFC5737 地址）。
+fn kimi_provider_config(id: &str) -> Value {
+    let mut models = serde_json::Map::new();
+    models.insert(
+        format!("{id}/m"),
+        serde_json::json!({"model": "m", "max_context_size": 128000}),
+    );
+    serde_json::json!({
+        "provider": {"type": "anthropic", "base_url": OTHER_URL, "api_key": FAKE_KEY},
+        "models": models,
+    })
+}
+
+/// Kimi 收回的两条路（D-22）：默认模型正归池条目时——
+/// - Kimi 里还有别家：先经上游 `switch_and_commit` 把默认交过去，再摘掉池条目；
+/// - Kimi 里只剩这一家：上游没有"清空 config"的写口，如实报 `KIMI_DEFAULT_IN_USE`，
+///   库里的行与接线一个字节都不动（不留下"库里说没指派、Kimi 却还在用"的两边不一致）。
+#[test]
+#[serial]
+fn kimi_unassign_hands_the_default_over_or_reports_it_cleanly() {
+    use crate::downstream::service::{reason, ApplyState};
+
+    let _home = isolated_home();
+    let (db, state) = test_state();
+    let entry = create(
+        &db,
+        input("pool-kimi", "Kimi Vendor", OLD_URL, Wire::Anthropic),
+    );
+
+    let assigned = service::assign(&state, &entry.id, "kimi").expect("assign kimi");
+    assert_eq!(assigned.state, ApplyState::AppliedLive);
+    assert_eq!(
+        crate::kimi_config::current_provider().expect("read kimi default"),
+        entry.id,
+        "空 config 里写进第一家时上游会把它设为默认（这正是下面那条守卫的来源）"
+    );
+
+    // 只剩这一家：如实报原因，什么都不动。
+    let un = service::unassign(&state, &entry.id, "kimi").expect("unassign returns an outcome");
+    assert_eq!(un.state, ApplyState::Failed);
+    assert_eq!(un.reason, Some(reason::KIMI_DEFAULT_IN_USE));
+    assert!(live_contains(&AppType::Kimi, &entry.id), "live 里那家还在");
+    assert!(
+        db.read_provider(&AppType::Kimi, &entry.id)
+            .ok()
+            .flatten()
+            .is_some(),
+        "live 没摘掉，库里那行也不能删"
+    );
+    assert_eq!(
+        dao::assignments_for_app(&conn_of(&db), "kimi")
+            .expect("assignments")
+            .len(),
+        1,
+        "接线也要留着（两边一致）"
+    );
+
+    // 来了另一家（真实用户的官方登录）：收回把默认交过去，再把这家的行摘掉。
+    crate::kimi_config::set_provider("kimi-self", kimi_provider_config("kimi-self"))
+        .expect("seed another kimi provider");
+    let un = service::unassign(&state, &entry.id, "kimi").expect("unassign kimi");
+    assert_eq!(un.state, ApplyState::AppliedLive, "{:?}", un.detail);
+    assert!(!live_contains(&AppType::Kimi, &entry.id), "live 里摘掉了");
+    assert!(db
+        .read_provider(&AppType::Kimi, &entry.id)
+        .ok()
+        .flatten()
+        .is_none());
+    assert!(dao::assignments_for_app(&conn_of(&db), "kimi")
+        .expect("assignments")
+        .is_empty());
+    assert_eq!(
+        crate::kimi_config::current_provider().expect("read kimi default"),
+        "kimi-self"
     );
 }

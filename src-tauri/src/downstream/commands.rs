@@ -6,10 +6,14 @@
 //!
 //! ## 建表发生在哪里
 //!
-//! **不在启动路径上。** 本模块没有 `setup` 钩子、不在 `lib.rs` 的启动序列里跑任何东西：
-//! 只有当某个 pool_* 命令真的被调用时，才在命令体里 `schema::ensure`（幂等，只碰我们自己
-//! 的两张表与带命名空间的 settings 键）。读命令现在也 ensure——池没有开关、右栏一进来就
-//! 查条目，表必须先在那里，否则第一屏就是一个"no such table"。
+//! **不在启动路径上无条件建。** 只有当某个 pool_* 命令真的被调用时，才在命令体里
+//! `schema::ensure`（幂等，只碰我们自己的三张表与带命名空间的 settings 键）。读命令现在也
+//! ensure——池没有开关、右栏一进来就查条目，表必须先在那里，否则第一屏就是一个
+//! "no such table"。
+//!
+//! 唯一的启动序列调用是 D-23 的自动收拢（`inventory::auto_collect_on_startup`，由 `lib.rs`
+//! setup 在上游 live 导入之后调用）：它自己先 `schema::ensure`、只在真的有新可读行时才
+//! 备份并写池，无事可做时零写入。
 //!
 //! 唯一**不**ensure 的是 [`pool_inventory`]：它一次计数都不写，是整条路径上唯一
 //! "我们自己的表还不存在时也成立"的命令（`inventory_writes_nothing_and_only_scan_writes_the_salt`
@@ -31,7 +35,7 @@ use crate::app_config::AppType;
 use crate::store::AppState;
 
 use super::dao::{self, DeleteReport, PoolEntryInput};
-use super::inventory::{self, AdoptReport, Inventory, ScanReport};
+use super::inventory::{self, AdoptReport, CollectReport, Inventory, ScanReport};
 use super::model::{Assignment, PoolEntry, Wire};
 use super::schema;
 use super::service::{self, ApplyOutcome, FanoutReport};
@@ -78,12 +82,26 @@ pub async fn pool_entry_holders(
 /// `projected=false` 就是 T-70 那个不一致：接线还挂着，`providers` 里那行却不在了
 /// （上游的删除只管自己那张卡，不解除我们的接线）。右栏据此画"那一行被删掉了 ·
 /// 重新投影"，而不是继续画一个点得动却什么也没发生的"已指派"。
+///
+/// 但"行不在"有两种，界面说的话不一样，所以两种都要报得出来：
+///
+/// - `ever_projected=true` → 这一份**曾经**投影出来过（接线行上记着指纹），
+///   后来那一行没了：这是 T-70，界面说"被删掉了 · 重新投影"。
+/// - `ever_projected=false` → 这一份**从来没投影出来过**：被判定拒了、或者投影
+///   本身失败了。这时候说"被删掉了"是撒谎——没有东西被删过。界面该说的是
+///   "还没投影到 X"（外加理由码）。
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssignmentView {
     #[serde(flatten)]
     pub assignment: Assignment,
     pub projected: bool,
+    /// 这一份**曾经**投影出来过吗（接线行上的指纹在不在）。
+    pub ever_projected: bool,
+    /// 这一份要**经本地路由器**才生效吗（协议不匹配、但路由器转得动）。
+    ///
+    /// 判定只有一份、也只在后端做（I-8）：界面要这个事实时问后端，不自己抄一份判定表。
+    pub routed: bool,
 }
 
 /// 某个 agent 现在挂着哪些池条目（右栏中间那一列的数据源）。
@@ -101,10 +119,14 @@ pub async fn pool_providers_for_app(
                 .map_err(err_text)?
                 .into_iter()
                 .collect();
+        let mut entries = std::collections::HashMap::new();
         dao::assignments_for_app(&conn, app.spec().id)
             .map_err(err_text)?
             .into_iter()
-            .map(|assignment| projected_flag(assignment, &alive))
+            .map(|assignment| {
+                let routed = routed_for(&conn, &app, &assignment.pool_id, &mut entries);
+                projected_flag(assignment, &alive, routed)
+            })
             .collect::<Vec<_>>()
     };
     Ok(rows)
@@ -114,12 +136,38 @@ pub async fn pool_providers_for_app(
 pub(super) fn projected_flag(
     assignment: Assignment,
     alive: &std::collections::HashSet<String>,
+    routed: bool,
 ) -> AssignmentView {
     let projected = alive.contains(&assignment.pool_id);
+    // 指纹在 = 曾经投影出来过。指纹不在 = 从来没有（`model.rs` 里 Assignment 的注释
+    // 说的就是这件事："`None` = 从未投影"）。
+    let ever_projected = assignment.projected_hash.is_some();
     AssignmentView {
         assignment,
         projected,
+        ever_projected,
+        routed,
     }
+}
+
+/// 这一份要不要经本地路由器才生效：问判定表，不自己判。
+///
+/// `entries` 是这一轮里已经读过的条目缓存——同一条池条目在几个 agent 下的接线
+/// 读的是同一份条目，不该重复查库。
+fn routed_for(
+    conn: &rusqlite::Connection,
+    app: &AppType,
+    pool_id: &str,
+    entries: &mut std::collections::HashMap<String, Option<super::model::PoolEntry>>,
+) -> bool {
+    let entry = entries
+        .entry(pool_id.to_string())
+        .or_insert_with(|| dao::get_entry(conn, pool_id).ok().flatten());
+    let Some(entry) = entry.as_ref() else {
+        return false;
+    };
+    super::decide::decide_entry(super::decide::EntryKind::Shared, &app.spec(), entry.wire).outcome
+        == super::decide::Outcome::Routed
 }
 
 /// **全部**接线 + 每一行此刻还在不在（D-14：右栏与 agent 解耦之后的数据源）。
@@ -134,6 +182,8 @@ pub(super) fn all_assignment_views(
     let rows = dao::all_assignments(conn)?;
     let mut alive: std::collections::HashMap<String, std::collections::HashSet<String>> =
         std::collections::HashMap::new();
+    let mut entries: std::collections::HashMap<String, Option<super::model::PoolEntry>> =
+        std::collections::HashMap::new();
     let mut out = Vec::with_capacity(rows.len());
     for assignment in rows {
         let app_id = assignment.app_id.clone();
@@ -142,7 +192,11 @@ pub(super) fn all_assignment_views(
             alive.insert(app_id.clone(), ids.into_iter().collect());
         }
         let set = &alive[&app_id];
-        out.push(projected_flag(assignment, set));
+        let routed = match super::service::app_by_id(&app_id) {
+            Some(app) => routed_for(conn, &app, &assignment.pool_id, &mut entries),
+            None => false,
+        };
+        out.push(projected_flag(assignment, set, routed));
     }
     Ok(out)
 }
@@ -193,6 +247,8 @@ pub async fn pool_delete_entry(
 }
 
 /// 指派（FR-3）：接线 + 立刻投影成这个 agent 的一行。
+///
+/// 判定先行这件事在 [`super::service::assign`] 里（业务规则不落在命令层）。
 #[tauri::command]
 pub async fn pool_assign(
     state: State<'_, AppState>,
@@ -201,10 +257,11 @@ pub async fn pool_assign(
 ) -> Result<ApplyOutcome, String> {
     let app = AppType::from_str(&app_type).map_err(err_text)?;
     {
-        let conn = ready(&state)?;
-        dao::assign(&conn, &pool_id, app.spec().id).map_err(err_text)?;
+        // 建表（幂等）。指派碰我们自己的两张表，所以先 ready 一次——这条纪律由
+        // `every_command_touching_our_tables_goes_through_ready` 守着。
+        let _conn = ready(&state)?;
     }
-    service::apply_to_one_app(&state, &pool_id, app.spec().id).map_err(err_text)
+    service::assign(&state, &pool_id, app.spec().id).map_err(err_text)
 }
 
 /// 能不能指派：右栏画 `＋` / `🔒` 之前问一次，不要自己抄一份判定表（I-8）。
@@ -283,7 +340,9 @@ pub(super) fn translate_out(
                 .unwrap_or("CAPABILITY_UNKNOWN")
         ));
     }
-    let projected = super::project::project(&entry, &assignment, app).map_err(err_text)?;
+    let projected =
+        super::project::project(&entry, &assignment, app, super::decide::Outcome::Direct)
+            .map_err(err_text)?;
     Ok(serde_json::json!({
         "settingsConfig": projected.provider.settings_config,
         "name": entry.name,
@@ -408,6 +467,32 @@ pub async fn pool_adopt_providers(
     Ok(report)
 }
 
+/// D-23：扫一遍全部 agent 已有的 provider，自动收拢成去重并集（幂等）。
+///
+/// 与 [`pool_adopt_providers`] 一样**先备份再写**，但只在真的有没收集过的可读行时才备份；
+/// 无事可做时零写入纯读。前端每次挂载池视图时调一次，启动序列里也跑一次
+/// （[`inventory::auto_collect_on_startup`]）——"任何一次运行都检测并补充"靠这两处。
+#[tauri::command]
+pub async fn pool_auto_collect(state: State<'_, AppState>) -> Result<CollectReport, String> {
+    let pending = {
+        let conn = ready(&state)?;
+        inventory::has_pending_collection(&conn).map_err(err_text)?
+    };
+    if pending {
+        let db = state.db.clone();
+        let backup = tauri::async_runtime::spawn_blocking(move || db.backup_database_file())
+            .await
+            .map_err(|e| format!("备份任务未跑完：{e}"))?
+            .map_err(err_text)?;
+        if backup.is_none() {
+            return Err("数据库文件不存在，未做备份，自动收拢取消".to_string());
+        }
+    }
+    let conn = ready(&state)?;
+    let at = chrono::Utc::now().timestamp_millis();
+    inventory::auto_collect(&conn, at).map_err(err_text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -494,9 +579,24 @@ mod tests {
         assert_eq!(routed.reason_code, Some("PROTOCOL_VIA_ROUTER"));
         assert_eq!(routed.i18n_key, Some("pool.reason.viaRouter"));
 
-        let blocked = DecisionView::of(&AppType::Kimi.spec(), Wire::Anthropic);
-        assert!(!blocked.can_assign, "未登记的 agent 不能指派");
-        assert_eq!(blocked.reason_code, Some("CAPABILITY_UNKNOWN"));
+        let blocked = DecisionView::of(&AppType::WorkBuddy.spec(), Wire::Anthropic);
+        assert!(
+            !blocked.can_assign,
+            "只走 chat 的 agent 接不了 anthropic 上游"
+        );
+        assert_eq!(blocked.reason_code, Some("PROTOCOL_UNSUPPORTED_NO_ROUTER"));
+
+        // 能力未登记（上游明天新加的 agent）：仍然是显式拒绝，不猜。
+        let unknown = crate::app_config::AppSpec {
+            id: "hypothetical",
+            additive: true,
+            local_proxy: false,
+            route_mode: false,
+            stack: false,
+        };
+        let unregistered = DecisionView::of(&unknown, Wire::Anthropic);
+        assert!(!unregistered.can_assign);
+        assert_eq!(unregistered.reason_code, Some("CAPABILITY_UNKNOWN"));
     }
 
     // ─── pool_translate（T-72 / D-11）：编辑器复用上游表单的全部风险都在这三条 ───
@@ -597,8 +697,13 @@ mod tests {
         assignment: &super::super::model::Assignment,
         app: &crate::app_config::AppType,
     ) -> serde_json::Value {
-        let projected =
-            super::super::project::project(entry, assignment, app).expect("project for the form");
+        let projected = super::super::project::project(
+            entry,
+            assignment,
+            app,
+            super::super::decide::Outcome::Direct,
+        )
+        .expect("project for the form");
         serde_json::json!({
             "settingsConfig": projected.provider.settings_config,
             "name": entry.name,
@@ -623,18 +728,21 @@ mod tests {
         );
     }
 
-    /// 16 家没有读取器的 agent：同样拒，而且拒在 `NO_READER`——这是 D-11 里
-    /// 前端 `dialectApp` 那段退路的依据（那边不拦住的话，`ProviderForm` 会直接 throw）。
+    /// D-23 起 19 家都有读取器：拿别的家的方言（claude 的 env）喂给 kimi，拒在
+    /// 具体理由码（`NO_STATIC_KEY`）而不是 `NO_READER`——"有读取器但这一行读不出"。
     #[test]
-    fn an_agent_without_a_reader_is_refused_not_guessed() {
+    fn a_known_agent_with_the_wrong_dialect_is_refused_with_a_specific_reason() {
         use crate::app_config::AppType;
         let app = AppType::from_str("kimi").expect("kimi");
         let err = translate_in(
             &app,
             serde_json::json!({ "env": { "ANTHROPIC_BASE_URL": URL } }),
         )
-        .expect_err("没有读取器的 agent 不能解码");
-        assert!(err.starts_with("NO_READER:"), "应当拒在 NO_READER：{err}");
+        .expect_err("kimi 的读取器读不出 claude 的 env 形状");
+        assert!(
+            err.starts_with("NO_STATIC_KEY:"),
+            "应当拒在 NO_STATIC_KEY：{err}"
+        );
     }
 
     /// 池没有开关 → 每条碰我们自己两张表的命令都必须先 `ready`（建表，幂等）。
@@ -657,6 +765,7 @@ mod tests {
             "pub async fn pool_translate",
             "pub async fn pool_scan_providers",
             "pub async fn pool_adopt_providers",
+            "pub async fn pool_auto_collect",
         ] {
             let fn_body = command_body(&body, name);
             assert!(fn_body.contains("ready("), "{name} 碰我们自己的表却没建表");

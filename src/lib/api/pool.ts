@@ -18,6 +18,7 @@ import type {
   DeleteReport,
   FanoutReport,
   PoolAdoptReport,
+  PoolCollectReport,
   PoolAssignment,
   PoolDraft,
   PoolDraftRead,
@@ -126,5 +127,13 @@ export const poolApi = {
    */
   async adoptProviders(sourceKeys: string[]): Promise<PoolAdoptReport> {
     return invoke("pool_adopt_providers", { sourceKeys });
+  },
+
+  /**
+   * 自动收拢（D-23）：扫全部 agent 已有的 provider，按 (地址, 协议, Key) 去重后
+   * 补进池。幂等；没事可做时零写入。后端只在真有新行时先整库备份。
+   */
+  async autoCollect(): Promise<PoolCollectReport> {
+    return invoke("pool_auto_collect");
   },
 };

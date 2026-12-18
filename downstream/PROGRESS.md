@@ -1,6 +1,6 @@
 # 实现进度 / Progress
 
-一句话：**后端 + 数据层 + M0 守卫立住了，M1 四条出口条件凑齐了，前端"抖动"查清楚并解决了；T-25 读到底——判定层补上了，接管那一半（T-25b）故意没做。右栏画出来了，而且真在窗口里跑过一遍：五态截图入库，跑这一趟还揪出一个测试结构上永远看不见的中文文案缺陷。**今天新的一件：右栏顶上那颗「禁用 provider 池」的开关，按你的一句话拆了，池从此常驻（[DEV-PLAN §11 D-9](DEV-PLAN.md)）。
+一句话：**后端 + 数据层 + M0 守卫立住了，M1 四条出口条件凑齐了，前端"抖动"查清楚并解决了；T-25 读到底——判定层补上了，今天**接管那一半也落地了（T-25b）：协议不匹配的那一对现在真的会写出那一行，中栏里看得见那张卡。**右栏画出来了，而且真在窗口里跑过一遍：五态截图入库，跑这一趟还揪出一个测试结构上永远看不见的中文文案缺陷。今天新的一件：指派的顺序写反了——先写接线再投影，投影被拒时接线留在库里，于是右栏把"从来没建出来过"说成"被删掉了"；改成**判定先行**（不可指派的一个字节都不写），读路径多报一个 `ever_projected`，两句话各归各的（[DEV-PLAN §13.27](DEV-PLAN.md)）。**收尾这一趟**：重建并重启了 dev exe，在真窗口里点两下「重新投影」，DeepSeek / Kimi 那两张卡真的出现在中栏里（写出来的那一行指向**真上游**，行里没有路由器地址）；顺手补上状态条一处自相矛盾的计数（"有 0 条需要看一眼"配着 attention 状态）（[DEV-PLAN §13.28](DEV-PLAN.md)）。**又一个界面顺手改**：「收回」也改成一键给左栏当前选中的 agent、不弹选择列表，和「指派」对称（D-17，[DEV-PLAN §13.29](DEV-PLAN.md)）。**Hermes 也能指派了**（D-18：第四家登记进池，读写模板 + 累加式 live 同步），池行加上了供应商图标、去掉了行下的常驻文字提示（D-19，[DEV-PLAN §13.30](DEV-PLAN.md)）；**19 家左侧 agent 全部可指派 / 收回**（D-20），池行去掉持有者徽标与提示文字，改用**一个颜色**随左栏当前 agent 标出已指派 / 未指派（D-21）；真机复验顺手揪出并修掉两条收回缺陷——Hermes 等累加式应用的读回形状让指纹假漂移、Kimi 的默认模型守卫（D-22，[DEV-PLAN §13.31](DEV-PLAN.md)）。
 
 拆开关这一批单独说，因为它删掉的不是一个 `<Switch>`：一条 settings 键、两条命令（`pool_status` / `pool_set_enabled`，命令面 **14 → 12**）、那个叫 `write_gate` 的写闸门、前端两个 hook 与 `PoolStatus` 类型、五态里的 `off` 与关闭态那块说明板、四组文案——整串东西本来就是为那把闸存在的（逐行清单在 §13.21）。接手"关掉等于没部署"的是三条更硬也更具体的：**没被点的动作不写**、**只写我们自己的两张表 + 三个带命名空间的 settings 键**、**生效文件只走 I-3 那一个出口**，条条有测试。代价也记在账上，两条：① **建表时机提前了**——读命令现在也 `schema::ensure`，所以第一次打开应用，库里就会多出我们自己的两张表（写侧仍不在启动路径上、仍不自动跑任何东西）；② 少了"出了事先关掉"的现场止血阀，剩下的止血手段是换回上游版本（我们的东西全是加性的）。这一改还多花了一格受控触点：「添加供应商」上次从页头搬进池头时，页头那颗留着"池开着才让位"的恒假条件，开关一拆那条件永真不存在，上游那条集成用例就真红了——按你挑的"留在池头"改了它的点法，**NFR-1 因此 ≤6 → ≤7**（§4.1 第 8 条）。值钱的是那条流程教训：**在这个仓库里搬一颗按钮的位置等于改一条上游测试**，以后凡"把上游的东西换个地方摆"，落笔那天就要问上游有没有测试钉着那个位置。
 
@@ -41,7 +41,10 @@ await __TAURI__.core.invoke("pool_assign", {
 });
 ```
 
-界面上今天能做的就这些：建条目、指派 / 收回、看判定理由。**归并（M4）与"接到本地路由"（T-25b）没有按钮**——后端也还没有那条路，不给一个点了没反应的按钮。
+界面上今天能做的就这些：建条目、指派 / 收回、看判定理由——**指派与收回都是一键作用于左栏当前选中的
+agent**（D-16 / D-17：不弹选择列表，当前 agent 没持有时收回禁用并说明）——**外加"接入本地路由"那一颗**（T-25b）——
+要经本地路由器才生效的那一份，右栏会自己说出来，并给一颗**显式**的按钮：接管路由指针要一次点击
+（§13.12 那条纪律）。**归并（M4）仍然没有按钮**——那条路还没做，不给一个点了没反应的按钮。
 
 ## 2. 这批做了什么（对应 DEV-PLAN 的任务号）
 
@@ -58,6 +61,14 @@ await __TAURI__.core.invoke("pool_assign", {
 | `downstream/integration_tests.rs`（4 条，临时 HOME + 内存库，读磁盘）+ `project.rs` 的 81 组属性测试 | M1 出口（NFR-7 / I-2 / I-7） | 端到端证明：投影行经 `sync_current_to_live` 真能落成一个合法的 claude `settings.json`；删条目后两份生效文件字节相等 |
 | `scripts/downstream-guards.mjs` + `tests/config/downstreamGuards.test.ts` + `.github/workflows/downstream-guards.yml` | **T-02** | I-4 / I-5 / NFR-1 触点预算 / I-6 占比 / §13.8 横幅规则，判断逻辑只有一份，测试 import 的就是 CI 跑的那份 |
 | `downstream/router.rs`：路由器"这一对协议转不转"的登记表 + 第五个理由码 `ROUTER_CANNOT_CONVERT` | T-25 前半 | 不复制上游判断：测试拿上游自己的谓词（`should_convert_codex_responses_to_anthropic`、`UpstreamWire::from_claude_api_format`）复核我们登记的每一格，上游改触发条件就会红 |
+| 路由投影：Routed 的组合写出那一行，带 `meta.apiFormat = entry.wire` | **T-25b 投影那半** | 标记就是上游协议串本身（§13.12 的登记表原话）；那一行描述**真上游**，路由器地址是设备本地状态、不进这一行，所以中栏里就是一张普通的卡 |
+| 指派**判定先行**：不可指派的组合一个字节都不写，接线也不写 | T-25b 顺带修的 | §13.1 那句"被拒的组合在任何写入发生之前就被拒"是这个顺序的唯一依据；之前先写接线再投影，库里会留下"已指派却没有副本"的假状态 |
+| 读路径多报 `ever_projected`：投影过又没了 = "被删掉了"，一次都没成功过 = "还没投影出来过" | T-70 的另一半 | 接线行上的指纹在不在就是那个事实（`model.rs` 里"`None` = 从未投影"）；说"被删掉了"要真有东西被删过 |
+| 右栏多画一行「X 的那一份要经本地路由器」+ 一颗**显式**的「接入本地路由」 | T-25b 接管那半 | 接管路由指针要一次点击（§13.12）；动作走上游那条命令（`set_proxy_takeover_for_app`），我们只调不改 |
+| 真机复验：新 exe 起来，点两下「重新投影」，中栏真多了那两张卡；顺手补上一处「有 0 条需要看一眼」 | T-25b 收尾 | §13.28：写出来的那一行 `base_url` 是**真上游**、行里没有 `127.0.0.1`；状态条计数原先忘了"从没投影过"那一桶。前端全量 5436 条全过 |
+| 「收回」也是一键给左栏当前选中的 agent，不弹选择列表 | **D-17** | §13.29：当前 agent 没持有（含接线停用）时禁用并说明；持有者徽标照旧逐家列着；删 `UnassignMenu` 与孤儿键 `row.unassignFrom`，0 触点 |
+| Hermes 登记进池：三种 wire 直连、读/写模板、累加式应用的 live 同步与收回 | **D-18** | §13.30：`native_wires("hermes")` 三种协议对应 Hermes 的 `api_mode`；`read_hermes` 认存量行；投影行带 `meta.liveConfigManaged = true`；指派立刻写 `~/.hermes/config.yaml`，收回摘掉 |
+| 池行加图标，去掉每行下方的常驻文字提示 | **D-19** | §13.30：图标走上游 `ProviderIconBox`；删「还没有 agent 持有」与「要经本地路由器 · 接入本地路由」两段及孤儿键；纠正/出错行保留 |
 | `src/components/pool/`：`poolState.ts`（五态与计数的唯一算法）+ `PoolEntryRow` + `PoolRail` + `PoolAssignedView` | **T-30 / T-35** | §4.6 的五态与"任何计数同源于一次查询"；`⊕/⊖` 动作槽位置固定、不靠 hover、判定没回来之前禁用；补集行只承载"指派"一个动作 |
 | `src/i18n/pool/`（`en.json` + `zh.json` + `index.ts`）+ `poolBundle.test.ts` | **T-34** | I-5：八份上游 locale 零 diff，文案走 `addResourceBundle`；键取裸 `i18next` 单例（§5.8）；en/zh 键树对齐由测试钉住 |
 | `src/App.tsx` 挂载右栏 + 中栏包层 | **T-31（受控触点 2）** | 右栏挂在 `renderAppPage()` 里正文那一行、**页头下面**（不是 `</main>` 之后，§13.15），设置页不挂；池开着时页头那颗「添加供应商」让位给池头那颗（点开同一个 `AddProviderDialog`）；`ProviderList.tsx` 依旧零改动 |
@@ -352,3 +363,66 @@ bypass `onSubmit` and never reach the pool; the payload has no `presetId`, so D-
 void in A (pinned by a test so nobody later assumes it works); and the claude page still reads live config.
 B is one default-off prop on `AddProviderDialog` (T-78). Guards still 8/8.
 
+**Next batch (D-20 / D-21 / D-22, 0 touches).** The human switched the left rail to Pi and found every
+"Assign" button greyed out: the registry only knew four agents, so the other fifteen were refused as
+`CAPABILITY_UNKNOWN`. All nineteen are now registered with a per-agent protocol table, a projection
+template checked against upstream's own validators, and a `write_live_direct` path that calls each
+additive app's existing write function for the eight apps the master sync skips (plus WorkBuddy). Pool rows
+now use one colour to say whether the agent selected in the left rail holds them (green = assigned, grey =
+not), and the holder chips and hint sentence are gone. Real-window testing caught two unassign bugs: Hermes
+(and Dsh / Codebuddy / ZCode) read-back shapes added or dropped fields our projection lacked, so the
+fingerprint mismatched and unassign treated the row as hand-edited and left live behind - projections are
+now exact fixed points of upstream's read-back, pinned by one test that walks all thirteen additive apps
+through assign -> list -> import_from_live -> unassign. Kimi's upstream guard refuses to remove the
+provider owning `default_model`; unassign now hands the default to another live provider first and, when
+none exists, reports `KIMI_DEFAULT_IN_USE` under the row without touching either side (upstream's public
+API cannot empty a Kimi config). Verified live on Pi, Hermes and Kimi; guards still 8/8.
+
+**Next batch (D-23, no new touches).** The human noticed MiniMax was in use on the Claude Code page but
+missing from the pool: only four agents had a codec reader, and nothing read the other agents' rows unless
+someone clicked the consolidation wizard. So all nineteen agents now have readers (each the inverse of its
+projection template, delegating to upstream extractors where they exist), and `inventory::auto_collect`
+turns every readable provider row across every agent into a deduplicated union keyed by (normalised
+address, wire, key): the first row of an identity creates a pool entry, later ones are recorded in the new
+`provider_pool_source` table (schema v3, cascaded on entry delete) and merged into it. It runs on every
+startup (after upstream's live imports) and again whenever the pool rail mounts (`pool_auto_collect`,
+command surface 15); it backs up first only when there is something new, is idempotent, and writes nothing
+otherwise. Official cards, projected `pool-` rows and unreadable rows stay out of the union; deleting an
+entry means the next run re-collects it from the agent rows that still hold it. Verified live: the dev
+startup log collected MiniMax out of the Claude Code page into the pool, and a synthetic kimi row with the
+same address/wire/key was merged into that same entry (mapping recorded, pool count unchanged); screenshot
+`d23-auto-collected-union.png`. Downstream tests 153 green, clippy/fmt/typecheck/guards clean.
+
+**Next batch (D-24).** The human hit the Kimi boundary: the pool entry assigned to Kimi Code would not unassign, and the
+red reason sentence appeared under the provider row. Root cause is upstream's Kimi config invariant - `default_model`'s
+provider cannot be removed (`kimi_config::apply_provider_unchecked`), and the dev home's `.kimi-code/config.toml` holds only
+that pool provider, so `yield_kimi_default` has nobody to hand the default to and reports `KIMI_DEFAULT_IN_USE` without
+touching anything; upstream exposes no public API to empty a Kimi config and the pool does not rewrite live files itself.
+With another Kimi provider (official login or a second assignment) unassign already hands the default over and removes the
+row. Per the human's instruction the failure reason moved off the provider row into a new `PoolOutcomeDialog`
+(`pool.alert.*` keys, Radix Dialog with alert z-index) that opens whenever an assign/unassign outcome is failed/blocked.
+Verified in the dev window (screenshot `d24-unassign-error-dialog.png`); pool frontend tests 93 green, typecheck and guards clean.
+
+**Next batch (D-25).** The human circled the "已添加 · 1 / 可添加 · 0" group headings on the MiniMax Code
+page and said they no longer mean anything. They are upstream `ProviderList`'s additive section titles, and
+upstream files are outside the touch budget, so `PoolAssignedView` hides them on its own shell for
+additive apps only (Tailwind `div:has(>h2)` selector hides just the `renderSectionTitle` boxes; search
+row, cards and empty text stay). Verified live on the MiniMax Code page (screenshot
+`d25-no-additive-headings.png`); pool frontend tests 95 green, typecheck and guards clean.
+
+**Next batch (D-26).** The human circled the orphaned "no providers added yet" box on the OpenCode page: DeepSeek
+was assigned and written to opencode.json, yet the card sat in the available group with a plus button. Root cause
+was a stale cache - OpenCode/OpenClaw/Hermes/ZCode decide "in live config" from their own live-id queries, and the
+pool's write paths only invalidated the providers list. `query/pool.ts` now also invalidates those additive live-id,
+default-model and current-state queries on assign/unassign/update/delete. Verified live: unassign then re-assign
+DeepSeek on OpenCode puts the card in added with a remove button and the empty box is gone (screenshot
+`d26-opencode-live-ids-refreshed.png`); pool frontend tests 95 green, typecheck and guards clean.
+
+**Next batch (D-27).** On the Pi page the human circled the large empty band above the cards and asked for the
+middle column to follow the pool rail's provider order. The band was the leftover `min-h-8` header row from
+D-25 plus padding; `PoolAssignedView` now hides that row when it has no input (search still works when open).
+The order mismatch came from upstream `ProviderList` sorting by `sortIndex -> createdAt -> name` while the
+rail follows `pool_list_entries`; a new `usePoolOrderedProviders` hook in `App.tsx` reorders the map and gives
+each row a temporary `sortIndex` in pool order (pool rows first, local rows after). Verified on the Pi page
+(DeepSeek above Demo Vendor, matching the rail; screenshot `d27-middle-order-spacing.png`); pool frontend tests
+96 green, typecheck and guards clean.

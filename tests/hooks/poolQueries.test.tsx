@@ -16,14 +16,19 @@ const apiMocks = vi.hoisted(() => ({
   inventory: vi.fn(),
   scanProviders: vi.fn(),
   adoptProviders: vi.fn(),
+  autoCollect: vi.fn(),
+  allAssignments: vi.fn(),
+  translate: vi.fn(),
 }));
 
 vi.mock("@/lib/api/pool", () => ({ poolApi: apiMocks }));
 
+import { usePoolOrderedProviders } from "@/components/pool/usePoolOrderedProviders";
 import {
   useAssignPoolEntry,
   useCreatePoolEntry,
   useDeletePoolEntry,
+  usePoolAutoCollect,
   usePoolDecide,
   useAdoptPoolProviders,
   usePoolEntries,
@@ -108,6 +113,40 @@ describe("池查询怎么发出去", () => {
       "claude",
       "codex",
     ]);
+  });
+});
+
+describe("usePoolOrderedProviders（D-27）", () => {
+  beforeEach(() => {
+    Object.values(apiMocks).forEach((fn) => fn.mockReset());
+  });
+
+  it("池投影行按池条目的顺序排在最前，本地行保持相对顺序跟在后面", async () => {
+    apiMocks.listEntries.mockResolvedValue([
+      { id: "pool-deepseek", name: "DeepSeek" },
+      { id: "pool-demo", name: "Demo Vendor" },
+    ]);
+    const input = {
+      "pool-demo": { id: "pool-demo", name: "Demo Vendor" },
+      local: { id: "local", name: "Local" },
+      "pool-deepseek": { id: "pool-deepseek", name: "DeepSeek" },
+    };
+    const { wrapper } = setup();
+    const { result } = renderHook(() => usePoolOrderedProviders(input), {
+      wrapper,
+    });
+    await waitFor(() =>
+      expect(Object.keys(result.current)).toEqual([
+        "pool-deepseek",
+        "pool-demo",
+        "local",
+      ]),
+    );
+    // ProviderList 还会按 sortIndex 再排一遍，所以临时索引必须按同一个顺序给
+    const sorted = result.current as Record<string, { sortIndex?: number }>;
+    expect(sorted["pool-deepseek"].sortIndex).toBe(0);
+    expect(sorted["pool-demo"].sortIndex).toBe(1);
+    expect(sorted.local.sortIndex).toBe(2);
   });
 });
 
@@ -199,6 +238,51 @@ describe("其余四个 hook", () => {
       expect.objectContaining({ name: "Demo" }),
     );
     await waitFor(() => expect(apiMocks.listEntries).toHaveBeenCalledTimes(2));
+  });
+
+  it("指派 / 收回也刷累加式应用的 live id 缓存（OpenCode 等靠它分「已添加」）", async () => {
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    const spy = vi.spyOn(client, "invalidateQueries");
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    apiMocks.assign.mockResolvedValue({
+      appId: "opencode",
+      state: "appliedLive",
+    });
+    const assign = renderHook(() => useAssignPoolEntry(), { wrapper });
+    await assign.result.current.mutateAsync({
+      poolId: "pool-demo",
+      appType: "opencode",
+    });
+    const keys = spy.mock.calls.map((call) => call[0]?.queryKey?.join("/"));
+    for (const expected of [
+      "opencodeLiveProviderIds",
+      "openclaw/liveProviderIds",
+      "hermes/liveProviderIds",
+      "zcode/liveProviderIds",
+      "pi/currentState",
+    ]) {
+      expect(keys).toContain(expected);
+    }
+
+    spy.mockClear();
+    apiMocks.unassign.mockResolvedValue({
+      appId: "opencode",
+      state: "appliedLive",
+    });
+    const unassign = renderHook(() => useUnassignPoolEntry(), { wrapper });
+    await unassign.result.current.mutateAsync({
+      poolId: "pool-demo",
+      appType: "opencode",
+    });
+    const unKeys = spy.mock.calls.map((call) => call[0]?.queryKey?.join("/"));
+    expect(unKeys).toContain("opencodeLiveProviderIds");
   });
 
   it("删除把 unassignAll 原样传下去（默认不连带收回）", async () => {
@@ -310,5 +394,39 @@ describe("其余四个 hook", () => {
     expect(keys).toContain("pool/entries");
     expect(keys).toContain("pool/inventory");
     expect(keys.some((key) => key?.startsWith("pool/forApp"))).toBe(false);
+  });
+
+  it("自动收拢真补了条目才刷读数；没事可做时不发任何失效（D-23）", async () => {
+    apiMocks.autoCollect.mockResolvedValueOnce({
+      created: [{ poolId: "pool-new", sourceKey: "claude:a", name: "A" }],
+      merged: [],
+      already: [],
+      failed: [],
+    });
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    const spy = vi.spyOn(client, "invalidateQueries");
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const collected = renderHook(() => usePoolAutoCollect(), { wrapper });
+    await collected.result.current.mutateAsync();
+    const keys = spy.mock.calls.map((call) => call[0]?.queryKey?.join("/"));
+    expect(keys).toContain("pool/entries");
+    expect(keys).toContain("pool/inventory");
+
+    spy.mockClear();
+    apiMocks.autoCollect.mockResolvedValueOnce({
+      created: [],
+      merged: [],
+      already: [],
+      failed: [],
+    });
+    await collected.result.current.mutateAsync();
+    expect(spy).not.toHaveBeenCalled();
   });
 });

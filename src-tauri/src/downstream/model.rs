@@ -231,6 +231,8 @@ pub fn fallback_default_model(app_id: &str) -> &'static str {
         "claude" => "claude-sonnet-4-20250514",
         "gemini" => "gemini-2.5-pro",
         "codex" => "gpt-4o",
+        // Grok Build 自己的默认模型（上游常量 `grok_config::DEFAULT_MODEL`）。
+        "grokbuild" => crate::grok_config::DEFAULT_MODEL,
         _ => "",
     }
 }

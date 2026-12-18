@@ -61,21 +61,25 @@
     "drift": {
       "tooltip": "某个 agent 的那一份被手改过，池没有覆盖它。",
       "absorb": "把手改并进 override",
-      "discard": "丢弃本地修改",
-      "pending": "两个出口都还没做：并入手改需要一条专门的命令，而替你猜哪一边该赢不是选项。"
+      "discard": "丢弃本地修改"
     },
     "reason": {
       "OFFICIAL_NOT_POOLABLE": "官方登录卡没有可入池的 base URL 或 Key。",
       "PROTOCOL_UNSUPPORTED_NO_ROUTER": "这个 agent 没有能改写协议的本地路由器。",
       "PROTOCOL_VIA_ROUTER": "经本地路由器提供，由它转换协议。",
       "ROUTER_CANNOT_CONVERT": "本地路由器转不了这一对协议——把路由打开也不会变好。",
-      "CAPABILITY_UNKNOWN": "这个 agent 的能力还没登记。"
+      "CAPABILITY_UNKNOWN": "这个 agent 的能力还没登记。",
+      "KIMI_DEFAULT_IN_USE": "Kimi Code 正在用这条的模型，而 Kimi 配置里没有别的供应商可以接过去。先在 Kimi Code 里登录官方账号或加另一家，再收回。"
+    },
+    "alert": {
+      "title": "操作未完成",
+      "close": "知道了"
     },
     "outcome": {
       "appliedLive": "已写入并生效",
       "waitsUntilSwitch": "已保存，下次切换时生效",
       "skippedDrift": "已跳过——保留你的手改",
-      "needsRouter": "需要本地路由器",
+      "needsRouter": "已写入，但要经本地路由器",
       "blocked": "不可指派",
       "failed": "失败"
     },
@@ -99,13 +103,16 @@
       "edit": "编辑池条目",
       "missingRow": "这个 agent 那一份被删掉了",
       "reproject": "重新投影",
-      "noHolders": "还没有 agent 持有",
       "assign": "指派",
       "unassign": "收回",
-      "unassignFrom": "从…收回",
+      "unassignFromCurrent": "从 {{app}} 收回",
       "missingCopy": "{{app}} 的那份副本被删掉了",
+      "notProjectedCopy": "{{app}} 的那一份还没投影出来过",
       "assignToCurrent": "指派给 {{app}}",
-      "alreadyHeld": "{{app}} 已经持有这条了"
+      "alreadyHeld": "{{app}} 已经持有这条了",
+      "notHeld": "{{app}} 没有持有这条",
+      "assignedToCurrent": "已指派给 {{app}}",
+      "notAssignedToCurrent": "未指派给 {{app}}"
     },
     "card": {
       "unassign": "收回",

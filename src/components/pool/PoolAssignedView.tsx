@@ -19,6 +19,8 @@ import {
   usePoolEntries,
   usePoolProvidersForApp,
 } from "@/lib/query/pool";
+import { appHas } from "@/config/appSpecs";
+import { cn } from "@/lib/utils";
 import type { PoolEntry } from "@/types/pool";
 import { PoolEntryRow } from "./PoolEntryRow";
 import { deriveRailView } from "./poolState";
@@ -43,6 +45,12 @@ export function PoolAssignedView({
   const assign = useAssignPoolEntry();
   const [showComplement, setShowComplement] = useState(false);
   const label = appName ?? appType;
+  // D-25：累加式应用的原版列表在卡片上方画「已添加 · N / 可添加 · N」两条分组标题；
+  // 池接管后这两条既不算数也不好看（人明确要求去掉），但 ProviderList 是上游文件
+  // （受控触点用满，不改它）——所以在我们这层包壳上用 CSS 把分组标题藏掉：
+  // `div:has(>h2)` 只命中 `renderSectionTitle` 那一个容器（ProviderList 里只有它直接含 h2），
+  // `section > div.pt-1` 是分组标题外面那圈留白。搜索框所在那一行不动。
+  const hideAdditiveHeadings = appHas(appType, "additive");
 
   const view = useMemo(
     () =>
@@ -54,7 +62,18 @@ export function PoolAssignedView({
   );
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div
+      className={cn(
+        "flex min-h-0 flex-1 flex-col",
+        hideAdditiveHeadings &&
+          // 分组标题容器、分组标题外圈留白都藏掉；标题抬到首行那把只剩空壳的
+          // 行（`min-h-8`，里面没有输入框时）也藏掉——不然中栏上方白掉一大块（D-27）。
+          // 搜索打开时行里有 input，`:not(:has(input))` 不命中，搜索框照常出现。
+          "[&_div:has(>h2)]:hidden [&_section>div.pt-1]:hidden [&_div.min-h-8:not(:has(input))]:hidden",
+      )}
+      data-pool-assigned-view={appType}
+      data-hide-additive-headings={hideAdditiveHeadings ? "true" : "false"}
+    >
       <div
         className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-6 py-1.5 text-xs text-fg-3"
         data-pool-count-strip

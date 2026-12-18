@@ -60,6 +60,34 @@ function invalidateAgentProviders(
   });
 }
 
+/**
+ * 累加式应用的「已在 live 配置里」不看 `providers.meta`，而是各自一条查询
+ * （`ProviderList` 的 `isInConfig`）：OpenCode / OpenClaw / Hermes / ZCode 的 live id
+ * 列表、默认模型，以及 Pi / Omp 的当前状态。池的指派 / 收回 / 编辑 / 删除都会改这些
+ * live 文件，所以这些缓存也必须跟着失效——不然中栏会继续用旧答案：
+ * 已经指派并写进 live 的卡还被画成"可添加"（带 +），空的「已添加」分组还会显示
+ * "还没有添加供应商"的虚线框（D-26）。
+ */
+const ADDITIVE_LIVE_QUERY_KEYS: readonly (readonly unknown[])[] = [
+  ["opencodeLiveProviderIds"],
+  ["opencodeDefaultModel"],
+  ["openclaw", "liveProviderIds"],
+  ["openclaw", "defaultModel"],
+  ["hermes", "liveProviderIds"],
+  ["hermes", "modelConfig"],
+  ["zcode", "liveProviderIds"],
+  ["pi", "currentState"],
+  ["omp", "currentState"],
+];
+
+function invalidateAdditiveLiveIds(
+  queryClient: ReturnType<typeof useQueryClient>,
+) {
+  for (const queryKey of ADDITIVE_LIVE_QUERY_KEYS) {
+    queryClient.invalidateQueries({ queryKey });
+  }
+}
+
 /** 池的全部条目（右栏那一列）。 */
 export function usePoolEntries() {
   return useQuery({
@@ -91,6 +119,24 @@ export function usePoolAllAssignments() {
   return useQuery({
     queryKey: poolKeys.allAssignments(),
     queryFn: () => poolApi.allAssignments(),
+  });
+}
+
+/**
+ * 自动收拢（D-23）：右栏每次挂载都问一次，把别的 agent 上新增的 provider 补进池。
+ * 只有真的新建或合并了条目才刷新读数——没事可做时一次失效都不发。
+ */
+export function usePoolAutoCollect() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => poolApi.autoCollect(),
+    onSuccess: (report) => {
+      if (report.created.length || report.merged.length) {
+        queryClient.invalidateQueries({ queryKey: poolKeys.entries() });
+        queryClient.invalidateQueries({ queryKey: poolKeys.inventory() });
+        queryClient.invalidateQueries({ queryKey: poolKeys.scan() });
+      }
+    },
   });
 }
 
@@ -134,6 +180,7 @@ export function useUpdatePoolEntry() {
       queryClient.invalidateQueries({ queryKey: poolKeys.allAssignments() });
       // 一次编辑 = 一次扇出：哪些 agent 的行被改了由后端决定，按前缀全覆盖
       invalidateAgentProviders(queryClient);
+      invalidateAdditiveLiveIds(queryClient);
     },
   });
 }
@@ -153,6 +200,7 @@ export function useDeletePoolEntry() {
       queryClient.invalidateQueries({ queryKey: poolKeys.all });
       // 删除条目会先解除所有接线 = 每个持有者的投影行都要消失
       invalidateAgentProviders(queryClient);
+      invalidateAdditiveLiveIds(queryClient);
     },
   });
 }
@@ -209,6 +257,7 @@ export function useAssignPoolEntry() {
       queryClient.invalidateQueries({ queryKey: poolKeys.allAssignments() });
       // 指派会造出一张新卡片（T-71：不刷这条，中栏要切一次页才看得见）
       invalidateAgentProviders(queryClient, appType);
+      invalidateAdditiveLiveIds(queryClient);
     },
   });
 }
@@ -225,6 +274,7 @@ export function useUnassignPoolEntry() {
       queryClient.invalidateQueries({ queryKey: poolKeys.allAssignments() });
       // 收回会让那张卡消失（或被手改过而降成本地供应商）——两种都得立刻看见
       invalidateAgentProviders(queryClient, appType);
+      invalidateAdditiveLiveIds(queryClient);
     },
   });
 }

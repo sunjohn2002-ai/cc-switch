@@ -440,6 +440,13 @@ fn run_delete(
         params![pool_id],
     )
     .map_err(|e| AppError::Database(e.to_string()))?;
+    // D-23：这条条目身上还挂着"从哪些源行收拢而来"的映射（去重并集里被并进来的那些）。
+    // 映射跟着条目一起走——留着悬空映射会让下次自动收拢以为那些源行"已收过"。
+    conn.execute(
+        "DELETE FROM provider_pool_source WHERE pool_id = ?1",
+        params![pool_id],
+    )
+    .map_err(|e| AppError::Database(e.to_string()))?;
     let n = conn
         .execute("DELETE FROM provider_pool WHERE id = ?1", params![pool_id])
         .map_err(|e| AppError::Database(e.to_string()))?;
@@ -499,10 +506,8 @@ pub fn adopt_entry(conn: &Connection, input: AdoptInput) -> Result<Adopted, AppE
         preset_name: None,
     })?;
 
-    if let Some(existing) = entry_by_source_key(conn, &input.source_key)? {
-        return Ok(Adopted::Already {
-            pool_id: existing.id,
-        });
+    if let Some(pool_id) = source_mapping(conn, &input.source_key)? {
+        return Ok(Adopted::Already { pool_id });
     }
 
     let entry = PoolEntry {
@@ -521,7 +526,8 @@ pub fn adopt_entry(conn: &Connection, input: AdoptInput) -> Result<Adopted, AppE
         created_at: Some(chrono::Utc::now().timestamp_millis()),
     };
     // 并发/重放兜底：`idx_pool_source` 是唯一索引，同一 source_key 的第二条插不进来。
-    conn.execute(
+    // 撞上唯一索引（并发两路同时收拢同一源行）时重查一次，按 Already 回去而不是报错。
+    if let Err(err) = conn.execute(
         "INSERT INTO provider_pool (id, name, base_url, api_key, wire_protocol, category, icon,
                                     icon_color, notes, website_url, meta, sort_index, created_at,
                                     source_key)
@@ -536,8 +542,14 @@ pub fn adopt_entry(conn: &Connection, input: AdoptInput) -> Result<Adopted, AppE
             entry.created_at,
             input.source_key
         ],
-    )
-    .map_err(|e| AppError::Database(e.to_string()))?;
+    ) {
+        if let Some(existing) = entry_by_source_key(conn, &input.source_key)? {
+            return Ok(Adopted::Already {
+                pool_id: existing.id,
+            });
+        }
+        return Err(AppError::Database(err.to_string()));
+    }
     Ok(Adopted::Created(Box::new(entry)))
 }
 
@@ -556,6 +568,60 @@ pub fn entry_by_source_key(
     )
     .optional()
     .map_err(|e| AppError::Database(e.to_string()))
+}
+
+/// 这条源行被收拢到了哪条池条目。D-23 起有两个落点：`provider_pool.source_key`
+/// （这条池条目"自己的"第一条源行，v2 起的列）与 `provider_pool_source`（同一身份去重
+/// 并进来的其余源行）。两处都查，调用方不用知道是哪一种。
+pub fn source_mapping(conn: &Connection, source_key: &str) -> Result<Option<String>, AppError> {
+    if let Some(entry) = entry_by_source_key(conn, source_key)? {
+        return Ok(Some(entry.id));
+    }
+    conn.query_row(
+        "SELECT pool_id FROM provider_pool_source WHERE source_key = ?1",
+        params![source_key],
+        |row| row.get::<_, String>(0),
+    )
+    .optional()
+    .map_err(|e| AppError::Database(e.to_string()))
+}
+
+/// 记下"这条源行与 `pool_id` 是同一份身份，已并进池里"。幂等（同 source_key 重放不改）。
+pub fn record_source_mapping(
+    conn: &Connection,
+    source_key: &str,
+    pool_id: &str,
+    at: i64,
+) -> Result<(), AppError> {
+    conn.execute(
+        "INSERT INTO provider_pool_source (source_key, pool_id, collected_at)
+         VALUES (?1, ?2, ?3)
+         ON CONFLICT(source_key) DO UPDATE SET pool_id = excluded.pool_id",
+        params![source_key, pool_id, at],
+    )
+    .map_err(|e| AppError::Database(e.to_string()))?;
+    Ok(())
+}
+
+/// 已经收拢过的全部源行键（两张落点的并集）。
+pub fn collected_source_keys(
+    conn: &Connection,
+) -> Result<std::collections::HashSet<String>, AppError> {
+    let mut out = std::collections::HashSet::new();
+    let mut stmt = conn
+        .prepare(
+            "SELECT source_key FROM provider_pool WHERE source_key IS NOT NULL
+             UNION
+             SELECT source_key FROM provider_pool_source",
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+    let rows = stmt
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|e| AppError::Database(e.to_string()))?;
+    for key in rows {
+        out.insert(key.map_err(|e| AppError::Database(e.to_string()))?);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

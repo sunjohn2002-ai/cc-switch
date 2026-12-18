@@ -137,6 +137,8 @@ export interface HolderRef {
   enabled: boolean;
   /** 这一份副本此刻还在不在（`undefined` = 后端没报，不当成缺失） */
   projected: boolean;
+  /** 这一份**曾经**投影出来过吗（后端看的是接线行上的指纹） */
+  everProjected: boolean;
 }
 
 export interface PoolCounts {
@@ -153,6 +155,14 @@ export interface PoolView {
   holders: Map<string, HolderRef[]>;
   /** poolId → 副本已被上游删掉的那些 agent（T-70；这是逐 agent 的事实） */
   missing: Map<string, string[]>;
+  /**
+   * poolId → **从来没投影出来过**的那些 agent。
+   *
+   * 与 `missing` 是两件事：`missing` 是"投影出来过、后来那一行没了"（说"被删掉了"），
+   * 这里的是"一次都没投影出来"（被判定拒了、或者投影失败了）——这里说"被删掉了"是
+   * 撒谎，没有东西被删过。
+   */
+  notProjected: Map<string, string[]>;
   driftedIds: Set<string>;
 }
 
@@ -171,6 +181,7 @@ export function derivePoolView(input: {
   const known = new Set(input.entries.map((entry) => entry.id));
   const holders = new Map<string, HolderRef[]>();
   const missing = new Map<string, string[]>();
+  const notProjected = new Map<string, string[]>();
   for (const assignment of input.assignments) {
     if (!known.has(assignment.poolId)) continue;
     const list = holders.get(assignment.poolId) ?? [];
@@ -178,12 +189,17 @@ export function derivePoolView(input: {
       appId: assignment.appId,
       enabled: assignment.enabled,
       projected: assignment.projected !== false,
+      everProjected: assignment.everProjected !== false,
     });
     holders.set(assignment.poolId, list);
     if (assignment.projected === false) {
-      const gone = missing.get(assignment.poolId) ?? [];
+      // 「行不在」分两种，说的话不一样：投影过又没了 = 被删了（T-70）；
+      // 从来没投影过 = 一次都没成功过，不能说"被删了"。
+      const bucket =
+        assignment.everProjected === false ? notProjected : missing;
+      const gone = bucket.get(assignment.poolId) ?? [];
       gone.push(assignment.appId);
-      missing.set(assignment.poolId, gone);
+      bucket.set(assignment.poolId, gone);
     }
   }
 
@@ -197,7 +213,8 @@ export function derivePoolView(input: {
 
   let state: PoolState;
   if (input.entries.length === 0) state = "empty";
-  else if (missing.size > 0 || driftedIds.size > 0) state = "attention";
+  else if (missing.size > 0 || notProjected.size > 0 || driftedIds.size > 0)
+    state = "attention";
   else if (held > 0) state = "held";
   else state = "idle";
 
@@ -210,6 +227,7 @@ export function derivePoolView(input: {
     },
     holders,
     missing,
+    notProjected,
     driftedIds,
   };
 }

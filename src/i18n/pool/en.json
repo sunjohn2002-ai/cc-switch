@@ -73,21 +73,25 @@
     "drift": {
       "tooltip": "A copy for one agent was edited by hand, so the pool did not overwrite it.",
       "absorb": "Absorb into override",
-      "discard": "Discard local edit",
-      "pending": "Neither exit is offered yet: absorbing needs its own command, and guessing which side wins is not an option."
+      "discard": "Discard local edit"
     },
     "reason": {
       "OFFICIAL_NOT_POOLABLE": "Official sign-in cards have no base URL or key to pool.",
       "PROTOCOL_UNSUPPORTED_NO_ROUTER": "This agent has no local router to rewrite the protocol.",
       "PROTOCOL_VIA_ROUTER": "Served through the local router, which converts the protocol.",
       "ROUTER_CANNOT_CONVERT": "The local router cannot convert this protocol pair — turning routing on will not help.",
-      "CAPABILITY_UNKNOWN": "This agent's capabilities are not registered yet."
+      "CAPABILITY_UNKNOWN": "This agent's capabilities are not registered yet.",
+      "KIMI_DEFAULT_IN_USE": "Kimi Code is using this entry's model and has no other provider to fall back to. Sign in to Kimi Code or add another provider there, then unassign."
+    },
+    "alert": {
+      "title": "Action not completed",
+      "close": "Close"
     },
     "outcome": {
       "appliedLive": "written and live",
       "waitsUntilSwitch": "saved, applies on the next switch",
       "skippedDrift": "skipped — your edit was kept",
-      "needsRouter": "needs the local router",
+      "needsRouter": "written, but served through the local router",
       "blocked": "cannot be assigned",
       "failed": "failed"
     },
@@ -111,13 +115,16 @@
       "edit": "Edit pool entry",
       "missingRow": "That agent's copy was deleted",
       "reproject": "Re-project",
-      "noHolders": "no agent holds this yet",
       "assign": "Assign",
       "unassign": "Unassign",
-      "unassignFrom": "Unassign from…",
+      "unassignFromCurrent": "Unassign from {{app}}",
       "missingCopy": "{{app}}'s copy was deleted",
+      "notProjectedCopy": "{{app}}'s copy was never projected",
       "assignToCurrent": "Assign to {{app}}",
-      "alreadyHeld": "{{app}} already holds this entry"
+      "alreadyHeld": "{{app}} already holds this entry",
+      "notHeld": "{{app}} does not hold this entry",
+      "assignedToCurrent": "Assigned to {{app}}",
+      "notAssignedToCurrent": "Not assigned to {{app}}"
     },
     "card": {
       "unassign": "Unassign",

@@ -166,6 +166,9 @@ describe("存量收拢的命令契约（§4.11 / §4.13）", () => {
       "pool_adopt_providers",
       { sourceKeys: ["claude:one", "codex:two"] },
     ]);
+
+    await poolApi.autoCollect();
+    expect(lastCall()).toEqual(["pool_auto_collect", undefined]);
   });
 
   /**

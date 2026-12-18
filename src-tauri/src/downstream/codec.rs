@@ -12,6 +12,7 @@
 //! | claude | [`ClaudeProjection::of`] | 它就是"哪些键是关键字段"的权威定义（`floor::claude_floor_env`） |
 //! | codex | [`crate::codex_config::extract_codex_api_key`] / [`extract_codex_base_url`] / [`active_provider_str`] | 上游连通性探测与 UI 恢复用的就是这三个，含"非活动 `[model_providers.*]` 一律不读"这条规矩 |
 //! | gemini | [`GeminiProjection::of`] | 同 claude，键集合由上游的 floor 决定 |
+//! | hermes | [`crate::hermes_config`] 的形状（`base_url` / `api_key` / `api_mode` / `models`） | 没有投影结构可委托：Hermes 的 `custom_providers` 条目本来就是一个字典，字段名由上游 `hermes_config.rs` 与 `useHermesFormState.ts` 定义 |
 //!
 //! 于是两件事同时成立：**我们读到的键 ⊆ 上游认作自己的键**（§4.12 要的 `owns ⊆ floor`
 //! 守卫在这里是结构性成立的，不是靠人核对清单），而且上游改了字段名会先让本模块的
@@ -112,7 +113,31 @@ pub enum Read {
 
 /// 哪些 agent 今天有读取器。**这张表是显式空白**：新加一家要在这里加一行，
 /// 于是"扩面"是一次可审的改动，而不是某个 match 分支悄悄多出来的兜底。
-pub const READABLE_APP_IDS: &[&str] = &["claude", "codex", "gemini"];
+///
+/// D-23 起 **19 家全部有读取器**：池要在每次运行时收拢所有 agent 已有的 provider，
+/// 所以每家的读取器就是它投影模板的逆（形状在 `project.rs` 与上游校验器里各自钉过）。
+/// 读不出来的行仍旧给理由码（`NO_STATIC_KEY` / `NO_ADDRESS` / …），不猜。
+pub const READABLE_APP_IDS: &[&str] = &[
+    "claude",
+    "claude-desktop",
+    "codex",
+    "gemini",
+    "grokbuild",
+    "opencode",
+    "openclaw",
+    "hermes",
+    "pi",
+    "mcode",
+    "kimi",
+    "dsh",
+    "agy",
+    "omp",
+    "copilot",
+    "workbuddy",
+    "codebuddy",
+    "zcode",
+    "qoder",
+];
 
 pub fn is_readable(app_id: &str) -> bool {
     READABLE_APP_IDS.contains(&app_id)
@@ -126,8 +151,24 @@ pub fn read(app_type: &AppType, provider: &Provider) -> Read {
     let app_id = app_type.spec().id;
     match app_id {
         "claude" => read_claude(provider),
+        "claude-desktop" => read_claude_desktop(provider),
         "codex" => read_codex(provider),
         "gemini" => read_gemini(provider),
+        "grokbuild" => read_grokbuild(provider),
+        "opencode" => read_opencode(provider),
+        "openclaw" => read_openclaw(provider),
+        "hermes" => read_hermes(provider),
+        "pi" => read_pi_like(provider),
+        "mcode" => read_mcode(provider),
+        "kimi" => read_kimi(provider),
+        "dsh" => read_dsh(provider),
+        "agy" => read_agy(provider),
+        "omp" => read_pi_like(provider),
+        "copilot" => read_copilot(provider),
+        "workbuddy" => read_workbuddy(provider),
+        "codebuddy" => read_codebuddy(provider),
+        "zcode" => read_zcode(provider),
+        "qoder" => read_qoder(provider),
         _ => Read::Refused(Refusal::NoReader),
     }
 }
@@ -397,6 +438,686 @@ fn read_gemini(provider: &Provider) -> Read {
     })
 }
 
+/// hermes 的形状：`{ base_url, api_key, api_mode, models }`——`hermes_config.rs` 的
+/// `custom_providers[]` 条目，也就是设置页 `useHermesFormState.ts` 写出来的那一套。
+///
+/// `api_mode` 就是 Hermes 自己的协议枚举（[hermesProviderPresets.ts:57](../../../../src/config/hermesProviderPresets.ts#L57)）：
+/// `chat_completions` / `anthropic_messages` / `codex_responses` 分别对应池的
+/// `openai_chat` / `anthropic` / `openai_responses`；`bedrock_converse` 没有静态 Key
+/// 的形状，按 `UnknownWire` 拒。缺省 `api_mode` 时按 Hermes 表单的默认值
+/// （`HERMES_DEFAULT_API_MODE`）读成 `chat_completions`。
+fn read_hermes(provider: &Provider) -> Read {
+    let config = &provider.settings_config;
+    let field = |key: &str| {
+        config
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .and_then(|text| usable(Some(text)))
+    };
+
+    let (base_url, api_key) = match (field("base_url"), field("api_key")) {
+        (Some(url), Some(key)) => (url, key),
+        (_, key) => {
+            return Read::Refused(if key.is_some() {
+                Refusal::NoAddress
+            } else {
+                Refusal::NoStaticKey
+            })
+        }
+    };
+
+    let wire = match field("api_mode").as_deref() {
+        None | Some("chat_completions") => Wire::OpenAiChat,
+        Some("anthropic_messages") => Wire::Anthropic,
+        Some("codex_responses") => Wire::OpenAiResponses,
+        Some(_) => return Read::Refused(Refusal::UnknownWire),
+    };
+
+    let model = hermes_model(config);
+    let mut lost: Vec<String> = config
+        .as_object()
+        .map(|obj| {
+            obj.keys()
+                .filter(|key| !["base_url", "api_key", "api_mode"].contains(&key.as_str()))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    lost.sort();
+
+    Read::Parsed(Draft {
+        base_url,
+        api_key,
+        wire,
+        model,
+        read_via: "hermes_config",
+        lost,
+    })
+}
+
+/// Hermes 的模型名：`models` 可以是表单写的数组（取第一个的 `id`），也可以是 YAML
+/// 读出来的字典（键就是 `id`）；再退到条目上那个单数 `model`。
+fn hermes_model(config: &serde_json::Value) -> Option<String> {
+    let from_models = match config.get("models") {
+        Some(serde_json::Value::Array(items)) => items
+            .first()
+            .and_then(|item| item.get("id"))
+            .and_then(serde_json::Value::as_str)
+            .and_then(|text| usable(Some(text))),
+        Some(serde_json::Value::Object(map)) => {
+            map.keys().next().and_then(|key| usable(Some(key.as_str())))
+        }
+        _ => None,
+    };
+    from_models.or_else(|| {
+        config
+            .get("model")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|text| usable(Some(text)))
+    })
+}
+
+// ─── D-23：其余 15 家的读取器（每家都是它投影模板的逆，形状见 project.rs）──────────
+
+/// JSON 路径取一个非空字符串（trim 后为空当没设，与上游同一条规矩）。
+fn text_at(config: &serde_json::Value, pointer: &str) -> Option<String> {
+    config
+        .pointer(pointer)
+        .and_then(serde_json::Value::as_str)
+        .and_then(|text| usable(Some(text)))
+}
+
+/// 顶层键里除 `kept` 之外的那些（按字典序）——算出来的 `lost`，不是手写清单。
+fn other_top_keys(config: &serde_json::Value, kept: &[&str]) -> Vec<String> {
+    let mut lost: Vec<String> = config
+        .as_object()
+        .map(|obj| {
+            obj.keys()
+                .filter(|key| !kept.contains(&key.as_str()))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    lost.sort();
+    lost
+}
+
+/// 子对象里除 `kept` 之外的那些键，带上前缀（如 `options.headers`）。
+fn other_nested_keys(config: &serde_json::Value, pointer: &str, kept: &[&str]) -> Vec<String> {
+    let prefix = pointer.trim_matches('/').replace('/', ".");
+    let mut lost: Vec<String> = config
+        .pointer(pointer)
+        .and_then(serde_json::Value::as_object)
+        .map(|obj| {
+            obj.keys()
+                .filter(|key| !kept.contains(&key.as_str()))
+                .map(|key| format!("{prefix}.{key}"))
+                .collect()
+        })
+        .unwrap_or_default();
+    lost.sort();
+    lost
+}
+
+/// 地址与 Key 的三种缺法要分得清：有 Key 没地址 → `NoAddress`；没 Key → `NoStaticKey`。
+fn required_pair(
+    base_url: Option<String>,
+    api_key: Option<String>,
+) -> Result<(String, String), Refusal> {
+    match (base_url, api_key) {
+        (Some(url), Some(key)) => Ok((url, key)),
+        (_, Some(_)) => Err(Refusal::NoAddress),
+        _ => Err(Refusal::NoStaticKey),
+    }
+}
+
+/// Pi / OpenClaw / Omp 共用的 `api` 字符串（`project.rs` 的 `pi_api`）读回协议。
+fn wire_from_pi_api(api: &str) -> Option<Wire> {
+    match api.trim() {
+        "anthropic-messages" => Some(Wire::Anthropic),
+        "openai-completions" => Some(Wire::OpenAiChat),
+        "openai-responses" => Some(Wire::OpenAiResponses),
+        "google-generative-ai" => Some(Wire::GeminiNative),
+        _ => None,
+    }
+}
+
+/// Mcode / DSH 的三种 `api`（没有 Gemini 那一档）。
+fn wire_from_tri_api(api: &str) -> Option<Wire> {
+    match api.trim() {
+        "anthropic-messages" => Some(Wire::Anthropic),
+        "openai-completions" => Some(Wire::OpenAiChat),
+        "openai-responses" => Some(Wire::OpenAiResponses),
+        _ => None,
+    }
+}
+
+/// models 是「键=模型 id」的字典（OpenCode / Mcode / DSH / Kimi / ZCode）时取第一个键。
+fn first_model_key(config: &serde_json::Value) -> Option<String> {
+    config
+        .get("models")
+        .and_then(serde_json::Value::as_object)
+        .and_then(|models| models.keys().next())
+        .and_then(|key| usable(Some(key.as_str())))
+}
+
+/// models 是数组（Pi / OpenClaw / Omp / Copilot / WorkBuddy）时取第一个条目的 `id`。
+fn first_model_id(config: &serde_json::Value) -> Option<String> {
+    config
+        .get("models")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|models| models.first())
+        .and_then(|model| model.get("id"))
+        .and_then(serde_json::Value::as_str)
+        .and_then(|id| usable(Some(id)))
+}
+
+/// WorkBuddy / CodeBuddy 行里存的是完整的 `/chat/completions` 地址（`project.rs` 的
+/// `chat_completions_url` 会补回后缀）；读回池时剥掉它，池条目的 `base_url` 就与
+/// 其他家一样是「基础地址」，投影回去也不会叠成两个后缀。
+fn strip_chat_completions(url: &str) -> String {
+    let trimmed = url.trim().trim_end_matches('/');
+    trimmed
+        .strip_suffix("/chat/completions")
+        .unwrap_or(trimmed)
+        .trim_end_matches('/')
+        .to_string()
+}
+
+/// Claude Desktop：`{ env: { ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN } }`（直连网关行；
+/// 官方登录卡在 inventory 先被扣掉）。
+fn read_claude_desktop(provider: &Provider) -> Read {
+    let config = &provider.settings_config;
+    let base_url = text_at(config, "/env/ANTHROPIC_BASE_URL");
+    let api_key = text_at(config, "/env/ANTHROPIC_AUTH_TOKEN");
+    let (base_url, api_key) = match required_pair(base_url, api_key) {
+        Ok(pair) => pair,
+        Err(Refusal::NoStaticKey) if text_at(config, "/env/ANTHROPIC_API_KEY").is_some() => {
+            return Read::Refused(Refusal::KeyShapeNotPortable)
+        }
+        Err(refusal) => return Read::Refused(refusal),
+    };
+    let mut lost = other_top_keys(config, &["env"]);
+    lost.extend(other_nested_keys(
+        config,
+        "/env",
+        &["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"],
+    ));
+    lost.sort();
+    Read::Parsed(Draft {
+        base_url,
+        api_key,
+        wire: Wire::Anthropic,
+        model: None,
+        read_via: "claude_desktop_env",
+        lost,
+    })
+}
+
+/// Grok Build：`{ auth: { OPENAI_API_KEY }, config: "<config.toml 文本>" }`。TOML 的解析与
+/// 地址 / 模型 / 接口类型全委托上游 `grok_config::extract_model_config`（不抄它的字段表）。
+fn read_grokbuild(provider: &Provider) -> Read {
+    let config = &provider.settings_config;
+    let Some(text) = config.get("config").and_then(serde_json::Value::as_str) else {
+        return Read::Refused(Refusal::NoStaticKey);
+    };
+    if text.parse::<toml::Value>().is_err() {
+        return Read::Refused(Refusal::BrokenDialect);
+    }
+    let Some(model_config) = crate::grok_config::extract_model_config(text) else {
+        return Read::Refused(if text_at(config, "/auth/OPENAI_API_KEY").is_some() {
+            Refusal::NoAddress
+        } else {
+            Refusal::NoStaticKey
+        });
+    };
+    let api_key =
+        match text_at(config, "/auth/OPENAI_API_KEY").or_else(|| model_config.api_key.clone()) {
+            Some(key) => key,
+            None => return Read::Refused(Refusal::NoStaticKey),
+        };
+    let base_url = match usable(Some(model_config.base_url.as_str())) {
+        Some(url) => url,
+        None => return Read::Refused(Refusal::NoAddress),
+    };
+    let wire = match model_config.api_backend.trim() {
+        "responses" => Wire::OpenAiResponses,
+        "chat_completions" | "chat-completions" | "completions" => Wire::OpenAiChat,
+        _ => return Read::Refused(Refusal::UnknownWire),
+    };
+    Read::Parsed(Draft {
+        base_url,
+        api_key,
+        wire,
+        model: usable(Some(model_config.model.as_str())),
+        read_via: "grok_config_extract",
+        lost: other_top_keys(config, &["auth", "config"]),
+    })
+}
+
+/// Antigravity：`{ env: { GOOGLE_GEMINI_BASE_URL, GEMINI_API_KEY }, gateway: { wireProtocol } }`。
+/// `wireProtocol` 缺省 = `genai`（`agy_direct::validate_gateway_options` 的规矩）。
+fn read_agy(provider: &Provider) -> Read {
+    let config = &provider.settings_config;
+    let base_url = text_at(config, "/env/GOOGLE_GEMINI_BASE_URL");
+    let api_key = text_at(config, "/env/GEMINI_API_KEY");
+    let (base_url, api_key) = match required_pair(base_url, api_key) {
+        Ok(pair) => pair,
+        Err(refusal) => return Read::Refused(refusal),
+    };
+    let wire = match config
+        .pointer("/gateway/wireProtocol")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+    {
+        None | Some("") | Some("genai") => Wire::GeminiNative,
+        Some("openai") => Wire::OpenAiChat,
+        Some(_) => return Read::Refused(Refusal::UnknownWire),
+    };
+    let mut lost = other_top_keys(config, &["env", "gateway"]);
+    lost.extend(other_nested_keys(
+        config,
+        "/env",
+        &["GOOGLE_GEMINI_BASE_URL", "GEMINI_API_KEY"],
+    ));
+    lost.sort();
+    Read::Parsed(Draft {
+        base_url,
+        api_key,
+        wire,
+        model: None,
+        read_via: "agy_env_gateway",
+        lost,
+    })
+}
+
+/// OpenCode：`{ npm, name, options:{ baseURL, apiKey }, models }`，`npm` 就是该协议的
+/// AI SDK 包名（与 `project.rs` 的 `opencode_config` 同一张表）。
+fn read_opencode(provider: &Provider) -> Read {
+    let config = &provider.settings_config;
+    let (base_url, api_key) = match required_pair(
+        text_at(config, "/options/baseURL"),
+        text_at(config, "/options/apiKey"),
+    ) {
+        Ok(pair) => pair,
+        Err(refusal) => return Read::Refused(refusal),
+    };
+    let wire = match text_at(config, "/npm").as_deref() {
+        Some("@ai-sdk/anthropic") => Wire::Anthropic,
+        Some("@ai-sdk/openai-compatible") => Wire::OpenAiChat,
+        Some("@ai-sdk/openai") => Wire::OpenAiResponses,
+        Some("@ai-sdk/google") => Wire::GeminiNative,
+        _ => return Read::Refused(Refusal::UnknownWire),
+    };
+    let mut lost = other_top_keys(config, &["npm", "name", "options", "models"]);
+    lost.extend(other_nested_keys(
+        config,
+        "/options",
+        &["baseURL", "apiKey"],
+    ));
+    lost.sort();
+    Read::Parsed(Draft {
+        base_url,
+        api_key,
+        wire,
+        model: first_model_key(config),
+        read_via: "opencode_config",
+        lost,
+    })
+}
+
+/// OpenClaw：`{ baseUrl, apiKey, api, models }`（`api` 与 Pi 同一套字符串）。
+fn read_openclaw(provider: &Provider) -> Read {
+    let config = &provider.settings_config;
+    let (base_url, api_key) =
+        match required_pair(text_at(config, "/baseUrl"), text_at(config, "/apiKey")) {
+            Ok(pair) => pair,
+            Err(refusal) => return Read::Refused(refusal),
+        };
+    let wire = match text_at(config, "/api")
+        .as_deref()
+        .and_then(wire_from_pi_api)
+    {
+        Some(wire) => wire,
+        None => return Read::Refused(Refusal::UnknownWire),
+    };
+    Read::Parsed(Draft {
+        base_url,
+        api_key,
+        wire,
+        model: first_model_id(config),
+        read_via: "openclaw_config",
+        lost: other_top_keys(config, &["baseUrl", "apiKey", "api", "models"]),
+    })
+}
+
+/// Pi / Oh My Pi：同一形状 `{ name, baseUrl, api, apiKey, models }`。
+fn read_pi_like(provider: &Provider) -> Read {
+    let config = &provider.settings_config;
+    let (base_url, api_key) =
+        match required_pair(text_at(config, "/baseUrl"), text_at(config, "/apiKey")) {
+            Ok(pair) => pair,
+            Err(refusal) => return Read::Refused(refusal),
+        };
+    let wire = match text_at(config, "/api")
+        .as_deref()
+        .and_then(wire_from_pi_api)
+    {
+        Some(wire) => wire,
+        None => return Read::Refused(Refusal::UnknownWire),
+    };
+    Read::Parsed(Draft {
+        base_url,
+        api_key,
+        wire,
+        model: first_model_id(config),
+        read_via: "pi_like_config",
+        lost: other_top_keys(config, &["name", "baseUrl", "api", "apiKey", "models"]),
+    })
+}
+
+/// Mcode：`{ name, kind, enabled, api, options:{ baseURL, apiKey }, models }`。
+fn read_mcode(provider: &Provider) -> Read {
+    let config = &provider.settings_config;
+    let (base_url, api_key) = match required_pair(
+        text_at(config, "/options/baseURL"),
+        text_at(config, "/options/apiKey"),
+    ) {
+        Ok(pair) => pair,
+        Err(refusal) => return Read::Refused(refusal),
+    };
+    let wire = match text_at(config, "/api")
+        .as_deref()
+        .and_then(wire_from_tri_api)
+    {
+        Some(wire) => wire,
+        None => return Read::Refused(Refusal::UnknownWire),
+    };
+    let mut lost = other_top_keys(
+        config,
+        &["name", "kind", "enabled", "api", "options", "models"],
+    );
+    lost.extend(other_nested_keys(
+        config,
+        "/options",
+        &["baseURL", "apiKey"],
+    ));
+    lost.sort();
+    Read::Parsed(Draft {
+        base_url,
+        api_key,
+        wire,
+        model: first_model_key(config),
+        read_via: "mcode_config",
+        lost,
+    })
+}
+
+/// Kimi Code：`{ provider:{ type, base_url, api_key }, models }`。`models` 的键是
+/// `<provider id>/<model>`，值里有 `model`（优先读它，退到键的后半段）。
+fn read_kimi(provider: &Provider) -> Read {
+    let config = &provider.settings_config;
+    let (base_url, api_key) = match required_pair(
+        text_at(config, "/provider/base_url"),
+        text_at(config, "/provider/api_key"),
+    ) {
+        Ok(pair) => pair,
+        Err(refusal) => return Read::Refused(refusal),
+    };
+    let wire = match text_at(config, "/provider/type").as_deref() {
+        Some("anthropic") => Wire::Anthropic,
+        Some("openai") => Wire::OpenAiChat,
+        Some("openai_responses" | "openai-responses") => Wire::OpenAiResponses,
+        Some("google-genai") => Wire::GeminiNative,
+        _ => return Read::Refused(Refusal::UnknownWire),
+    };
+    let model = config
+        .get("models")
+        .and_then(serde_json::Value::as_object)
+        .and_then(|models| {
+            models.iter().next().and_then(|(key, value)| {
+                value
+                    .get("model")
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(|text| usable(Some(text)))
+                    .or_else(|| {
+                        key.rsplit_once('/')
+                            .and_then(|(_, model)| usable(Some(model)))
+                    })
+            })
+        });
+    let mut lost = other_top_keys(config, &["provider", "models"]);
+    lost.extend(other_nested_keys(
+        config,
+        "/provider",
+        &["type", "base_url", "api_key"],
+    ));
+    lost.sort();
+    Read::Parsed(Draft {
+        base_url,
+        api_key,
+        wire,
+        model,
+        read_via: "kimi_config",
+        lost,
+    })
+}
+
+/// DSH：读回形状是 `{ displayName, baseURL, apiKeyEnv, options:{baseURL, apiKey}, api, models }`
+/// （见 `project.rs` 的 `dsh_config`）；上游表单存的编辑器形状也一样有 `options`。
+fn read_dsh(provider: &Provider) -> Read {
+    let config = &provider.settings_config;
+    let base_url = text_at(config, "/options/baseURL").or_else(|| text_at(config, "/baseURL"));
+    let api_key = text_at(config, "/options/apiKey");
+    let (base_url, api_key) = match required_pair(base_url, api_key) {
+        Ok(pair) => pair,
+        Err(refusal) => return Read::Refused(refusal),
+    };
+    let wire = match text_at(config, "/api")
+        .as_deref()
+        .and_then(wire_from_tri_api)
+    {
+        Some(wire) => wire,
+        None => return Read::Refused(Refusal::UnknownWire),
+    };
+    let mut lost = other_top_keys(
+        config,
+        &[
+            "name",
+            "displayName",
+            "api",
+            "baseURL",
+            "apiKeyEnv",
+            "headers",
+            "options",
+            "models",
+        ],
+    );
+    lost.extend(other_nested_keys(
+        config,
+        "/options",
+        &["baseURL", "apiKey", "headers"],
+    ));
+    lost.sort();
+    Read::Parsed(Draft {
+        base_url,
+        api_key,
+        wire,
+        model: first_model_key(config),
+        read_via: "dsh_config",
+        lost,
+    })
+}
+
+/// Copilot CLI 自带模型卡：`{ provider:{ type, wireApi?, baseUrl, apiKey }, models }`。
+/// `type` 是 `openai` / `azure` 时缺省 `wireApi` 按 `completions`（`copilot_vscode.rs:126`
+/// 的判法）；旧版环境变量形状先经上游 `convert_legacy_settings` 转一次。
+fn read_copilot(provider: &Provider) -> Read {
+    let config = &provider.settings_config;
+    let converted;
+    let card = if config
+        .get("provider")
+        .is_some_and(serde_json::Value::is_object)
+    {
+        config
+    } else if let Some(next) = crate::copilot_config::convert_legacy_settings(config) {
+        converted = next;
+        &converted
+    } else {
+        return Read::Refused(Refusal::NoStaticKey);
+    };
+    let (base_url, api_key) = match required_pair(
+        text_at(card, "/provider/baseUrl"),
+        text_at(card, "/provider/apiKey"),
+    ) {
+        Ok(pair) => pair,
+        Err(refusal) => return Read::Refused(refusal),
+    };
+    let wire = match text_at(card, "/provider/type").as_deref() {
+        Some("anthropic") => Wire::Anthropic,
+        Some("openai" | "azure") => match text_at(card, "/provider/wireApi").as_deref() {
+            Some("responses") => Wire::OpenAiResponses,
+            None | Some("completions") => Wire::OpenAiChat,
+            Some(_) => return Read::Refused(Refusal::UnknownWire),
+        },
+        _ => return Read::Refused(Refusal::UnknownWire),
+    };
+    let mut lost = other_top_keys(card, &["provider", "models"]);
+    lost.extend(other_nested_keys(
+        card,
+        "/provider",
+        &["type", "wireApi", "baseUrl", "apiKey"],
+    ));
+    lost.sort();
+    Read::Parsed(Draft {
+        base_url,
+        api_key,
+        wire,
+        model: first_model_id(card),
+        read_via: "copilot_card",
+        lost,
+    })
+}
+
+/// WorkBuddy：`{ vendor, url, apiKey, models }`（只走 OpenAI Chat）。
+fn read_workbuddy(provider: &Provider) -> Read {
+    let config = &provider.settings_config;
+    let (base_url, api_key) = match required_pair(
+        text_at(config, "/url").map(|url| strip_chat_completions(&url)),
+        text_at(config, "/apiKey"),
+    ) {
+        Ok(pair) => pair,
+        Err(refusal) => return Read::Refused(refusal),
+    };
+    Read::Parsed(Draft {
+        base_url,
+        api_key,
+        wire: Wire::OpenAiChat,
+        model: first_model_id(config),
+        read_via: "workbuddy_config",
+        lost: other_top_keys(config, &["vendor", "url", "apiKey", "models"]),
+    })
+}
+
+/// CodeBuddy：`{ id, name, vendor, url, apiKey }`（只走 OpenAI Chat）。
+fn read_codebuddy(provider: &Provider) -> Read {
+    let config = &provider.settings_config;
+    let (base_url, api_key) = match required_pair(
+        text_at(config, "/url").map(|url| strip_chat_completions(&url)),
+        text_at(config, "/apiKey"),
+    ) {
+        Ok(pair) => pair,
+        Err(refusal) => return Read::Refused(refusal),
+    };
+    Read::Parsed(Draft {
+        base_url,
+        api_key,
+        wire: Wire::OpenAiChat,
+        model: None,
+        read_via: "codebuddy_config",
+        lost: other_top_keys(config, &["id", "name", "vendor", "url", "apiKey"]),
+    })
+}
+
+/// ZCode：`{ name, kind, enabled, options:{ baseURL, apiKey }, models }`，`kind` 三种取值
+/// 对应三种协议（`project.rs` 的 `zcode_config`）。
+fn read_zcode(provider: &Provider) -> Read {
+    let config = &provider.settings_config;
+    let (base_url, api_key) = match required_pair(
+        text_at(config, "/options/baseURL"),
+        text_at(config, "/options/apiKey"),
+    ) {
+        Ok(pair) => pair,
+        Err(refusal) => return Read::Refused(refusal),
+    };
+    let wire = match text_at(config, "/kind").as_deref() {
+        Some("anthropic") => Wire::Anthropic,
+        Some("openai-compatible") => Wire::OpenAiChat,
+        Some("openai") => Wire::OpenAiResponses,
+        _ => return Read::Refused(Refusal::UnknownWire),
+    };
+    let mut lost = other_top_keys(config, &["name", "kind", "enabled", "options", "models"]);
+    lost.extend(other_nested_keys(
+        config,
+        "/options",
+        &["baseURL", "apiKey"],
+    ));
+    lost.sort();
+    Read::Parsed(Draft {
+        base_url,
+        api_key,
+        wire,
+        model: first_model_key(config),
+        read_via: "zcode_config",
+        lost,
+    })
+}
+
+/// Qoder：`{ displayName, type, protocol, authType, baseUrl, apiKey, model, models }`。
+fn read_qoder(provider: &Provider) -> Read {
+    let config = &provider.settings_config;
+    let (base_url, api_key) =
+        match required_pair(text_at(config, "/baseUrl"), text_at(config, "/apiKey")) {
+            Ok(pair) => pair,
+            Err(refusal) => return Read::Refused(refusal),
+        };
+    let wire = match text_at(config, "/protocol").as_deref() {
+        Some("anthropic") => Wire::Anthropic,
+        Some("openai") => Wire::OpenAiChat,
+        Some("openai-responses") => Wire::OpenAiResponses,
+        _ => return Read::Refused(Refusal::UnknownWire),
+    };
+    let model = text_at(config, "/model").or_else(|| {
+        config
+            .get("models")
+            .and_then(serde_json::Value::as_array)
+            .and_then(|models| models.first())
+            .and_then(|model| model.get("model"))
+            .and_then(serde_json::Value::as_str)
+            .and_then(|text| usable(Some(text)))
+    });
+    Read::Parsed(Draft {
+        base_url,
+        api_key,
+        wire,
+        model,
+        read_via: "qoder_config",
+        lost: other_top_keys(
+            config,
+            &[
+                "displayName",
+                "type",
+                "protocol",
+                "authType",
+                "baseUrl",
+                "apiKey",
+                "model",
+                "models",
+            ],
+        ),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -633,39 +1354,105 @@ mod tests {
         assert_eq!(draft.api_key, KEY);
     }
 
-    /// 十六家没有读取器的 agent 必须是显式 `NoReader`——**不许有兜底分支**。
-    /// 这条测试同时是扩面清单：READABLE_APP_IDS 每加一家，下面的断言就要跟着改。
+    /// 19 家全部有读取器——`READABLE_APP_IDS` 与 `AppType::ALL` 对得上，没有漏也没有多。
+    /// "没有读取器" 这个拒绝码仍在（新加一家、还没写读取器时用它），但今天没有一家走到它。
     #[test]
-    fn every_other_agent_is_refused_with_a_code_and_there_is_no_fallback() {
-        for id in [
-            "claude-desktop",
-            "opencode",
-            "openclaw",
-            "hermes",
-            "pi",
-            "mcode",
-            "kimi",
-            "dsh",
-            "agy",
-            "omp",
-            "copilot",
-            "workbuddy",
-            "codebuddy",
-            "grokbuild",
-            "zcode",
-            "qoder",
-        ] {
-            let provider = row(json!({
-                "env": { "ANTHROPIC_BASE_URL": URL, "ANTHROPIC_AUTH_TOKEN": KEY }
-            }));
-            assert_eq!(
-                read(&app(id), &provider),
-                Read::Refused(Refusal::NoReader),
-                "{id} 应该在扩面之前显式拒绝"
-            );
-            assert!(!is_readable(id));
+    fn every_agent_in_app_type_all_has_a_reader_and_no_reader_is_unused() {
+        let all: Vec<&str> = AppType::ALL.iter().map(|app| app.spec().id).collect();
+        assert_eq!(READABLE_APP_IDS, all.as_slice());
+        for id in READABLE_APP_IDS {
+            assert!(is_readable(id), "{id} 该有读取器");
         }
-        assert_eq!(READABLE_APP_IDS, &["claude", "codex", "gemini"]);
+        assert!(!is_readable("some-future-agent"));
+        // 认不出的 agent 显式 NoReader，不兜底
+        assert_eq!(
+            read(&app("claude"), &row(json!({}))),
+            Read::Refused(Refusal::NoStaticKey)
+        );
+    }
+
+    /// 每一家碰上"空的 settings_config"都必须是明确的理由码，绝不能是 `NoReader`（有读取器）
+    /// 也绝不能 panic。
+    #[test]
+    fn every_reader_refuses_an_empty_row_with_a_specific_reason() {
+        for id in READABLE_APP_IDS {
+            match read(&app(id), &row(json!({}))) {
+                Read::Refused(refusal) => assert_ne!(
+                    refusal,
+                    Refusal::NoReader,
+                    "{id} 已经有读取器了，空行该报具体理由"
+                ),
+                Read::Parsed(_) => panic!("{id} 的空行不该读出凭据"),
+            }
+        }
+    }
+
+    /// Hermes 的 `api_mode` 决定 wire；它自己的四种枚举里三种对得上池的协议，
+    /// `bedrock_converse` 明确拒绝；缺省按 Hermes 表单的默认值读成 chat_completions。
+    #[test]
+    fn hermes_row_reads_wire_from_api_mode() {
+        let hermes_row = |api_mode: Option<&str>| {
+            let mut settings = json!({
+                "base_url": URL,
+                "api_key": KEY,
+                "models": [{ "id": "hermes-model" }],
+            });
+            if let Some(mode) = api_mode {
+                settings["api_mode"] = json!(mode);
+            }
+            row(settings)
+        };
+
+        for (mode, wire) in [
+            (Some("chat_completions"), Wire::OpenAiChat),
+            (Some("anthropic_messages"), Wire::Anthropic),
+            (Some("codex_responses"), Wire::OpenAiResponses),
+            (None, Wire::OpenAiChat),
+        ] {
+            let Read::Parsed(draft) = read(&app("hermes"), &hermes_row(mode)) else {
+                panic!("hermes 行应该读得出来（api_mode={mode:?}）");
+            };
+            assert_eq!(draft.base_url, URL);
+            assert_eq!(draft.api_key, KEY);
+            assert_eq!(draft.wire, wire, "api_mode={mode:?}");
+            assert_eq!(draft.model.as_deref(), Some("hermes-model"));
+        }
+
+        assert_eq!(
+            read(&app("hermes"), &hermes_row(Some("bedrock_converse"))),
+            Read::Refused(Refusal::UnknownWire)
+        );
+    }
+
+    /// Hermes 的 `models` 两种形状都读得出模型名：表单的数组与 YAML 的字典。
+    #[test]
+    fn hermes_reads_model_from_both_models_shapes() {
+        let array_row = row(json!({
+            "base_url": URL,
+            "api_key": KEY,
+            "api_mode": "anthropic_messages",
+            "models": [{ "id": "from-array" }],
+        }));
+        let Read::Parsed(draft) = read(&app("hermes"), &array_row) else {
+            panic!("array shape reads");
+        };
+        assert_eq!(draft.model.as_deref(), Some("from-array"));
+
+        let dict_row = row(json!({
+            "base_url": URL,
+            "api_key": KEY,
+            "api_mode": "anthropic_messages",
+            "models": { "from-dict": { "context_length": 200000 } },
+        }));
+        let Read::Parsed(draft) = read(&app("hermes"), &dict_row) else {
+            panic!("dict shape reads");
+        };
+        assert_eq!(draft.model.as_deref(), Some("from-dict"));
+
+        assert_eq!(
+            read(&app("hermes"), &row(json!({ "base_url": URL })),),
+            Read::Refused(Refusal::NoStaticKey)
+        );
     }
 
     #[test]
@@ -702,61 +1489,153 @@ mod tests {
     /// ——如果 render 把 Key 写进 `auth` 而 parse 只读 `env`，这里立刻红。
     #[test]
     fn render_then_read_gives_back_the_same_facts() {
+        use super::super::decide::Outcome;
         use super::super::model::{Assignment, PoolEntry};
         use super::super::project::project;
 
-        for (app_id, wire) in [
-            ("claude", Wire::Anthropic),
-            ("codex", Wire::OpenAiResponses),
-            ("gemini", Wire::GeminiNative),
-        ] {
-            let entry = PoolEntry {
-                id: "pool-round-trip".to_string(),
-                name: "往返回路".to_string(),
-                base_url: URL.to_string(),
-                api_key: KEY.to_string(),
-                wire,
-                category: None,
-                icon: None,
-                icon_color: None,
-                notes: None,
-                website_url: None,
-                meta: serde_json::json!({}),
-                sort_index: None,
-                created_at: None,
-            };
-            let asn = Assignment {
-                pool_id: entry.id.clone(),
-                app_id: app_id.to_string(),
-                enabled: true,
-                is_current: true,
-                sort_index: None,
-                in_failover_queue: false,
-                override_json: serde_json::json!({}),
-                projected_hash: None,
-            };
-            let app_type = app(app_id);
-            let projected = project(&entry, &asn, &app_type).expect("投影该成功");
-            let Read::Parsed(back) = read(&app_type, &projected.provider) else {
-                panic!("{app_id} 自己投影出去的行读不回来");
-            };
-            assert_eq!(
-                back.base_url.trim_end_matches('/'),
-                entry.base_url.trim_end_matches('/'),
-                "{app_id} 的地址在往返中变了"
-            );
-            assert_eq!(back.api_key, entry.api_key, "{app_id} 的 Key 在往返中变了");
-            assert_eq!(back.wire, wire, "{app_id} 的协议在往返中变了");
-            assert!(
-                back.model.is_some(),
-                "{app_id} 的行里该有一个模型名（默认值也得读得回来）"
-            );
+        // D-23：19 家 × 各自模板支持的全部协议，投影出去的行都要能被同一支 codec 读回
+        // 同样的 (base_url, api_key, wire)。不支持 Gemini 的模板不在表里。
+        let pairs: &[(&str, &[Wire])] = &[
+            ("claude", &[Wire::Anthropic][..]),
+            ("claude-desktop", &[Wire::Anthropic][..]),
+            ("codex", &[Wire::OpenAiResponses][..]),
+            ("gemini", &[Wire::GeminiNative][..]),
+            ("grokbuild", &[Wire::OpenAiResponses][..]),
+            (
+                "opencode",
+                &[
+                    Wire::Anthropic,
+                    Wire::OpenAiChat,
+                    Wire::OpenAiResponses,
+                    Wire::GeminiNative,
+                ][..],
+            ),
+            (
+                "openclaw",
+                &[
+                    Wire::Anthropic,
+                    Wire::OpenAiChat,
+                    Wire::OpenAiResponses,
+                    Wire::GeminiNative,
+                ][..],
+            ),
+            (
+                "hermes",
+                &[Wire::Anthropic, Wire::OpenAiChat, Wire::OpenAiResponses][..],
+            ),
+            (
+                "pi",
+                &[
+                    Wire::Anthropic,
+                    Wire::OpenAiChat,
+                    Wire::OpenAiResponses,
+                    Wire::GeminiNative,
+                ][..],
+            ),
+            (
+                "mcode",
+                &[Wire::Anthropic, Wire::OpenAiChat, Wire::OpenAiResponses][..],
+            ),
+            (
+                "kimi",
+                &[
+                    Wire::Anthropic,
+                    Wire::OpenAiChat,
+                    Wire::OpenAiResponses,
+                    Wire::GeminiNative,
+                ][..],
+            ),
+            (
+                "dsh",
+                &[Wire::Anthropic, Wire::OpenAiChat, Wire::OpenAiResponses][..],
+            ),
+            ("agy", &[Wire::GeminiNative, Wire::OpenAiChat][..]),
+            (
+                "omp",
+                &[
+                    Wire::Anthropic,
+                    Wire::OpenAiChat,
+                    Wire::OpenAiResponses,
+                    Wire::GeminiNative,
+                ][..],
+            ),
+            (
+                "copilot",
+                &[Wire::Anthropic, Wire::OpenAiChat, Wire::OpenAiResponses][..],
+            ),
+            ("workbuddy", &[Wire::OpenAiChat][..]),
+            ("codebuddy", &[Wire::OpenAiChat][..]),
+            (
+                "zcode",
+                &[Wire::Anthropic, Wire::OpenAiChat, Wire::OpenAiResponses][..],
+            ),
+            (
+                "qoder",
+                &[Wire::Anthropic, Wire::OpenAiChat, Wire::OpenAiResponses][..],
+            ),
+        ];
+        let covered: Vec<&str> = pairs.iter().map(|(id, _)| *id).collect();
+        assert_eq!(covered, READABLE_APP_IDS, "往返表要覆盖全部 19 家");
+
+        for (app_id, wires) in pairs {
+            for &wire in *wires {
+                let model_expected = !matches!(*app_id, "claude-desktop" | "codebuddy" | "agy");
+                let entry = PoolEntry {
+                    id: "pool-round-trip".to_string(),
+                    name: "往返回路".to_string(),
+                    base_url: URL.to_string(),
+                    api_key: KEY.to_string(),
+                    wire,
+                    category: None,
+                    icon: None,
+                    icon_color: None,
+                    notes: None,
+                    website_url: None,
+                    meta: serde_json::json!({ "model": "round-trip-model" }),
+                    sort_index: None,
+                    created_at: None,
+                };
+                let asn = Assignment {
+                    pool_id: entry.id.clone(),
+                    app_id: app_id.to_string(),
+                    enabled: true,
+                    is_current: true,
+                    sort_index: None,
+                    in_failover_queue: false,
+                    override_json: serde_json::json!({}),
+                    projected_hash: None,
+                };
+                let app_type = app(app_id);
+                let projected =
+                    project(&entry, &asn, &app_type, Outcome::Direct).expect("投影该成功");
+                let Read::Parsed(back) = read(&app_type, &projected.provider) else {
+                    panic!("{app_id} 自己投影出去的行读不回来");
+                };
+                assert_eq!(
+                    back.base_url.trim_end_matches('/'),
+                    entry.base_url.trim_end_matches('/'),
+                    "{app_id}/{wire:?} 的地址在往返中变了"
+                );
+                assert_eq!(
+                    back.api_key, entry.api_key,
+                    "{app_id}/{wire:?} 的 Key 在往返中变了"
+                );
+                assert_eq!(back.wire, wire, "{app_id} 的协议在往返中变了");
+                if model_expected {
+                    assert_eq!(
+                        back.model.as_deref(),
+                        Some("round-trip-model"),
+                        "{app_id}/{wire:?} 的模型名该读得回来"
+                    );
+                }
+            }
         }
     }
 
     /// 收拢带进 `meta.model` 的那个模型名，投影时要真的写进去——不然"读出来"只读了一半。
     #[test]
     fn a_model_carried_in_meta_survives_the_projection() {
+        use super::super::decide::Outcome;
         use super::super::model::{Assignment, PoolEntry};
         let app_type = app("claude");
         let entry = PoolEntry {
@@ -785,7 +1664,8 @@ mod tests {
             override_json: serde_json::json!({}),
             projected_hash: None,
         };
-        let projected = super::super::project::project(&entry, &asn, &app_type).unwrap();
+        let projected =
+            super::super::project::project(&entry, &asn, &app_type, Outcome::Direct).unwrap();
         let Read::Parsed(back) = read(&app_type, &projected.provider) else {
             panic!("该读得回来");
         };

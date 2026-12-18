@@ -1018,7 +1018,18 @@ Changes to this document go through a PR whose body names the affected FR and in
 | **D-13** | **新建池条目时模板怎么选、记不记**（人已于 2026-12-17 定） | 上游表单交出来的 `ProviderFormValues` 本来就带 `presetId` / `presetCategory` / 图标，我们一直没存；新建与编辑又长着两副面孔（新建是"顶部一张模板列表 + 下面表单"的一页，编辑是裸表单） | 定的是：新建走**两步**（第 1 步是上游那台厂商模板选择器，第 2 步是原版填写页；步骤机挂上游导出的 `PresetStepContext`，**0 触点**）；模板身份**建的时候**写进 `provider_pool.meta` 的 `presetId`，而 `update_entry` **根本不读它**——"编辑改不了模板"是写侧没有这条路，不是界面上不给点；编辑页顶部一句话说"模板在首次创建时确定"，没有记录的条目（收拢来的、记模板之前建的）直说没有记录，**不编一个厂商名**。编辑页顶部那条是**我们画的**，不是上游那颗 `PresetBar`（那要第 9 格，见 T-75） |
 | **D-14** | **池与 agent 的关系**（人已于 2026-12-17 定） | §4.6 自己有两句话在打架：它说右栏是"与 agent 无关的池"，又说动作槽"含义随顶部的指派上下文翻转"。实现跟着后半句走了——右栏的副标题、状态句、⊕/⊖ 全按当前 agent 算；池头那颗「添加供应商」开的还是**上游的**添加对话框，写的是当前 agent 的私有 provider 行，于是添加完那张卡直接落在中栏，既不进池也不归池管 | 定的是：**右栏是池自己的视图**——不收 `appType`、不读 `pool_providers_for_app`，读的是新加的 `pool_all_assignments`（全部接线，逐行带 `projected`）；每行显示持有者，指派与收回都**显式选 agent**（「指派给 ▾」/「收回 ▾」）；编辑对话框说哪门方言也由**这条的协议**决定。池头那颗按钮改成开池自己的对话框（只入池、不指派），**不保留**"给这个 agent 单独建一个"的次级入口——人定的原则是：agent 侧那份方言 provider 是在池指派过去的基础信息之上建出来的。**中栏不变**（它本来就是 agent 的视图，那条计数条仍然 per-agent）。右栏的四态从"这个 agent 与池的关系"换成池自己的四态（空 / idle / held / attention）。代价写在这里：命令面 **13 → 14**；指派菜单第一次打开要发 N 条 `pool_decide`（N = 候选 agent，缓存到永远）；FR-12 的"动作槽一键翻转"在右栏作废、在中栏仍然成立。**指派那一格后来由 D-16 改了**（一键给当前 agent，不弹列表） |
 | **D-15** | **添加 / 编辑池条目用哪个页面**（人已于 2026-12-17 定：原版整页 + 我们的提交，先 A 后 B） | D-11 / D-13 那一版是我们自造的弹窗（外壳 + 协议格 + 模板条）。人看了真机说"不够完善"，要"直接用原版的页面"。查下来原版两个页面**本来就收 `onSubmit`**（`AddProviderDialog` / `EditProviderDialog`），所以不改上游一行也能用整页 | 定的是 **A 版（0 触点）**：池头那颗开原版 `AddProviderDialog`（`appId` = 池头选的方言，默认 claude；协议由提交时的解码结果给出），提交换成我们的（`settingsConfig` → `pool_translate` 解成统一语言 → `pool_create_entry`）；编辑开原版 `EditProviderDialog`（预填 = `pool_translate` 回填的那份 + 条目自己的图标 / 备注，`isProxyTakeover` 关掉 live 读取）。**自造的那个弹窗、它的两步外壳与模板条一并删掉。**A 版留着三个洞，写在这里不藏：**(1)**「统一供应商」那一类绕过 `onSubmit`、开的是上游自己的 universal 表单，**不进池**；**(2)** 原版交出来的 payload 里**没有 `presetId`**（它只把 `presetCategory` 变成 `category`），所以 D-13 的"模板身份"在 A 版**失效**；**(3)** claude 那一页会读 live 算 `claudeLiveBase`，保存前可能走冲突流程。**B 版**（+1 格，默认关闭的 prop）封这三个洞，人定"先 A 后 B"（T-78） |
-| **D-16** | **「指派」要不要弹 agent 选择列表**（人已于 2026-12-17 定：不弹，一键给左栏当前选中的 agent） | D-14 那版把指派做成了「指派给 ▾」菜单（候选逐家列、点不动的带理由）。人用下来觉得多余：指派本来就是"我在看这家 agent，给它挂上这条"，多一次选择是白问 | 定的是：**「指派」一键给左栏当前选中的 agent**，不弹列表；接不了时按钮禁用并把理由写在提示里（不把按钮藏掉），已经持有时同样禁用并说明。「收回」仍是选持有者——收回的对象常常不是当前这家。这颗按钮的对象因此是右栏**唯一**随 agent 变的东西；列表、持有者、计数仍与 agent 无关（D-14 不变）。顺带删掉 `usePoolDecisions`（菜单没了，没人用它） |
+| **D-16** | **「指派」要不要弹 agent 选择列表**（人已于 2026-12-17 定：不弹，一键给左栏当前选中的 agent） | D-14 那版把指派做成了「指派给 ▾」菜单（候选逐家列、点不动的带理由）。人用下来觉得多余：指派本来就是"我在看这家 agent，给它挂上这条"，多一次选择是白问 | 定的是：**「指派」一键给左栏当前选中的 agent**，不弹列表；接不了时按钮禁用并把理由写在提示里（不把按钮藏掉），已经持有时同样禁用并说明。「收回」仍是选持有者——收回的对象常常不是当前这家。这颗按钮的对象因此是右栏**唯一**随 agent 变的东西；列表、持有者、计数仍与 agent 无关（D-14 不变）。顺带删掉 `usePoolDecisions`（菜单没了，没人用它）。**「收回」那一格后来由 D-17 改了**（同样一键给当前 agent） |
+| **D-17** | **「收回」要不要弹 agent 选择列表**（人已于 2026-12-17 定：不弹，一键对左栏当前选中的 agent） | D-16 只把「指派」改成了一键，「收回」仍是「收回 ▾」菜单（只列真的持有者）。人用下来指出同一件事：agent 就是左栏当前选中的那个，多一次选择是多余的 | 定的是：**「收回」一键对左栏当前选中的 agent**，不弹列表。当前 agent 没有持有（含接线停用 `enabled = false`）时按钮禁用，提示里说「X 没有持有这条」；别的 agent 拿着时按钮同样禁用——持有者徽标仍逐家列着，不丢信息。**「指派」与「收回」两颗按钮的对象都是当前 agent**，右栏里随 agent 变的只有这两颗；列表、持有者、计数仍与 agent 无关（D-14 不变）。删掉 `UnassignMenu` 与它的 `DropdownMenu*` 引用；文案 `row.unassignFrom` 一并删掉（孤儿键），换成 `row.unassignFromCurrent` 与 `row.notHeld`。0 触点、命令面不变 |
+| **D-18** | **池支不支持 Hermes**（人已于 2026-12-17 报：切到 Hermes 后「指派」点不动） | 池只登记了 claude / codex / gemini 三门方言（`decide::native_wires` 与 `codec::READABLE_APP_IDS`），其余 16 家显式 `CAPABILITY_UNKNOWN` 拒掉——Hermes 就是其中一家。人在 Hermes 页看到三行「指派」全是灰的 | 定的是：**Hermes 登记进池**（`native_wires("hermes")` = anthropic / openai_chat / openai_responses，对应 Hermes 自己的 `api_mode` 枚举 `anthropic_messages` / `chat_completions` / `codex_responses`；`bedrock_converse` 与 `gemini_native` 没有对应，继续拒）。写侧模板 `{ base_url, api_key, api_mode, models? }`（`hermes_config.rs` 的 `custom_providers[]` 条目）；读侧 `read_hermes` 让存量 Hermes 行也能被收拢。累加式应用没有"当前项"：`apply_one` 把它当 live 候选（投影完立刻 `sync_current_to_live` 到 `~/.hermes/config.yaml`），`unassign` 走上游 `remove_from_live_config` 从 live 摘掉；投影行带 `meta.liveConfigManaged = true`（上游靠这一位分「已添加 / 可添加」）。其余 15 家仍显式拒（T-57） |
+| **D-19** | **池行的外观**（人已于 2026-12-17 定：加图标、去掉每个 provider 下方的文字提示） | 池行的每一行下面都挂着一句灰字：没持有者时说「还没有 agent 持有」，要经路由时说「Codex 的那一份要经本地路由器 · 接入本地路由」；行上也没有供应商图标 | 定的是：**行上画供应商图标**（复用上游 `ProviderIconBox`，用条目的 `icon` / `iconColor`，没有就退回首字母）；**去掉行下的文字提示**——「还没有 agent 持有」整句删掉（徽标照列），「要经本地路由器」那句与它那颗「接入本地路由」链接整段删掉（那条路仍可从上游的连接模式栏（直连/路由/聚合）走）。保留的只有**出错时才出现**的那一行（写被拒 / 失败的理由）与两类纠正状态（被删掉 / 从没投影过 · 重新投影），它们不是"每个 provider 都有"的提示。孤儿键 `row.noHolders` / `row.viaRouterCopy` / `row.attachRoute` 一并删掉；`poolState` 里的 `routed` 桶随之删掉。0 触点、命令面不变 |
+| **D-20** | **其余 15 家左侧 agent 能不能指派 / 收回**（人已于 2026-12-18 报：切换 agent 后「指派 / 收回」又失效了，要求对任何左侧 agent 都生效） | `decide::native_wires` 只登记了 claude / codex / gemini / hermes 四家，其余 15 家全部 `CAPABILITY_UNKNOWN` 拒掉——界面于是把「指派」画成灰的（左栏一切到 Pi、Mcode、Kimi Code 就"失效"）。没有投影模板，也没有读回形状的核对 | 定的是：**19 家全部登记进判定表**（`decide::native_wires`）：claude / claude-desktop 只收 Anthropic；codex / grokbuild 只收 OpenAI Responses；gemini 只收 Gemini Native；agy 收 Gemini Native + OpenAI Chat；workbuddy / codebuddy 只收 OpenAI Chat；opencode / openclaw / pi / kimi / omp 收四种协议；hermes / mcode / dsh / copilot / zcode / qoder 收除 Gemini Native 外的三种。每家一张投影模板（形状抄上游 preset 并在单测里**逐家过一遍上游自己的校验器**：`validate_provider` / `validate_config_toml` / `parse` 等）；`override_keys` 每种模板只认它真带得动的字段（`model`）。**写 live 的出口扩成两条**：仍走 `sync_current_to_live`（切换式 + 总同步管的累加式），但上游总同步刻意跳过的 8 家（Pi / Mcode / Kimi / Dsh / Omp / Codebuddy / Copilot / Qoder）加不进那张表的 WorkBuddy，改由 `write_live_direct` **逐家调用仓库里已有的写入函数**（I-3 不变：不自己拼文件）。`project()` 的纯函数属性、指纹幂等与"19 家 × 自家协议全过上游校验"由新增单测钉住；0 触点、命令面不变 |
+| **D-21** | **池行怎么表示"当前 agent 是否已指派"，以及行上还留哪些字**（人已于 2026-12-18 定：不列持有者、不要下方提示，用一个颜色标出已指派 / 未指派并随 agent 切换而变） | 行上挂着逐家持有者徽标（Codex / Hermes…）与一句常驻提示（"两个出口都还没做…"），而切换左栏 agent 时行看上去没变——看不出"这条现在是否归我看的这家" | 定的是：**行色跟着左栏当前 agent 走**——已指派给当前 agent 的行用绿色边框 + 淡绿底 + 绿圆点（`.sr-only` 里写着 `Assigned to <app>`），未指派则普通边框 + 灰圆点（`data-assigned-to-current` 供测试与读屏）；切换 agent 时这个颜色跟着变，列表与计数仍与 agent 无关（D-14）。**删掉两样**：逐家持有者徽标（`data-holder`，`data-holders` 计数保留但不再画画）与每行下方的常驻文字提示（`pool.drift.pending`）；出错时那一行与两类纠正提示照旧保留。文案新增 `row.assignedToCurrent` / `row.notAssignedToCurrent`（自有 bundle `en` / `zh`）；0 触点、命令面不变 |
+| **D-22** | **收回时的两条真机缺陷**（2026-12-18 实测：Kimi 收回报错留下行；Hermes 收回把接线删了却把 live 留着） | ① Kimi 的 `config.toml` 有一条上游不变量：`default_model` 所指的那家不能被摘掉（`kimi_config::apply_provider_unchecked` 的守卫；上游自己删当前那家也吃同一句拒绝），池的收回直接撞上它——旧的 `unassign` 还把错误当 `Err` 抛给前端，界面一声不吭；② Hermes 的 `import_hermes_providers_from_live`（启动时跑）会把 live 读回的 `{name, _cc_source}` 形状写回库，与我们投影的形状差两个字段 → 指纹对不上，收回被当成"被手改过"（T-70 的假漂移）——Dsh / Codebuddy / ZCode 的列表读回也有各自的同类偏差（`apiKeyEnv`/`headers`/`id`/`limit`/无 `source`） | 定的是：**投影的形状 = 上游读回的固定点**（Hermes 补 `name` / `model` / `_cc_source`，Dsh 投影成 `displayName`/`baseURL`/`apiKeyEnv`/`headers`/`limit:{}`，Codebuddy 补 `id`，ZCode 去掉 `source` 并把模型写成 `{limit:{}}`），并用一条集成测试把 13 家累加式应用逐个走完 `assign → list → import_from_live → unassign`。**Kimi 收回**：若默认模型正归池条目，先经上游 `switch_and_commit` 把默认交给 Kimi 里另一家（官方登录优先），再 `remove_from_live_config`；**一家都没有**时如实返回 `KIMI_DEFAULT_IN_USE`（红色理由写在行下）且库与 live 一个字节不动——不伪造临时供应商，也不留"库里说没指派、Kimi 却还在用"；`remove_from_live_config` 任何失败都改成返回 `failed` 结果（`LIVE_SYNC_FAILED` + 原文）而不是沉默的 `Err`。0 触点、命令面不变 |
+| **D-23** | **池要成为全部 agent 已有 provider 的去重并集**（人于 2026-12-18 报：Claude Code 页正用着的 MiniMax 没出现在池里；要求"任何一次运行时检测到所有 agent 的已有 provider 并搜集补充到池中，形成一个 provider 的去重并集"） | `codec::READABLE_APP_IDS` 只认 claude / codex / gemini / hermes 四家，其余 15 家一律 `NO_READER`；而且只有人点「收拢…」才读 `providers`，运行中从不自动补充——原版已经填过的 provider 只要不是那四家，就永远进不了池 | 定的是：**19 家全部有读取器**（各自投影模板的逆，能委托上游的委托上游：`grok_config::extract_model_config`、`copilot_config::convert_legacy_settings`、`codex_config` 三件套、`ClaudeProjection` / `GeminiProjection`；workbuddy / codebuddy 读回时剥掉 `/chat/completions` 后缀；读不出来的行仍给具体理由码）。**自动收拢**：`inventory::auto_collect` 扫全部 `providers` 可读行，身份 = `(归一化地址, 协议, Key)`；第一条建池条目，同身份的后来源行记进新表 `provider_pool_source` 并进同一条（schema v3，删条目时级联清掉映射）——**去重并集**。**每次运行都跑**：启动序列（上游 live 导入之后）跑一次 `auto_collect_on_startup`，右栏每次挂载再调一次新命令 `pool_auto_collect`（**命令面 14 → 15**）；真写之前先整库备份，幂等，无事可做时纯读零写入。手动收拢（`adopt`）共用同一份身份判据与映射。**不进并集**：官方卡、投影行、读不出的行（OAuth / 无静态 Key / `x-api-key` 形状 / Bedrock 类无地址 / 未知协议）；删掉一条池条目后，下次运行会从仍持有它的源行重新收拢回来（因为并集的定义就是"agent 已有的 provider"）。0 新触点（不扩受控触点名单，8/8 仍是那 8 个文件；`lib.rs` 里只加一行启动调用与一条命令注册）。细节见 §13.32 |
+| **D-24** | **写失败的理由画在哪里**（人于 2026-12-18 报：Kimi Code 的池条目收不回来，点收回又在 provider 下方冒出红字；要求"这个文字不要显示在 provider 下，必须要显示的话则应改成弹窗"） | 原因分析：不是池的收回逻辑坏了，是 Kimi Code 的 `config.toml` 有一条上游不变量——`default_model` 指向的供应商不能被摘掉（`kimi_config::apply_provider_unchecked` 的守卫，上游自己删当前那家也吃同一句拒绝）。池的 `yield_kimi_default` 只在 Kimi 里**还有别家**（官方登录或另一家供应商）时能把默认交过去再摘；这台 dev home 的 Kimi 配置里只有池投影的这一家，交不出去 → `KIMI_DEFAULT_IN_USE`，库与 live 一个字节不动的设计不变 | 界面：`failed` / `blocked` 的 `ApplyOutcome` 不再画成池行下面的一行红字（`PoolEntryGlobalRow` 的 `[data-outcome]` 删除），改由新弹窗 `PoolOutcomeDialog`（Radix Dialog · `zIndex=alert`）展示：标题 `pool.alert.title`、上下文「条目 · agent」、理由句（仍走 `pool.reason.<code>`）、关闭按钮 `pool.alert.close`。弹窗在 `PoolRail` 里由 assign / unassign 的 `onSuccess` 依据 `state === failed | blocked` 打开；漂移与"需要看一眼"仍由行上的状态标记承担。0 新触点、命令面不变。边界不变：要真正收回最后一家，需要先在 Kimi Code 里登录官方账号或加另一家（或用池把第二条指派给 Kimi 再收回）；池不直接改写 Kimi 的 `config.toml`（I-3）。细节见 §13.33 |
+| **D-25** | **累加式应用中栏的「已添加 · N / 可添加 · N」分组标题要不要留**（人于 2026-12-18 贴 MiniMax Code 页，圈出这两行要求去掉："红框里的文字没有意义了"） | 两条分组标题来自上游 `ProviderList`（`buildAdditiveSections` 生成的 `providerCard.section.added/available`），池接管右栏后它既不算池的分配状态、又占两行；而 `ProviderList.tsx` / `presentation.ts` 是上游文件，8 个受控触点已用满、不改它们 | 在自有包壳 [PoolAssignedView.tsx](../src/components/pool/PoolAssignedView.tsx) 上做：`appHas(appType, "additive")` 为真时给包层加 Tailwind arbitrary variant `[&_div:has(>h2)]:hidden [&_section>div.pt-1]:hidden`，只藏 `ProviderList` 里 `renderSectionTitle` 那一个直接含 `h2` 的容器与标题外圈留白——搜索框所在行、卡片、空态文字都不动；切换式应用（claude / codex …）不加这个 class。包层带 `data-pool-assigned-view` / `data-hide-additive-headings` 供测试钉住。0 新触点、命令面不变。测试 `PoolRail.test.tsx` 新增一条断 class 与 data 属性；真机 MiniMax Code 页两条标题消失、Kimi 卡片与右栏原样（[`screenshots/d25-no-additive-headings.png`](screenshots/d25-no-additive-headings.png)）。细节见 §13.34 |
+| **D-26** | **OpenCode 页明明已指派，卡片却落在「可添加」、还顶着一条「还没有添加供应商。」的虚线框**（人于 2026-12-18 贴图："这个框不对"） | 累加式应用里 OpenCode / OpenClaw / Hermes / ZCode 的「是否已在 live 配置」不看 `providers.meta`，而是各自一条独立的 live id 查询（`ProviderList` 的 `isInConfig`：`opencodeLiveProviderIds` / `openclaw/…` / `hermes/…` / `zcode/…`，Pi / Omp 还有 `currentState`）。池的指派 / 收回 / 编辑 / 删除写完 live 文件后只失效了 `["providers", appType]`，这些 live id 缓存没失效 → 已写进 `opencode.json` 的 DeepSeek 仍被当成"未添加"（分在可添加、带 `+`），空的「已添加」分组于是画出空态虚线框 | 在自有数据层 [src/lib/query/pool.ts](../src/lib/query/pool.ts) 加 `invalidateAdditiveLiveIds`：池的四条写路径（指派 / 收回 / 编辑 / 删除）成功后，除 `["providers", …]` 外一并失效上述 live id / 默认模型 / 当前状态查询（`opencodeLiveProviderIds`、`opencodeDefaultModel`、`openclaw.liveProviderIds|defaultModel`、`hermes.liveProviderIds|modelConfig`、`zcode.liveProviderIds`、`pi|omp.currentState`）。0 新触点、命令面不变；`poolQueries.test.tsx` 新增一条断言指派与收回都失效这些 key。真机：OpenCode 页收回再指派 DeepSeek，卡片落进「已添加」（出现「移除」而非「添加」），虚线框消失（[`screenshots/d26-opencode-live-ids-refreshed.png`](screenshots/d26-opencode-live-ids-refreshed.png)）。细节见 §13.35 |
+| **D-27** | **中栏上方空白过大 + 中栏 provider 顺序与右侧池不一致**（人于 2026-12-18 贴 Pi 页："中间栏的上部空白空间太大，适当减少。中间栏的 provider 排序需要以右侧 provider 池的排序为准，不要混乱"） | 两件事同源：① D-25 藏掉分组标题后，上游首行（标题抬升用的 `flex min-h-8` 空壳行）还在，外加 `pt-4` + `space-y-4` 留下一大块空白；② 上游 `ProviderList` 按 `sortIndex → createdAt → name` 排，池投影行没有独占 `sortIndex`、`createdAt` 又是各自入池时间，而右栏顺序是 `pool_list_entries`（`sort_index` 在前，其余按名字）——同一组指派行两边顺序对不上 | ① 自有包壳 `PoolAssignedView` 在累加式应用上再藏一条 `[&_div.min-h-8:not(:has(input))]:hidden`：没有搜索框时把那把空壳首行整行藏掉（搜索打开时行里有 `input`，`:not(:has(input))` 不命中，搜索框照常出现）。② 新增自有 hook [usePoolOrderedProviders.ts](../src/components/pool/usePoolOrderedProviders.ts)，在 `App.tsx` 把 `providers` 交给 `ProviderList` 之前按 `pool_list_entries` 的顺序重排并给每行一份临时 `sortIndex`（池条目 0..k-1 在前，本地行保持原相对顺序跟在后面）——`ProviderList` 自己的排序因此产出池的顺序；只动内存展示顺序，不写库、不增删行。`poolQueries.test.tsx` 新增 hook 用例（顺序 + 临时 `sortIndex`）；真机 Pi 页：空白减半、DeepSeek 在 Demo Vendor 之前（与右栏一致，[`screenshots/d27-middle-order-spacing.png`](screenshots/d27-middle-order-spacing.png)）。`App.tsx` 是已用满的 8 个受控触点之一（不新增文件）、命令面不变。细节见 §13.36 |
 
 **当前假设（若与后续事实冲突，按本文变更控制更新）**
 
@@ -1126,7 +1137,7 @@ Glossary: **Pool entry** — a vendor credential record independent of any agent
 
 ### 13.6 命令面：设计 14 条 + 存量收拢 3 条，落地 12 条（原 14，D-9 删 2）
 
-已落地（**12 条**，`lib.rs` 里逐条注册；2026-12-16 之前是 14 条，`pool_status` 与 `pool_set_enabled` 随总开关删除，见 §11 D-9 与 §13.21）：`pool_list_entries / pool_entry_holders / pool_providers_for_app / pool_create_entry / pool_update_entry / pool_delete_entry / pool_assign / pool_unassign / pool_decide` + 存量收拢那三条 `pool_inventory / pool_scan_providers / pool_adopt_providers`（§4.11 / §4.13；`pool_inventory` 是唯一不写任何字节的读命令，`pool_adopt_providers` 有写前备份）。守卫 `tests/lib/registeredCommands.test.ts` 双向盯着：注册了没人调算缺陷，调了没注册也算。
+已落地（**15 条**：12 条 + `pool_translate`（D-11）+ `pool_all_assignments`（D-14）+ `pool_auto_collect`（D-23），`lib.rs` 里逐条注册；后文那句 12 条是 D-9 当时的历史快照）；2026-12-16 之前是 14 条，`pool_status` 与 `pool_set_enabled` 随总开关删除，见 §11 D-9 与 §13.21）：`pool_list_entries / pool_entry_holders / pool_providers_for_app / pool_create_entry / pool_update_entry / pool_delete_entry / pool_assign / pool_unassign / pool_decide` + 存量收拢那三条 `pool_inventory / pool_scan_providers / pool_adopt_providers`（§4.11 / §4.13；`pool_inventory` 是唯一不写任何字节的读命令，`pool_adopt_providers` 有写前备份）。守卫 `tests/lib/registeredCommands.test.ts` 双向盯着：注册了没人调算缺陷，调了没注册也算。
 
 `pool_decide(app_type, wire)` 取代 §4.5 里"按 `pool_id` 问判定"的写法：判定是纯函数，参数给协议串而不是库里的条目，于是**还没入库的新条目也能先问"这家能不能给 Codex 用"**，而且 kill switch 关闭、我们自己的表还没建时它照样能用。返回 `{outcome, canAssign, reasonCode, i18nKey}`，前端因此完全不需要知道 `Wire` 与 `AppSpec` 的存在。
 
@@ -1865,6 +1876,439 @@ not the agent you are looking at. The only thing in the rail that still varies w
 that button's target; the list, the holders and the counts stay agent-independent (D-14). The now-unused
 `usePoolDecisions` hook went with the menu, and the menu screenshot became a historical one.
 
+### 13.27 指派的顺序写反了，接线成了假的（T-25b 落地 · T-70 的另一半）
+
+真机现象：给 Codex 指派一条 anthropic 条目，右栏说「Codex 的那份副本被删掉了 · 重新投影」，
+而**中栏里没有那张卡**。库里查出来是两件事叠在一起：
+
+```
+provider_assignment:  pool-b987…(DeepSeek) → codex     ← 接线在
+providers:            codex 下只有 codex-official        ← 那一行压根没有
+```
+
+**第一件：指派先写接线、再投影。** 协议不匹配时投影被拒（那时是 `needsRouter`），接线却已经落库——
+库里于是自相矛盾："已指派"却没有副本。§13.1 那句"被拒的组合在**任何写入发生之前**就被拒"是这个
+顺序的唯一依据，之前写反了。现在指派**判定先行**：不可指派的组合一个字节都不写，接线也不写。
+
+**第二件：读路径把"接线在 + 行不在"一律按 T-70 画成"被删掉了"。** 可这里的东西**从来没建出来过**，
+说"被删掉了"是撒谎；而那颗「重新投影」会再撞一次同样的墙。读路径现在多报一个事实：
+`ever_projected`（接线行上的指纹在不在——`model.rs` 里那句话"`None` = 从未投影"本来就是现成的）。
+投影过又没了才叫"被删掉了"；一次都没成功过就说"还没投影出来过"。
+
+**T-25b 随之落地**：路由投影真的写出那一行。标记就是**上游协议串本身**——
+`meta.apiFormat = entry.wire.as_str()`（§13.12 的登记表就是这么写的）：上游读它决定路由怎么改写协议
+（`codex_provider_uses_anthropic` 那一族），前端读它决定这张卡要不要经本地路由（`providerNeedsRouting`）。
+写出去的那一行描述的是**真上游**，不是路由器地址——路由器地址是设备本地状态，不进这一行，所以这一行
+在中栏里就是一张普通的卡。
+
+`needsRouter` 这个状态的意思跟着变：不再是"什么都没写"，而是"**写好了，但它要经本地路由器才生效**"。
+右栏因此多画一行「X 的那一份要经本地路由器」，并给一颗**显式**的「接入本地路由」——§13.12 那句
+"接管路由指针要一次点击"照旧算数，所以这一步不自动做，它走上游那条命令
+（`set_proxy_takeover_for_app`），我们只调不改。
+
+中栏为什么会有那张卡：中栏读的就是 `providers` 表，T-71 的失效早就接好了。之前没有卡，**是因为那一行
+压根没写出来**，不是界面没刷新。
+
+新测试钉住：不可指派的指派不写接线（连接线也不留）、路由投影写出那一行（带协议标记、行里没有
+路由器地址）、`ever_projected` 的两种语义各归各的桶、路由投影那一行带标记而直连那行不带、判定结果与
+判定表对不上时开发构建当场炸。
+
+**验证**：downstream 那 132 条全过（这一批新增 6 条、改写 1 条；改前是 127 条）；`cargo clippy --all-targets -- -D warnings` 干净；
+`cargo fmt --all --check` 干净；前端全量 5435 条全过；守卫脚本绿（受控触点 8/8 未动，自有行占比 97.5%）。
+整 crate 那一趟：**5723 通过 / 2 失败**，那两个失败是 §13.7 早就记着的 Windows symlink 权限
+（os error 1314，需要 Developer Mode 或管理员），与本批无关。
+
+> 顺带记一笔本机的环境坑：**带着 `HTTP_PROXY/HTTPS_PROXY/ALL_PROXY`（指向 127.0.0.1:7897）跑那一趟时，
+> `proxy::server` 的六个用例会红** —— reqwest 把测试自己的本地请求也带上了系统代理，于是连到
+> `127.0.0.1:1` 被拒。去掉这三个变量它们全过。CI 上没有这些环境变量，所以那边是绿的。
+
+**遗留**：老版本留下的假接线（接线在、行不在、指纹不在）还躺在库里。界面现在会说实话（"还没投影出来过"
++ 一颗「重新投影」），点一次就补上；或者「收回」把它解掉。我们**不自动清**——替用户决定删哪一行不是
+我们的选项（同 §13.12 的那条纪律）。
+
+**English:** the assign path wrote the wiring before projecting, so a refused pair left a wiring with no
+row behind it, and the read path reported that as "the copy was deleted" (T-70) - a diagnosis that was
+simply false, and whose "re-project" button led back to the same wall. Assign now decides first and
+writes nothing at all when the pair is refused; the read path reports `ever_projected` so "deleted" and
+"never projected" stop sharing one sentence. T-25b lands with it: routed projection writes the row with
+`meta.apiFormat` = the entry's wire, describing the real upstream (not the router address, which is
+device-local state), so the card really shows up in the centre column. `needsRouter` now means "written,
+but served through the local router", and the rail offers one explicit "attach to the local router"
+action - taking over the route pointer still takes a click (§13.12).
+
+### 13.28 真机复验：新 exe 起来，两条假接线当场补上（中栏终于有那两张卡）
+
+§13.27 落地之后，重建并重启了 dev 实例（`identifier` 换成 `com.ccswitch.desktop.dev`，`CC_SWITCH_TEST_HOME`
+指到 `%TEMP%\ccswitch-devhome`，所以它和系统里那个原版各写各的库），然后在真窗口里把这件事走了一遍。
+
+**先看右栏**：DeepSeek / Kimi 那一行现在说的是「Codex 的那一份**还没投影出来过**」，不是「被删掉了」；
+那颗「重新投影」也真的在了。Demo Vendor 那一行说的是「要经本地路由器」，配一颗「接入本地路由」——
+它投影过，所以没有「重新投影」。
+
+**点两下「重新投影」**（DeepSeek、Kimi 各一下）之后，库里长出的是这两行：
+
+```
+providers:
+  pool-b987…(DeepSeek)  app_type=codex  meta={"apiFormat":"anthropic"}
+      config: base_url = "https://api.deepseek.com/anthropic"     ← 真上游
+      settings_config 里没有 127.0.0.1                            ← 路由器地址不进这一行
+  pool-2138…(Kimi)      app_type=codex  meta={"apiFormat":"anthropic"}
+```
+
+接线行的指纹也填上了（`projected_hash` 不再是 `None`）。**中栏于是有那两张卡了**——Demo Vendor、DeepSeek、
+Kimi 三张并排，每张都带「需要路由」的角标和那句「这张卡只能经路由使用：终端会直连卡上的地址，拿不到路由
+提供的凭据和格式转换」。这正是 §13.27 那句"中栏为什么会有那张卡：中栏读的就是 `providers` 表"。
+
+**顺手在真机上又看见一处自相矛盾**：状态条说「**有 0 条**需要看一眼」，而栏里的状态明明是 attention。
+原因是计数只把 `missing` 和 `drifted` 加了起来，忘了 `notProjected`——状态判了要人看一眼，计数却当没这回事。
+现在计数是 `union(missing, notProjected)` 再加 `drifted`（同一条池条目两种毛病只数一次）。钉在用例里。
+
+**验证**：`tests/components/pool/PoolRail.test.tsx` 26 条全过（新增 1 条钉计数）；前端全量 **5436 条全过**
+（比 §13.27 那趟多 1 条，就是新钉的那条）；守卫脚本绿（受控触点 8/8、自有行占比 97.5%）。真机证据：
+本段写的每一句都是窗口里读出来的（UIA 自动化 dump + 直接读 dev 库），不是推出来的。
+
+**遗留**：三张卡都还要经本地路由器才生效——「接入本地路由」这一步**故意没有自动做**（§13.12：接管路由
+指针要一次点击）。点它走上游那条 `set_proxy_takeover_for_app`，我们只调不改。
+
+> 这一步在**这台机器上**我们没有替用户按：系统里那个原版正占着 `127.0.0.1:15721`
+> （`netstat` 看得到 LISTENING 的 PID 32088），dev 实例再按下去就是两个实例抢同一个端口。
+> 这是"两个实例并存"那一串共享资源里的一条，和协议无关。
+
+截图： [`screenshots/d25b-routed-projection-in-centre.png`](screenshots/d25b-routed-projection-in-centre.png)
+（中栏三张卡，每张带「需要路由」；右栏三条接线，每条一句「要经本地路由器」+ 一颗「接入本地路由」）。
+
+**English:** the new dev exe came up (isolated home + its own identifier, so it does not touch the installed
+original's files), and the rail now says "never projected" instead of "deleted" for the two stale wirings.
+Clicking "re-project" on each of them wrote the codex rows with `meta.apiFormat` = the entry's wire and
+`base_url` = the real upstream - no router address in the row - and the centre column finally shows the
+DeepSeek and Kimi cards next to Demo Vendor, each tagged "needs the router". One more contradiction surfaced
+while watching it: the state line read "0 entries need a look" while the state was attention, because the
+count forgot the never-projected bucket; it now counts the union of "missing" and "never projected" plus the
+drifted ones. The three cards still need the local router to serve traffic - attaching the route pointer
+deliberately stays one explicit click (§13.12).
+
+### 13.29 「收回」也改成一键给左栏当前选中的 agent（D-17）
+
+真机现象：行上的「收回」是「收回 ▾」菜单，得点开再挑一家；人指出 agent 就是左栏选中的那个。
+这和 D-16 对「指派」说的是同一件事，所以同一个形状：**不弹列表，一键作用于当前 agent**。
+
+改动只在 `PoolEntryGlobalRow.tsx` 一颗按钮上：
+
+- 当前 agent 持有（`enabled` 的持有者里有它）→ 可点，`aria-label` 是「从 X 收回」
+  （`pool.row.unassignFromCurrent`），点了直接 `pool_unassign` 那一家；
+- 没有持有（含接线停用 `enabled = false`）→ 禁用，提示说「X 没有持有这条」
+  （`pool.row.notHeld`）；
+- 别的 agent 拿着时同样禁用——持有者徽标一直逐家列着，信息没有丢。
+
+`UnassignMenu` 与它那几个 `DropdownMenu*` 引用一并删掉。文案：`pool.row.unassignFrom`
+（「从…收回」）成了孤儿键，删；新加 `row.unassignFromCurrent` 与 `row.notHeld`，en/zh 对齐。
+三段注释（`PoolEntryGlobalRow` 文件头、`PoolRail` 文件头、`PoolRailProps`）里 D-14 那句
+"指派与收回都要显式选 agent"改成："动作的对象是当前 agent，列表、持有者、计数仍与 agent 无关"。
+
+**0 受控触点、命令面不变**（只动我们自己的组件、bundle 与测试）。
+
+**验证**：真机（重启 dev 实例后 UIA dump）：三条条目上那颗按钮都读作「从 Codex 收回」，菜单没了；
+切到 Claude Code 后三颗都读作「从 Claude Code 收回 — Claude Code 没有持有这条」（禁用），切回 Codex
+恢复。截图 [`screenshots/d17-unassign-one-click.png`](screenshots/d17-unassign-one-click.png)。
+`tests/components/pool/PoolRail.test.tsx` **27 条全过**（改写 2 条：收回一键、没持有时的禁用与理由；
+原「停用的持有者不进回收菜单」改成「当前 agent 不算持有」）；前端全量这一趟在本机被无关文件的
+超时打红（§13.11 的老毛病，逐条见 §13.30 末尾）；`pnpm typecheck`
+干净；守卫脚本绿（受控触点 8/8、自有行占比 97.5%）。
+
+**English:** the row's "收回" (unassign) was still a dropdown listing the real holders. The user pointed out
+that the agent is simply the one selected in the left rail - the same point as D-16 for assign - so it is
+now a one-click button on the current agent: enabled when that agent holds the entry, disabled otherwise
+with a tooltip saying so (including a disabled wiring). The holder chips still list every holder, so no
+information is lost. `UnassignMenu` and its dropdown imports are gone; the orphan key `row.unassignFrom`
+is replaced by `row.unassignFromCurrent` and `row.notHeld`. Zero controlled touches, no command changes.
+
+### 13.30 Hermes 能指派了；池行加上图标、去掉行下提示（D-18 / D-19）
+
+人切到左栏的 Hermes 之后看到三行「指派」全是灰的。查下来不是 bug 而是**设计里的空白**：
+池只登记了 claude / codex / gemini，其余 16 家 `CAPABILITY_UNKNOWN` 显式拒。这次把 Hermes 登记进去
+（D-18），并顺手照人说的改了两处行样式（D-19）。
+
+**Hermes（D-18）**——四处一起：
+
+- `decide::native_wires("hermes")` = `anthropic` / `openai_chat` / `openai_responses`，对应 Hermes 自己的
+  `api_mode` 枚举（`anthropic_messages` / `chat_completions` / `codex_responses`，`hermesProviderPresets.ts:57`）；
+  `bedrock_converse` 与 `gemini_native` 没有对应，继续拒。
+- `codec::read_hermes`（`READABLE_APP_IDS` 加 `hermes`）：`base_url` / `api_key` / `api_mode` / `models`
+  （数组或字典两种形状都认）。存量 Hermes 行因此能被 `pool_scan_providers` 收拢。
+- `project::hermes_config`：`{ base_url, api_key, api_mode, models? }`——`hermes_config.rs` 的
+  `custom_providers[]` 条目。模型名只从条目的 `meta.model` 或 override 的 `model` 来；没有就不写 `models`
+  （Hermes 表单的默认配置本来就没有那一格）。
+- 累加式应用没有"当前项"：`apply_one` 把 additive 当 live 候选（投影完就 `sync_current_to_live` 到
+  `~/.hermes/config.yaml`），`unassign` 走上游 `ProviderService::remove_from_live_config` 把 live 摘掉；
+  投影行带 `meta.liveConfigManaged = true`（上游 `ProviderList.tsx:233` 靠这一位分「已添加 / 可添加」，
+  不写的话行会落在「可添加」组里）。
+
+**行样式（D-19）**：行上画 `ProviderIconBox`（条目的 `icon` / `iconColor`，没有就退回首字母）；
+行下的两句常驻提示删掉——「还没有 agent 持有」整句与「…要经本地路由器 · 接入本地路由」整段
+（连同 `AttachRouteButton` 与 `useModeActions` 引用、`poolState` 的 `routed` 桶、三个孤儿 i18n 键）。
+保留的只有**出错时才出现**的那一行（写被拒 / 失败的理由）与两类纠正状态（被删掉 / 从没投影过 · 重新投影）。
+接路由的入口回到上游自己的连接模式栏（直连 / 路由 / 聚合）。
+
+**验证**：`cargo test --lib downstream::` **138 条全过**（新增 5 条 Rust：`decide` 的 hermes 三协议、
+`codec` 的 api_mode 映射与两种 models 形状、`project` 的 hermes 模板、`service` 的 hermes 行与 live 候选、
+`integration_tests` 的指派→live YAML→收回全链）；`cargo clippy --all-targets -- -D warnings` 与
+`cargo fmt --all --check` 干净；前端 `tests/components/pool/` 67 条全过；`pnpm typecheck` 干净；
+守卫脚本绿（受控触点 8/8）。**真机**：切到 Hermes 后三颗「指派给 Hermes」可点；点下去 dev 库出现
+`app_type='hermes'` 的投影行（`api_mode: anthropic_messages`），dev home 的 `.hermes/config.yaml`
+出现对应的 `custom_providers` 条目；截图见 [`screenshots/d18-hermes-assign-icons.png`](screenshots/d18-hermes-assign-icons.png)。
+
+> **前端全量这一趟的红，与本批无关（实测）**：本机当时有别的重活（WSL、VS Code、若干常驻服务，CPU 占用采样
+> ~30%），整跑的三趟（23:16 / 23:23 / 23:44）分别红 18 / 22 / 32 条，**红的全是上游的
+> jsdom 用例**（PiProviderForm、AppsPage、IconPicker、App integration 等），而且每次红的集合都不同、
+> 全是 `Test timed out in 5000ms` / `Unable to find ...`；单跑 `App.test.tsx` 那条 "routes a pooled card"
+> 一次过（11.8s——平时只要 1–2s），说明是机器慢不是断言变假。池的 67 条与 `pnpm typecheck` 不受影响。
+> 这是 §13.11 记过的排程问题的老样子。
+
+
+**English:** switching the left rail to Hermes showed every "Assign" button disabled. That was the registry
+refusing 16 agents on purpose, not a bug; Hermes is now registered (D-18): three wires mapped to its own
+`api_mode` enum, a codec reader, a projection template for `custom_providers[]`, and additive-app live
+semantics (assign syncs `~/.hermes/config.yaml`, unassign removes it via upstream `remove_from_live_config`,
+and the projected row carries `meta.liveConfigManaged = true` so upstream groups it under "Added"). Per D-19
+pool rows now render the provider icon and drop the two always-on hint lines under each row ("no agent holds
+this yet" and "served through the local router · Attach to local router"); only error/repair lines remain.
+
+### 13.31 所有左侧 agent 都能指派 / 收回；行色标出当前 agent 的指派状态；收回不再被假漂移绊住（D-20 / D-21 / D-22）
+
+人换到 Pi 页看到右栏的「指派」全是灰的，说"指派和收回要对任何左侧 agent 都生效"；同时要
+去掉每个 provider 下面的持有者徽标与提示文字，改用**一个颜色**在切 agent 时表示"已指派 / 未指派"。
+落地三件事：**注册表补全（D-20）**、**行色（D-21）**、以及真机实测揪出来的**两条收回缺陷（D-22）**。
+
+**19 家全部登记（D-20）。** `decide::native_wires` 从 4 家扩到 19 家（D-20 表里是逐家协议表）；
+`project::project` 给每家补一张模板，单测 `every_registered_agent_projects_an_upstream_valid_row`
+把每家自己协议下的投影**过一遍上游校验器**并做指纹幂等 / serde 往返；
+`override_keys` 只认每家真带得动的字段（模型名 = `model`，claude-desktop / agy / codebuddy 不认）。
+写 live 的出口：上游 `sync_current_to_live` 照旧管切换式与 OpenCode / OpenClaw / Hermes / ZCode；
+它**刻意跳过**的 8 家（Pi / Mcode / Kimi / Dsh / Omp / Codebuddy / Copilot / Qoder）以及总同步只刷新
+已存在卡片的 WorkBuddy，由 `write_live_direct` 逐家调上游自己的写入函数（`pi_config` / `omp_config` /
+`kimi_config` / `dsh_config` / `mcode_config` / `codebuddy_config` / `workbuddy_config` /
+`copilot_config` / `qoder_models`）——I-3 的"不自己拼文件"不变。
+
+**行色（D-21）。** 右栏每一行按**左栏当前 agent** 上色：已指派 = 绿边 + 淡绿底 + 绿点（sr-only 文本
+`Assigned to <app>`），未指派 = 普通边框 + 灰点；切 agent 时跟着变（`data-assigned-to-current`）。
+逐家持有者徽标（`data-holder`）与行下那句常驻提示（`pool.drift.pending`）都删了；出错时的理由行
+与"被删掉 / 从没投影过 · 重新投影"照旧保留。文案 `row.assignedToCurrent` / `row.notAssignedToCurrent`
+进自有 bundle（en / zh）。
+
+**收回的假漂移（D-22 ①）。** 真机上 Hermes 点收回：接线没了、live 的 `custom_providers` 和库里那行
+还在。原因不在收回本身：启动时 `import_hermes_providers_from_live` 会把 live 读回的
+`{ name, _cc_source }` 写回库，而我们投影的形状没有这两个字段 → 指纹对不上 → 收回被判成
+"被手改过"（§4.3 的 Drift 分支只解接线、不动行）。修法是把投影直接落成上游读回的**固定点**：
+Hermes 补 `name` / `model`（有模型时）/ `_cc_source`；逐家核对读回形状，顺手修了同类偏差——
+Dsh 投影成 `displayName` / `baseURL` / `apiKeyEnv`（`CC_SWITCH_DSH_<ID>`）/ `headers` / `limit:{}`，
+Codebuddy 补 `id`，ZCode 去掉 `source` 并把模型写成 `{limit:{}}`。一条集成测试
+`every_additive_agent_survives_a_list_round_trip_before_unassign` 把 13 家累加式应用逐个走完
+`assign → ProviderService::list → import_*_providers_from_live → unassign`，断言库行、live 与接线都没了。
+
+**收回 Kimi（D-22 ②）。** Kimi 的 `config.toml` 有一条上游不变量：`default_model` 所指的那家不能被
+摘掉（`kimi_config::apply_provider_unchecked` 的守卫；上游自己删当前那家也吃同一句拒绝）。池的
+`unassign` 现在先看默认模型是否正归这条：是的话，经上游 `switch_and_commit` 把默认交给 Kimi 里
+另一家（官方登录优先，其次别的供应商），再 `remove_from_live_config`；**一家都没有**时如实返回
+`KIMI_DEFAULT_IN_USE`（红色理由显示在行下，说明"先在 Kimi Code 里登录官方账号或加另一家"），
+库里的行与接线一个字节不动。任何 `remove_from_live_config` 的失败都改成返回 `failed` 结果
+（`LIVE_SYNC_FAILED` + 原文）而不是抛给前端静默——旧代码就是这样让 Kimi 那次"什么都没发生"。
+
+> **已知边界（上游不变量，不是池的缺口）**：全新 Kimi 配置里一家都没有时，上游的公开写口无法把
+> `default_model` 清空（任何 `switch_and_commit` 都至少留一家）。上游自己的删除在这一步也拒绝同一句；
+> 池镜像同样的行为并给出理由。只要 Kimi 里有任何另一家（登录过 Kimi Code 的用户都有官方账号），
+> 收回会自动把默认交过去然后摘掉。
+
+**验证**：`cargo test --lib -- downstream::` **147 条全过**（新增：`kimi_unassign_hands_the_default_over_or_reports_it_cleanly`、
+`every_additive_agent_survives_a_list_round_trip_before_unassign`、`pi_assignment_…`、`mcode_assignment_…`）；
+`cargo clippy --all-targets -- -D warnings` 与 `cargo fmt --all --check` 干净；前端
+`tests/components/pool/` **68 条全过**；`pnpm typecheck` 干净；守卫脚本绿（受控触点 8/8，自有行占比 97.5%）。
+**真机**：切到 Pi 页，DeepSeek 行为绿（已指派给 Pi）、另两行灰，收回后 `.pi/agent/models.json` 的
+`providers` 清空、接线与库行消失；Hermes 指派 → 收回后 `.hermes/config.yaml` 的 `custom_providers` 清空；
+Kimi 指派 → 收回（只剩一家）显示红色理由且两边不动；再指派第二家条目后收回默认那家，默认模型自动
+交给另一家、被收回那家从 live 与库里摘掉。截图：[`screenshots/d20-all-agents-assignable.png`](screenshots/d20-all-agents-assignable.png)
+（Pi 页：已指派绿 / 未指派灰、无徽标无提示）、[`screenshots/d21-assigned-color.png`](screenshots/d21-assigned-color.png)
+（Kimi 页：单家时收回的理由）。
+
+**English:** every left-rail agent is now registered in the decision table (D-20) with its own projection
+template verified against upstream's own validators, and the 9 additive apps upstream's master sync skips
+(or only refreshes) are written live through their existing write functions (`write_live_direct`). Pool rows
+now colour themselves by whether the agent selected in the left rail holds them (green = assigned, grey =
+not), and the per-row holder chips and hint sentence are gone (D-21). Real-app testing exposed two unassign
+bugs (D-22): Hermes read back its live file at startup with `name` / `_cc_source` fields our projection
+lacked, so the fingerprint mismatched and unassign treated the row as hand-edited; projections for Hermes,
+Dsh, Codebuddy and ZCode were made exact fixed points of upstream's read-back shape and one integration test
+walks all 13 additive agents through assign -> list -> import_from_live -> unassign. For Kimi, whose
+upstream guard refuses to remove the provider owning `default_model`, unassign now hands the default to
+another live provider via `switch_and_commit` first, and when none exists reports `KIMI_DEFAULT_IN_USE`
+under the row without touching DB or live (mirroring upstream's own refusal; a config can never be emptied
+through upstream's public API). Live-removal failures are reported as `failed` outcomes instead of being
+thrown silently.
+
+### 13.32 池成为全部 agent 已有 provider 的去重并集（D-23）
+
+人在 Claude Code 页指出：正用着的 MiniMax 没出现在池里。查下来有两层缺口：**读取器只有四家**
+（`codec::READABLE_APP_IDS` = claude / codex / gemini / hermes，其余 15 家一律 `NO_READER`），
+**而且只有人点「收拢…」才读 `providers`**——原版已经填过的 provider 只要不是那四家、或者人没点过
+收拢，就永远进不了池。
+
+**19 家都有读取器。** `codec::read` 给 15 家各补一支"投影模板的逆"：claude-desktop 读
+`env`；grokbuild 委托 `grok_config::extract_model_config`（TOML 解析与字段表不抄）；agy 读
+`env` + `gateway.wireProtocol`（缺省 = `genai`，与 `agy_direct` 同一条规矩）；opencode 由 `npm`
+包名定协议；openclaw / pi / omp 共用 `baseUrl` + `api` + `apiKey`（pi / openclaw / omp 同一形状）；
+mcode / dsh 读 `options.baseURL` + `api`（dsh 认读回形状的顶层 `baseURL`）；kimi 读
+`provider.{type,base_url,api_key}`；copilot 读 `provider` 卡（旧环境变量形状先过上游
+`convert_legacy_settings`）；workbuddy / codebuddy 剥掉行里存的 `/chat/completions` 后缀（与其他家
+一样以基础地址入池，投影回去也不会叠两个后缀）；zcode 由 `kind` 定协议；qoder 由 `protocol` 定协议。
+读不出来的行仍报具体理由码（`NO_STATIC_KEY` / `NO_ADDRESS` / `UNKNOWN_WIRE` / …），不猜。
+`render_then_read_gives_back_the_same_facts` 扩成 19 家 × 每家模板支持的全部协议，逐对断言
+`project → codec::read` 读回同样的 `(base_url, api_key, wire)`。
+
+**自动收拢成去重并集。** `inventory::auto_collect` 扫全部 `providers` 可读行，身份 =
+`(归一化地址, 协议, Key)`：每个身份的第一条源行建一条池条目（`provider_pool.source_key` 照旧），
+后来别的 agent 上出现同一身份的源行写进新表 `provider_pool_source(source_key, pool_id, collected_at)`
+并进同一条——**不新建第二条**，这就是"去重并集"。schema v2 → **v3**（纯新增一张表，老库幂等升级）；
+`dao::delete_entry` 在同一个 SAVEPOINT 里级联删掉这条目的映射（不留悬空映射）；`dao::source_mapping`
+与 `dao::collected_source_keys` 把两处落点合成一份"收过没有"的判据，扫描与手动 `adopt` 共用同一份
+身份判据与映射（手动勾两个同身份的源行也只会得到一条池条目）。这仍只是"把已有凭据搬进池"：
+不指派（FR-1）、不改 `providers` 源行（§4.11 规矩 1）、不碰生效文件（I-3 完全不参与）。
+
+**每次运行都跑。** 两处入口，都是同一条幂等路径：① 启动序列里（上游 live 导入与 OMO 导入之后）
+`inventory::auto_collect_on_startup`；② 右栏每次挂载发一次新命令 `pool_auto_collect`（**命令面
+14 → 15**），补上"运行中别的 agent 里新增了 provider"的情况。真的有新可读行时才先整库备份
+（`has_pending_collection` 只读预检），无事可做时纯读零写入；靠 `collected_source_keys` 幂等，
+重跑只进 `already`。
+
+**不进并集的东西**（逐条有理由）：官方卡（`Excluded`：种子 id / 账号卡 id / 各家官方谓词 /
+`category == "official"`；`cn_official` 这类第三方预设不是官方）、我们的投影行（`pool-` 前缀）、
+读不出的行（OAuth / 无静态 Key / `x-api-key` 形状 / Bedrock 类无地址 / 未知协议）。**删掉一条池条目
+之后**，下次自动收拢会从仍持有它的源行重新收拢回来——并集的定义就是"agent 已有的 provider"。
+
+**验证**：`cargo test --lib -- downstream::` **153 条全过**（新增：19 家 × 各家协议往返的 `render_then_read_gives_back_the_same_facts`、`every_agent_in_app_type_all_has_a_reader_and_no_reader_is_unused`、`every_reader_refuses_an_empty_row_with_a_specific_reason`、`auto_collect_builds_a_deduped_union_across_agents`、`auto_collect_keeps_same_address_with_another_wire_or_key_apart`、`deleting_a_pool_entry_drops_its_mappings_and_next_run_rebuilds_the_union`、`manual_adopt_dedupes_by_identity_too`、`pending_check_is_read_only_and_false_once_everything_is_collected`）；前端 `tests/components/pool/` 69 条 + `tests/hooks/poolQueries.test.tsx` 11 条 + `tests/lib/poolApi.test.ts` 12 条 + `tests/lib/registeredCommands.test.ts` 1 条全过；`pnpm typecheck` 干净；
+守卫脚本绿（受控触点 8/8，自有行占比 97.5%）。**真机**：开发实例启动日志 `✓ Provider pool auto-collected: 1 new, 0 merged into existing entries`——Claude Code 页的 MiniMax 自动入池（`source_key = claude:<id>`，`meta.collectedBy = auto`），右栏 4 条条目里能看到它（[`screenshots/d23-auto-collected-union.png`](screenshots/d23-auto-collected-union.png)）；再往 dev 库里塞一条同地址同协议同 Key 的 kimi 行，切走再切回池视图（触发 `pool_auto_collect`）后 `provider_pool_source` 记下 `kimi:kimi-minimax-dup → pool-96f6…`，池条目数仍是 4（去重并集，不是第二批）。
+
+**English:** the pool is now a deduplicated union of the providers every agent already has (D-23). All 19
+agents got a codec reader (the inverse of their projection template, delegating to upstream extractors
+where one exists), and a round-trip test walks 19 agents x every wire their template supports through
+project -> read. `inventory::auto_collect` scans every readable `providers` row and keys identity by
+(normalised address, wire, key): the first row of an identity creates a pool entry, later rows for the
+same identity are recorded in the new `provider_pool_source` table (schema v3) and merged into that entry.
+It runs on every startup (after upstream's live imports) and again whenever the pool rail mounts
+(`pool_auto_collect`, command surface 14 -> 15); it backs up the database first only when there is
+something new, is idempotent, and writes nothing when there is nothing to do. Official cards, projected
+`pool-` rows and unreadable rows stay out of the union; deleting an entry cascades its source mappings,
+so the next run re-collects it from the agent rows that still hold it.
+
+
+### 13.33 Kimi 的池条目收不回来的原因；失败理由改成弹窗（D-24）
+
+人发来 Kimi Code 页与右栏两张图：池条目 Demo Vendor 已指派给 Kimi Code，点「收回」后行下面冒出红字"Kimi Code 正在用这条的模型，而 Kimi 配置里没有别的供应商可以接过去……"，条目也没收回。
+
+**原因（不是池的收回逻辑坏了）。** Kimi Code 的 `config.toml` 有一条上游不变量：`default_model` 指向的那家供应商不能被摘掉——上游的
+`kimi_config::apply_provider_unchecked` 会拒绝（"Select another default model in Kimi Code before removing this model
+or provider"），上游自己删当前那家也吃同一句拒绝。池在 D-22 已经做了能做的：`yield_kimi_default` 先看默认是否正归这条，
+是的话在 Kimi 已有供应商里找另一家（官方登录优先），经上游 `switch_and_commit` 把默认交过去，再用
+`remove_from_live_config` 摘掉（集成测试 `kimi_unassign_hands_the_default_over_or_reports_it_cleanly` 覆盖了这条成功路）。
+这台 dev home 的 `.kimi-code/config.toml` 里只有池投影出来的这一家（没有登录过 Kimi Code 官方账号），默认交不出去，
+于是返回 `KIMI_DEFAULT_IN_USE`，库里的接线、providers 行与 live 文件全都原样不动——否则会出现"库里说没指派、Kimi
+却还在用它"的两边不一致。上游没有"把 Kimi 配置清空"的公开写口；要清空只能直接改写 `config.toml`，池不这么做（I-3）。
+可行路径：在 Kimi Code 里登录官方账号或添加另一家供应商后再收回；或者先用池把第二条指派给 Kimi，再把默认那条收回。
+
+**界面（人明确要求的）。** 失败 / 被拒的理由不再画在池行下面：`PoolEntryGlobalRow` 里那个 `[data-outcome]` 的红字 `<p>`
+删掉，新增 `src/components/pool/PoolOutcomeDialog.tsx`（复用上游 `ui/dialog`，`zIndex="alert"`），在 `PoolRail` 的
+assign / unassign `onSuccess` 里看到 `state === "failed" | "blocked"` 就打开，标题「操作未完成 / Action not
+completed」、上下文「条目名 · agent 名」、理由句（仍按 `pool.reason.<code>` 翻译，不在组件里重抄判定）、关闭按钮。
+新文案 `pool.alert.title` / `pool.alert.close` 进自有 bundle（en / zh 同步）。
+
+**验证**：前端池相关测试 93 条全过（`PoolRail.test.tsx` 新增一条：`failed` 的收回打开 dialog、行内不再有
+`[data-outcome]` 也不出现理由句）；`pnpm typecheck`、守卫脚本绿。**真机**：dev 窗口切到 Kimi Code 点 Demo Vendor 的「收回」，
+弹窗显示「操作未完成 · Demo Vendor · Kimi Code」与理由原文，行下不再有红字（截图
+[`screenshots/d24-unassign-error-dialog.png`](screenshots/d24-unassign-error-dialog.png)）。
+
+**English:** the Kimi entry could not be unassigned because Kimi's own config guard (`kimi_config::apply_provider_unchecked`)
+refuses to remove the provider that owns `default_model`; the pool already hands the default to another Kimi provider when one
+exists (`yield_kimi_default`), but the dev home's Kimi config contains only the projected pool provider, so there is nobody to
+hand it to and the pool reports `KIMI_DEFAULT_IN_USE` without touching DB or live (upstream has no public API to empty a Kimi
+config, and the pool does not rewrite live config files itself - I-3). Signing in to Kimi Code or adding another provider there
+(or assigning a second pool entry to Kimi first) makes unassign work. The failure/blocked reason is no longer drawn under the
+provider row: a new `PoolOutcomeDialog` (Radix Dialog, alert z-index) shows the title, entry/app context, the translated reason
+and a close button, opened by `PoolRail` whenever an assign/unassign outcome is `failed` or `blocked`.
+
+
+### 13.34 去掉累加式应用中栏的「已添加 / 可添加」分组标题（D-25）
+
+人贴 MiniMax Code 页截图，把中栏的「已添加 · 1 (?)」与「可添加 · 0」两行圈起来：「红框里的文字没有意义了，可以去掉」。
+
+这两行是上游 `ProviderList` 的 `buildAdditiveSections` 生成的 `providerCard.section.added` / `available`
+标题（累加式应用把供应商分成"写进配置的 / 还没添加的"）。池接管后它们与右栏的池状态重复，也不再有意义；
+但 `ProviderList.tsx` 与 `presentation.ts` 是上游文件，受控触点 8/8 已满、不动它们。
+
+做法在自有包壳 `PoolAssignedView.tsx`：`appHas(appType, "additive")` 为真时给包层加
+`[&_div:has(>h2)]:hidden [&_section>div.pt-1]:hidden`（Tailwind 3.4 arbitrary variant，真机 WebView2 已验证生效）——
+`ProviderList` 里唯一直接含 `<h2>` 的容器就是 `renderSectionTitle`，所以只藏标题（含 `?` 帮助图标）与
+分组标题外圈的 `pt-1` 留白；同一行里的搜索框、卡片、空态文字都不动。切换式应用（claude / codex / …）不加这个
+class。包层新增 `data-pool-assigned-view={appType}` 与 `data-hide-additive-headings`，`PoolRail.test.tsx` 新增一条
+钉住"mcode 有、claude 没有"。**验证**：池相关前端测试 95 条全过；`pnpm typecheck`、守卫脚本绿；dev 窗口 MiniMax Code
+页两条分组标题消失，布局与右栏不变（截图 [`screenshots/d25-no-additive-headings.png`](screenshots/d25-no-additive-headings.png)）。
+
+**English:** the two group headings "Added · N / Available · N" above the cards on additive-mode apps come from
+upstream `ProviderList` (`buildAdditiveSections`). They no longer mean anything once the pool rail exists, and
+`ProviderList.tsx` / `presentation.ts` are upstream files outside our touch budget. `PoolAssignedView` therefore adds
+Tailwind classes `[&_div:has(>h2)]:hidden [&_section>div.pt-1]:hidden` to its shell when `appHas(appType, "additive")`
+is true, hiding only the `renderSectionTitle` containers (the only divs directly containing an `h2`) and their padding;
+the search row, cards and empty-state text are untouched, and switch-mode apps do not get the class.
+
+
+### 13.35 OpenCode 已在 live 配置却显示「还没有添加供应商。」——live id 缓存没有失效（D-26）
+
+人在 OpenCode 页圈出「已添加」分组里的空态虚线框："这个框不对"：右栏 DeepSeek 明明是已指派给 OpenCode 的池条目，
+`opencode.json` 里也写着它，中栏那张卡却带 `+`（可添加）、上面还画着"还没有添加供应商。"。
+
+原因在缓存：`ProviderList` 的 `isInConfig` 对 OpenCode / OpenClaw / Hermes / ZCode 不看 `providers.meta`，而是
+各自一条查询（`opencodeLiveProviderIds` 等，Pi / Omp 是 `currentState`）。池的指派 / 收回 / 编辑 / 删除过去只失效了
+`["providers", appType]`，这些查询在停留同一页时不重取，于是一直拿"指派之前"的答案——卡被分进可添加，空的已添加分组
+画出空态框。
+
+修法在自有数据层 `src/lib/query/pool.ts`：`invalidateAdditiveLiveIds` 把九把 key 一并失效，接进指派 / 收回 / 编辑 /
+删除四条写路径的 `onSuccess`。`poolQueries.test.tsx` 新增一条：指派与收回后都失效了
+`opencodeLiveProviderIds`、`openclaw/liveProviderIds`、`hermes/liveProviderIds`、`zcode/liveProviderIds`、`pi/currentState`。
+**验证**：池相关前端测试 95 条全过，`pnpm typecheck`、守卫脚本绿；dev 窗口 OpenCode 页收回再指派 DeepSeek，卡落进
+「已添加」（按钮变「移除」）、空态虚线框消失（截图 [`screenshots/d26-opencode-live-ids-refreshed.png`](screenshots/d26-opencode-live-ids-refreshed.png)）。
+
+**English:** the empty "no providers added yet" box on the OpenCode page showed because OpenCode (like OpenClaw,
+Hermes and ZCode, plus Pi/Omp current state) decides "in live config" from its own live-id query rather than
+`providers.meta`. Pool assign/unassign/update/delete only invalidated `["providers", appType]`, so those
+queries stayed stale on the same page and the assigned card was drawn as available. `src/lib/query/pool.ts`
+now invalidates all of those additive live-id / default-model / current-state keys on every pool write; verified
+live on the OpenCode page (card lands in added with a remove button, empty box gone).
+
+
+### 13.36 中栏上方空白收紧；中栏顺序跟着右侧池走（D-27）
+
+人贴 Pi 页截图，红框指出中栏「指派给 Pi」计数条与第一张卡之间的大块空白，并要求"中间栏的 provider 排序需要以
+右侧 provider 池的排序为准"（当时中栏 Demo Vendor 在 DeepSeek 之前，右栏次序是 DeepSeek、Demo Vendor…）。
+
+**空白（①）。** D-25 只藏了分组标题本身，上游为"把第一个分组标题抬到搜索行"留的 `flex min-h-8 items-center gap-3`
+空壳行仍在，加上外层 `pt-4` 与 `space-y-4`，看上去就是一大块空的。`PoolAssignedView` 的累加式 class 上再加
+`[&_div.min-h-8:not(:has(input))]:hidden`：没有输入框时整行不占位；点开搜索后行里出现 `input`，选择器不命中，搜索框
+照常显示（`min-h-8` 全仓只有这一处）。空白大约减半。
+
+**顺序（②）。** 上游 `ProviderList` 用 `sortProvidersForDisplay`（`sortIndex` → `createdAt` → 名字）排序，池投影行的
+`sortIndex` 为空、`createdAt` 是各自入池时间，而右栏是 `pool_list_entries` 的次序（`sort_index` 在前，其余按名字），
+两边自然对不上。新增自有 hook `usePoolOrderedProviders`：在 `App.tsx` 把 `providers` 传给 `ProviderList` 之前，把命中的
+池条目按池里先后放到最前（每行给临时 `sortIndex = 0..k-1`，本地行依次拿 `k..` 保持原有相对顺序）——上游自己的排序
+于是稳定产出池的顺序。只改内存里的展示顺序，不写库、不增删行。**验证**：池相关前端测试 96 条全过（新增
+`usePoolOrderedProviders` 用例断言键顺序与临时 `sortIndex`）；`pnpm typecheck`、守卫脚本绿；dev 窗口 Pi 页空白收紧、
+DeepSeek 在 Demo Vendor 之上，与右栏顺序一致（截图
+[`screenshots/d27-middle-order-spacing.png`](screenshots/d27-middle-order-spacing.png)）。
+
+**English:** (1) after D-25 hid the additive section headings, upstream's empty lifted-title row (`flex min-h-8`) still
+occupied space; `PoolAssignedView` now hides it when it contains no input (`div.min-h-8:not(:has(input))`), while the search
+row reappears as soon as it has an input. (2) upstream `ProviderList` sorts by `sortIndex -> createdAt -> name`, which did
+not match the pool rail's `pool_list_entries` order for projected rows; a new `usePoolOrderedProviders` hook reorders the
+`providers` map in `App.tsx` before handing it to `ProviderList` and assigns temporary `sortIndex` values following pool
+order (pool rows first 0..k-1, local rows after in their previous relative order). Display-only; nothing written. Verified on
+the Pi page (screenshot `d27-middle-order-spacing.png`).
+
 ---
 
-*本文与 PLAN.md 同处 `downstream/`，上游永不创建该路径 → 零合并冲突。文档中的状态陈述截至 2026-12-16：`downstream/` 文档、`src-tauri/src/downstream/` 后端（含本批新增的 `codec.rs` 与 `inventory.rs`）、前端数据层与右栏、M0 的守卫三件套（T-02）、M3 的右栏与真机截图都在本地分支 `downstream` 上提交。远端 fork 停在 `9b7bdc799`（那 4 个文档提交是人点头推的，A-10 一次授权只管一次）；之后这一串提交（代码 `6597513c9` · 文档 `9703d2db7` · 修构建洞 `5b0607f3d` · 实测与脚本 `69a35ff2c`，再加今天拆开关这一批）**都在本地，等一句话再推**。自有 workflow 此前已真跑过一次（§13.16：三 job，两红）。§13 是最近一次实现回写（§13.16 = CI 首跑，§13.17 = 存量 provider 读真库，§13.18 = 存量收拢落地，§13.19 = 真库覆盖率实测，§13.20 = 不带 cfg(test) 的构建洞，§13.21 = 拆掉那个总开关（D-9），§13.22 = 投影卡改口 + 编辑器换成上游那张（D-10 / D-11））。逐日进度见 [PROGRESS.md](PROGRESS.md)。*
+*本文与 PLAN.md 同处 `downstream/`，上游永不创建该路径 → 零合并冲突。文档中的状态陈述截至 2026-12-16：`downstream/` 文档、`src-tauri/src/downstream/` 后端（含本批新增的 `codec.rs` 与 `inventory.rs`）、前端数据层与右栏、M0 的守卫三件套（T-02）、M3 的右栏与真机截图都在本地分支 `downstream` 上提交。远端 fork 停在 `9b7bdc799`（那 4 个文档提交是人点头推的，A-10 一次授权只管一次）；之后这一串提交（代码 `6597513c9` · 文档 `9703d2db7` · 修构建洞 `5b0607f3d` · 实测与脚本 `69a35ff2c`，再加今天拆开关这一批）**都在本地，等一句话再推**。自有 workflow 此前已真跑过一次（§13.16：三 job，两红）。§13 是最近一次实现回写（§13.16 = CI 首跑，§13.17 = 存量 provider 读真库，§13.18 = 存量收拢落地，§13.19 = 真库覆盖率实测，§13.20 = 不带 cfg(test) 的构建洞，§13.21 = 拆掉那个总开关（D-9），§13.22 = 投影卡改口 + 编辑器换成上游那张（D-10 / D-11），§13.30 = Hermes 可指派 + 行样式（D-18 / D-19），§13.31 = 19 家都可指派 / 收回、行色与读回固定点（D-20 / D-21 / D-22），§13.32 = 全部 agent 已有 provider 的去重并集（D-23），§13.33 = 收不回来的原因 + 失败理由改成弹窗（D-24），§13.34 = 去掉累加式应用的「已添加 / 可添加」分组标题（D-25），§13.35 = OpenCode 的 live id 缓存未失效（D-26），§13.36 = 中栏空白收紧 + 顺序跟池走（D-27））。逐日进度见 [PROGRESS.md](PROGRESS.md)。*

@@ -58,6 +58,20 @@ export interface PoolAssignment {
    * 而不是继续画一个点得动却什么也不发生的"已指派"。
    */
   projected?: boolean;
+  /**
+   * 这一份**曾经**投影出来过吗（后端看的是接线行上的指纹）。
+   *
+   * 它把"行不在"分成两种，界面说的不是同一句话：
+   * - `true` + `projected: false` → 投影出来过，后来那一行没了 → "被删掉了 · 重新投影"（T-70）。
+   * - `false` + `projected: false` → **从来没投影出来过**（被判定拒了 / 投影失败了）。
+   *   这时候说"被删掉了"是撒谎——没有东西被删过。
+   */
+  everProjected?: boolean;
+  /**
+   * 这一份要**经本地路由器**才生效吗（协议不匹配、但路由器转得动）。
+   * 判定表只有一份，在 Rust 里算好送过来（I-8）。
+   */
+  routed?: boolean;
 }
 
 /** 创建 / 更新入参。`id` 只在更新时用，且必须带 `pool-` 前缀（DEV-PLAN §13.2 旁注）。 */
@@ -83,8 +97,11 @@ export interface PoolEntryInput {
 }
 
 /**
- * 逐 agent 的结局。**六个**，不是四个：`needsRouter` / `blocked` 在任何写入发生
- * 之前就被判定表拒掉，一个字节都没碰。
+ * 逐 agent 的结局。**六个**，不是四个。
+ *
+ * `blocked` 是"写之前就被判定表拒掉"的结局，一个字节都没碰；`needsRouter` 现在说的是
+ * 另一件事：那一行**写好了**，但它不是直连卡，要经本地路由器才生效（T-25b 落地后
+ * 路由投影真的会写出那一行，见 DEV-PLAN §13.27）。
  */
 export type ApplyState =
   | "appliedLive"
@@ -191,6 +208,17 @@ export interface PoolScanReport {
 
 export interface PoolAdoptReport {
   created: { poolId: string; sourceKey: string; name: string }[];
+  already: { poolId: string; sourceKey: string; name: string }[];
+  failed: { sourceKey: string; error: string }[];
+}
+
+/**
+ * 自动收拢（D-23）：每次运行时把全部 agent 已有的 provider 收进池、按
+ * (地址, 协议, Key) 去重成并集。`merged` 是身份与池里已有条目相同、被并进去的源行。
+ */
+export interface PoolCollectReport {
+  created: { poolId: string; sourceKey: string; name: string }[];
+  merged: { poolId: string; sourceKey: string; name: string }[];
   already: { poolId: string; sourceKey: string; name: string }[];
   failed: { sourceKey: string; error: string }[];
 }

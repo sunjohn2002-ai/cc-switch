@@ -94,6 +94,7 @@ import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
 // 下游分支自有：Provider Pool 的右栏与中栏包层（DEV-PLAN T-30/T-35，受控触点 2）。
 // 两者**总是**渲染：池没有可关的状态（DEV-PLAN §11 D-9），所以这里没有开关要读。
 import { PoolRail } from "@/components/pool/PoolRail";
+import { usePoolOrderedProviders } from "@/components/pool/usePoolOrderedProviders";
 import { PoolAssignedView } from "@/components/pool/PoolAssignedView";
 import { useUnassignPoolEntry } from "@/lib/query/pool";
 import { isPoolRowId } from "@/types/pool";
@@ -439,7 +440,9 @@ function App() {
     isProxyRunning: currentAppUsesProxy && isProxyRunning,
   });
   const { data: piCurrentState } = usePiCurrentState(activeApp === "pi");
-  const providers = useMemo(() => data?.providers ?? {}, [data]);
+  const rawProviders = useMemo(() => data?.providers ?? {}, [data]);
+  // D-27：中栏的 provider 行按右侧 Provider 池的顺序排（池条目按池里的先后在前）
+  const providers = usePoolOrderedProviders(rawProviders);
   const currentProviderId = data?.currentProviderId ?? "";
   const isOpenClawView = activeApp === "openclaw" && isAppPage(currentView);
   const { data: openclawHealthWarnings = [] } =

@@ -39,7 +39,7 @@ use crate::services::provider::official_account_cards::is_official_for_app;
 
 use super::codec::{self, Draft, Refusal};
 use super::dao;
-use super::model::Wire;
+use super::model::{PoolEntry, Wire};
 
 /// 收拢完成标记（自有命名空间，不占上游 `user_version` 梯子）。
 /// 只在这台机器真的做过一次收拢之后写。今天界面**不**按它分支（右栏的空态提示只看
@@ -492,18 +492,13 @@ pub fn scan(conn: &Connection) -> Result<ScanReport, AppError> {
 }
 
 /// 已经收拢过的源行（用于幂等：再点一次"重新扫描"不会长出第二批同样的条目）。
+///
+/// D-23 起"收拢过"有两种落点：`provider_pool.source_key`（条目自己的源行）与
+/// `provider_pool_source`（同身份去重并进来的源行）。两者都算，交给 [`dao`] 一处查。
 pub fn adopted_source_keys(
     conn: &Connection,
 ) -> Result<std::collections::HashSet<String>, AppError> {
-    let mut stmt = conn
-        .prepare("SELECT source_key FROM provider_pool WHERE source_key IS NOT NULL")
-        .map_err(|e| AppError::Database(format!("source_key read failed: {e}")))?;
-    let keys = stmt
-        .query_map([], |row| row.get::<_, String>(0))
-        .map_err(|e| AppError::Database(format!("source_key query failed: {e}")))?
-        .filter_map(|item| item.ok())
-        .collect();
-    Ok(keys)
+    dao::collected_source_keys(conn)
 }
 
 /// 地址归一化：小写 scheme + host、去默认端口、去尾部 `/`。
@@ -639,6 +634,7 @@ pub struct AdoptReport {
 /// 一个字节（§4.11 规矩 1）、不碰生效文件（I-3 因此完全不参与这一步）。
 pub fn adopt(conn: &Connection, source_keys: &[String], at: i64) -> Result<AdoptReport, AppError> {
     let rows = scan_rows(conn)?;
+    let mut entries = dao::list_entries(conn)?;
     let mut report = AdoptReport {
         created: Vec::new(),
         already: Vec::new(),
@@ -667,6 +663,17 @@ pub fn adopt(conn: &Connection, source_keys: &[String], at: i64) -> Result<Adopt
             });
             continue;
         };
+        // D-23：与自动收拢同一份身份判据——池里已经有一条 (地址, 协议, Key) 相同的条目时
+        // 不再建第二条，把这条源行记进映射并进那条（否则手动收拢会绕过自动收拢的去重）。
+        if let Some(pool_id) = find_identity_match(&entries, draft) {
+            dao::record_source_mapping(conn, wanted, &pool_id, at)?;
+            report.already.push(AdoptedOne {
+                pool_id,
+                source_key: wanted.to_string(),
+                name: row.provider.name.clone(),
+            });
+            continue;
+        }
         let meta = serde_json::json!({
             "source": "adopted",
             "sourceApp": row.app_id,
@@ -687,11 +694,14 @@ pub fn adopt(conn: &Connection, source_keys: &[String], at: i64) -> Result<Adopt
                 meta,
             },
         )? {
-            dao::Adopted::Created(entry) => report.created.push(AdoptedOne {
-                pool_id: entry.id.clone(),
-                source_key: wanted.to_string(),
-                name: entry.name.clone(),
-            }),
+            dao::Adopted::Created(entry) => {
+                report.created.push(AdoptedOne {
+                    pool_id: entry.id.clone(),
+                    source_key: wanted.to_string(),
+                    name: entry.name.clone(),
+                });
+                entries.push(*entry);
+            }
             dao::Adopted::Already { pool_id } => report.already.push(AdoptedOne {
                 pool_id,
                 source_key: wanted.to_string(),
@@ -701,6 +711,183 @@ pub fn adopt(conn: &Connection, source_keys: &[String], at: i64) -> Result<Adopt
     }
 
     Ok(report)
+}
+
+/// D-23 的"并集"身份：`(归一化地址, 协议, Key)`。三个都一样才算同一家——
+/// 同地址但换协议（例如同一个网关的 anthropic 与 openai 两个入口）或换 Key
+/// 都是独立条目，不做合并。
+fn identity_of_draft(draft: &Draft) -> (String, Wire, String) {
+    (
+        address_key(&draft.base_url),
+        draft.wire,
+        draft.api_key.clone(),
+    )
+}
+
+fn identity_of_entry(entry: &PoolEntry) -> (String, Wire, String) {
+    (
+        address_key(&entry.base_url),
+        entry.wire,
+        entry.api_key.clone(),
+    )
+}
+
+fn find_identity_match(entries: &[PoolEntry], draft: &Draft) -> Option<String> {
+    let wanted = identity_of_draft(draft);
+    entries
+        .iter()
+        .find(|entry| identity_of_entry(entry) == wanted)
+        .map(|entry| entry.id.clone())
+}
+
+/// 这个源行对应的池条目（不论它是不是这条目的"第一条"源行）。
+fn source_key_of(row: &Scanned) -> String {
+    format!("{}:{}", row.app_id, row.provider.id)
+}
+
+/// 一次自动收拢的结果（逐条报告，与 [`AdoptReport`] 同一风格）。
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectReport {
+    /// 新建了池条目的源行（每个身份的第一条）
+    pub created: Vec<AdoptedOne>,
+    /// 身份与池里已有条目相同、被并进去的源行（记进 `provider_pool_source`）
+    pub merged: Vec<AdoptedOne>,
+    /// 之前已经收拢过的源行（幂等重放）
+    pub already: Vec<AdoptedOne>,
+    pub failed: Vec<FailedOne>,
+}
+
+impl CollectReport {
+    /// 这次真的往池里加了东西（新建或合并）没有。
+    pub fn changed_anything(&self) -> bool {
+        !self.created.is_empty() || !self.merged.is_empty()
+    }
+}
+
+/// 只读：还有没有没被收拢过的可读源行。用来决定自动收拢前要不要先做整库备份，
+/// 以及在无事可做时零写入（不建 `provider_pool_source` 行、不碰 settings）。
+pub fn has_pending_collection(conn: &Connection) -> Result<bool, AppError> {
+    let collected = dao::collected_source_keys(conn)?;
+    let rows = scan_rows(conn)?;
+    Ok(rows
+        .iter()
+        .any(|row| row.verdict == Verdict::Adoptable && !collected.contains(&source_key_of(row))))
+}
+
+/// D-23：每次运行时把**全部 agent 已有的 provider** 收拢进池，形成一个去重并集。
+///
+/// 规矩：
+/// - 身份 = `(归一化地址, 协议, Key)`。第一条建池条目；后来别的 agent 上出现同一身份，
+///   记进 `provider_pool_source` 并进同一条，**不新建第二条**。
+/// - 幂等：收过的源行（两张落点并集）直接跳进 `already`，再跑几次都不会长出新行。
+/// - 官方卡（[`Verdict::Excluded`]）与读不出的行（[`Verdict::Refused`]）不进并集。
+/// - `providers` 源行一个字节都不改（§4.11 规矩 1）；不指派（FR-1）、不碰生效文件。
+pub fn auto_collect(conn: &Connection, at: i64) -> Result<CollectReport, AppError> {
+    let rows = scan_rows(conn)?;
+    let mut collected = dao::collected_source_keys(conn)?;
+    let mut entries = dao::list_entries(conn)?;
+    let mut report = CollectReport::default();
+
+    for row in &rows {
+        if row.verdict != Verdict::Adoptable {
+            continue;
+        }
+        let Some(draft) = &row.draft else { continue };
+        let source_key = source_key_of(row);
+
+        if collected.contains(&source_key) {
+            report.already.push(AdoptedOne {
+                pool_id: dao::source_mapping(conn, &source_key)?.unwrap_or_default(),
+                source_key,
+                name: row.provider.name.clone(),
+            });
+            continue;
+        }
+
+        if let Some(pool_id) = find_identity_match(&entries, draft) {
+            dao::record_source_mapping(conn, &source_key, &pool_id, at)?;
+            collected.insert(source_key.clone());
+            report.merged.push(AdoptedOne {
+                pool_id,
+                source_key,
+                name: row.provider.name.clone(),
+            });
+            continue;
+        }
+
+        let meta = serde_json::json!({
+            "source": "adopted",
+            "collectedBy": "auto",
+            "sourceApp": row.app_id,
+            "sourceId": row.provider.id,
+            "readVia": draft.read_via,
+            "lost": draft.lost,
+            "model": draft.model,
+            "adoptedAt": at,
+        });
+        match dao::adopt_entry(
+            conn,
+            dao::AdoptInput {
+                source_key: source_key.clone(),
+                name: row.provider.name.clone(),
+                base_url: draft.base_url.clone(),
+                api_key: draft.api_key.clone(),
+                wire: draft.wire,
+                meta,
+            },
+        ) {
+            Ok(dao::Adopted::Created(entry)) => {
+                collected.insert(source_key.clone());
+                report.created.push(AdoptedOne {
+                    pool_id: entry.id.clone(),
+                    source_key,
+                    name: entry.name.clone(),
+                });
+                entries.push(*entry);
+            }
+            Ok(dao::Adopted::Already { pool_id }) => {
+                collected.insert(source_key.clone());
+                report.already.push(AdoptedOne {
+                    pool_id,
+                    source_key,
+                    name: row.provider.name.clone(),
+                });
+            }
+            Err(err) => report.failed.push(FailedOne {
+                source_key,
+                error: err.to_string(),
+            }),
+        }
+    }
+
+    if report.changed_anything() {
+        mark_onboarded(conn, at)?;
+    }
+    Ok(report)
+}
+
+/// 启动时跑一次自动收拢（D-23）。有活才干（先整库备份，再写池），无事时纯读、零写入。
+pub fn auto_collect_on_startup(db: &crate::database::Database) -> Result<CollectReport, AppError> {
+    let pending = {
+        let conn = db
+            .conn
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        super::schema::ensure(&conn)?;
+        has_pending_collection(&conn)?
+    };
+    if pending && db.backup_database_file()?.is_none() {
+        return Err(AppError::Config(
+            "数据库文件不存在，未做备份，自动收拢取消".to_string(),
+        ));
+    }
+    let conn = db
+        .conn
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let at = chrono::Utc::now().timestamp_millis();
+    auto_collect(&conn, at)
 }
 
 #[cfg(test)]
@@ -781,7 +968,7 @@ mod tests {
             json!({}),
             Some("official"),
         );
-        // 没有读取器的家
+        // 读不出的行（D-23 起 kimi 有读取器，空配置拒在 NO_STATIC_KEY）
         insert(&conn, "kimi", "k1", "Kimi", json!({}), None);
 
         let view = inventory(&conn).unwrap();
@@ -794,7 +981,8 @@ mod tests {
         assert_eq!(view.onboarded_at, None);
 
         let kimi = view.per_app.iter().find(|c| c.app_id == "kimi").unwrap();
-        assert_eq!(kimi.no_reader, 1);
+        assert_eq!(kimi.no_reader, 0, "D-23 起 kimi 有读取器");
+        assert_eq!(kimi.no_static_key, 1);
         assert_eq!(kimi.readable, 0);
     }
 
@@ -1170,13 +1358,208 @@ mod tests {
         assert_eq!(report.failed[0].source_key, "claude:gone");
     }
 
-    /// 没读取器的行即使被点名也不该进池（前端理论上勾不到它，这里补后端这一半）。
+    /// 读不出的行即使被点名也不该进池（前端理论上勾不到它，这里补后端这一半）。
     #[test]
-    fn a_row_without_a_reader_cannot_be_adopted_even_if_named() {
+    fn a_refused_row_cannot_be_adopted_even_if_named() {
         let conn = conn_with_upstream();
-        insert(&conn, "kimi", "k", "没读取器", json!({}), None);
+        insert(&conn, "kimi", "k", "空配置", json!({}), None);
         let report = adopt(&conn, &["kimi:k".to_string()], 1700000000).unwrap();
         assert!(report.created.is_empty());
         assert_eq!(report.failed.len(), 1);
+    }
+
+    fn kimi_row(url: &str, key: &str) -> serde_json::Value {
+        json!({ "provider": { "type": "anthropic", "base_url": url, "api_key": key } })
+    }
+
+    /// D-23：不同 agent 上同一身份（地址 + 协议 + Key）只进池一条，其余记进映射；
+    /// 不同身份各自成条——这就是"去重并集"。
+    #[test]
+    fn auto_collect_builds_a_deduped_union_across_agents() {
+        let conn = conn_with_upstream();
+        insert(
+            &conn,
+            "claude",
+            "c1",
+            "Claude 上的 A",
+            claude_row(URL, KEY),
+            None,
+        );
+        insert(&conn, "kimi", "k1", "Kimi 上的 A", kimi_row(URL, KEY), None);
+        insert(
+            &conn,
+            "kimi",
+            "k2",
+            "Kimi 上的 B",
+            kimi_row("https://198.51.100.9/v1", KEY),
+            None,
+        );
+        // 官方卡不进并集
+        insert(
+            &conn,
+            "claude",
+            "card-1",
+            "订阅卡",
+            claude_row("https://203.0.113.5/v1", KEY),
+            Some("official"),
+        );
+        let before = snapshot(&conn);
+
+        let first = auto_collect(&conn, 1700000000).unwrap();
+        assert_eq!(first.created.len(), 2, "两种身份 → 两条池条目");
+        assert_eq!(first.merged.len(), 1, "kimi 的 A 并进 claude 的 A");
+        assert!(first.failed.is_empty());
+        assert_eq!(
+            first.merged[0].pool_id,
+            first
+                .created
+                .iter()
+                .find(|c| c.source_key == "claude:c1")
+                .unwrap()
+                .pool_id
+        );
+        let pool: i64 = conn
+            .query_row("SELECT COUNT(*) FROM provider_pool", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(pool, 2, "去重并集：三个可读源行只长出两条池条目");
+        assert_eq!(snapshot(&conn), before, "源行逐字节不变");
+        assert_eq!(onboarded_at(&conn), Some(1700000000));
+
+        // 幂等：再跑一次不新建、不重复合并
+        let second = auto_collect(&conn, 1700000001).unwrap();
+        assert!(second.created.is_empty() && second.merged.is_empty());
+        assert_eq!(second.already.len(), 3);
+        let pool: i64 = conn
+            .query_row("SELECT COUNT(*) FROM provider_pool", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(pool, 2);
+
+        // 扫描里映射过的源行也标成"已在池里"
+        let report = scan(&conn).unwrap();
+        let mapped = report
+            .groups
+            .iter()
+            .flat_map(|g| &g.candidates)
+            .find(|c| c.source_key == "kimi:k1")
+            .unwrap();
+        assert!(mapped.already_adopted);
+    }
+
+    /// 同地址不同协议（或不同 Key）是不同身份，不合并。
+    #[test]
+    fn auto_collect_keeps_same_address_with_another_wire_or_key_apart() {
+        let conn = conn_with_upstream();
+        insert(
+            &conn,
+            "claude",
+            "a",
+            "Anthropic 入口",
+            claude_row(URL, KEY),
+            None,
+        );
+        insert(
+            &conn,
+            "kimi",
+            "b",
+            "Chat 入口",
+            json!({ "provider": { "type": "openai", "base_url": URL, "api_key": KEY } }),
+            None,
+        );
+        insert(
+            &conn,
+            "kimi",
+            "c",
+            "另一把 Key",
+            kimi_row(URL, "sk-****another-fake-key"),
+            None,
+        );
+        let report = auto_collect(&conn, 1700000000).unwrap();
+        assert_eq!(report.created.len(), 3);
+        assert!(report.merged.is_empty());
+    }
+
+    /// 删掉池条目时它的映射跟着走（不留悬空映射），下一次运行重新收拢得到同一个并集。
+    #[test]
+    fn deleting_a_pool_entry_drops_its_mappings_and_next_run_rebuilds_the_union() {
+        let conn = conn_with_upstream();
+        insert(
+            &conn,
+            "claude",
+            "c1",
+            "Claude 上的 A",
+            claude_row(URL, KEY),
+            None,
+        );
+        insert(&conn, "kimi", "k1", "Kimi 上的 A", kimi_row(URL, KEY), None);
+        auto_collect(&conn, 1700000000).unwrap();
+        let pool_id: String = conn
+            .query_row("SELECT id FROM provider_pool", [], |r| r.get(0))
+            .unwrap();
+        super::super::dao::delete_entry(&conn, &pool_id, true).unwrap();
+        let mappings: i64 = conn
+            .query_row("SELECT COUNT(*) FROM provider_pool_source", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(mappings, 0, "条目的映射要跟着删");
+
+        let again = auto_collect(&conn, 1700000001).unwrap();
+        assert_eq!(again.created.len(), 1);
+        assert_eq!(again.merged.len(), 1);
+        let pool: i64 = conn
+            .query_row("SELECT COUNT(*) FROM provider_pool", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(pool, 1);
+    }
+
+    /// 手动收拢也走去重：池里已有同身份条目时并进去而不是再建一条。
+    #[test]
+    fn manual_adopt_dedupes_by_identity_too() {
+        let conn = conn_with_upstream();
+        insert(
+            &conn,
+            "claude",
+            "c1",
+            "Claude 上的 A",
+            claude_row(URL, KEY),
+            None,
+        );
+        insert(&conn, "kimi", "k1", "Kimi 上的 A", kimi_row(URL, KEY), None);
+        auto_collect(&conn, 1700000000).unwrap();
+        // 把 kimi 的映射清掉，模拟"自动收拢没跑过、只有 claude 那条在池里"
+        conn.execute("DELETE FROM provider_pool_source", [])
+            .unwrap();
+        let report = adopt(&conn, &["kimi:k1".to_string()], 1700000001).unwrap();
+        assert!(report.created.is_empty());
+        assert_eq!(report.already.len(), 1);
+        let pool: i64 = conn
+            .query_row("SELECT COUNT(*) FROM provider_pool", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(pool, 1);
+    }
+
+    /// 无事可做时预览/自动收拢都零写入：不备份、不建表行、不碰 settings。
+    #[test]
+    fn pending_check_is_read_only_and_false_once_everything_is_collected() {
+        let conn = conn_with_upstream();
+        insert(&conn, "claude", "c1", "A", claude_row(URL, KEY), None);
+        assert!(has_pending_collection(&conn).unwrap());
+        auto_collect(&conn, 1700000000).unwrap();
+        assert!(!has_pending_collection(&conn).unwrap());
+        let settings_before: i64 = conn
+            .query_row("SELECT COUNT(*) FROM settings", [], |r| r.get(0))
+            .unwrap();
+        let pool_before: i64 = conn
+            .query_row("SELECT COUNT(*) FROM provider_pool", [], |r| r.get(0))
+            .unwrap();
+        assert!(!has_pending_collection(&conn).unwrap());
+        let settings_after: i64 = conn
+            .query_row("SELECT COUNT(*) FROM settings", [], |r| r.get(0))
+            .unwrap();
+        let pool_after: i64 = conn
+            .query_row("SELECT COUNT(*) FROM provider_pool", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(settings_after, settings_before);
+        assert_eq!(pool_after, pool_before);
     }
 }

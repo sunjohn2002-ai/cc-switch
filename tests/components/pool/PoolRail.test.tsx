@@ -19,6 +19,7 @@ const apiMocks = vi.hoisted(() => ({
   inventory: vi.fn(),
   scanProviders: vi.fn(),
   adoptProviders: vi.fn(),
+  autoCollect: vi.fn(),
   translate: vi.fn(),
   allAssignments: vi.fn(),
 }));
@@ -131,7 +132,8 @@ import type {
  * 三件事是这些测试的存在理由：
  *
  * 1. **右栏是池自己的视图**（D-14）：它不收 `appType`、不读 `pool_providers_for_app`，
- *    读的是**全部**接线——切 agent 时一个字节都不变。指派与收回都要显式选 agent。
+ *    读的是**全部**接线——切 agent 时一个字节都不变。动作（指派与收回）的对象是左栏
+ *    当前 agent（D-16 / D-17），一键，不弹列表。
  * 2. **四态各画各的**。状态算错最直接的症状是把"还没读出来"画成"池是空的"——
  *    用户会以为自己删了东西。中栏那条计数条仍是 per-agent 的（`PoolAssignedView` 那组）。
  * 3. **界面问的每个文案键都必须在我们自己的 bundle 里**（I-5：上游八份 locale
@@ -249,6 +251,13 @@ beforeEach(() => {
   // 默认"这台机器没有存量可收拢"：空态卡片里那段"检测到 N 家"因此不出现，
   // 四态的既有断言不受它干扰
   apiMocks.inventory.mockResolvedValue(INVENTORY_NONE);
+  // D-23：默认"这次运行没有新 provider 要补进池"（右栏挂载时会问一次）
+  apiMocks.autoCollect.mockResolvedValue({
+    created: [],
+    merged: [],
+    already: [],
+    failed: [],
+  });
 });
 
 const rail = () =>
@@ -280,6 +289,12 @@ describe("PoolRail：池自己的视图（D-14）", () => {
     expectNoRawKeys(container);
   });
 
+  it("一挂载就自动收拢一次：别的 agent 已有的 provider 补进池（D-23）", async () => {
+    apiMocks.listEntries.mockResolvedValue([]);
+    rail();
+    await waitFor(() => expect(apiMocks.autoCollect).toHaveBeenCalledTimes(1));
+  });
+
   it("空态说清还没有条目，并且不假装归并已经可用", async () => {
     apiMocks.listEntries.mockResolvedValue([]);
     const { container } = rail();
@@ -306,7 +321,7 @@ describe("PoolRail：池自己的视图（D-14）", () => {
     expect(apiMocks.providersForApp).not.toHaveBeenCalled();
   });
 
-  it("持有者徽标与那句计数出自同一份数据", async () => {
+  it("行上不列持有者；计数仍出自同一份接线（D-21）", async () => {
     apiMocks.listEntries.mockResolvedValue([relay, corner]);
     apiMocks.allAssignments.mockResolvedValue([
       assignment(relay.id, "claude"),
@@ -321,9 +336,46 @@ describe("PoolRail：池自己的视图（D-14）", () => {
     ).toBeInTheDocument();
     const rows = container.querySelectorAll("[data-pool-entry-id]");
     expect(rows).toHaveLength(2);
-    expect(rows[0].querySelectorAll("[data-holder]")).toHaveLength(2);
-    expect(rows[1].querySelector('[data-holders="none"]')).not.toBeNull();
+    expect(container.querySelectorAll("[data-holder]")).toHaveLength(0);
+    expect(rows[0].getAttribute("data-holders")).toBe("2");
+    expect(rows[1].getAttribute("data-holders")).toBe("0");
     expectNoRawKeys(container);
+  });
+
+  it("当前 agent 的指派状态用颜色标出：切换 agent 时它跟着变（D-21）", async () => {
+    apiMocks.listEntries.mockResolvedValue([relay]);
+    apiMocks.allAssignments.mockResolvedValue([assignment(relay.id, "claude")]);
+
+    const first = rail();
+    await screen.findByText("Relay");
+    const assignedRow = first.container.querySelector(
+      `[data-pool-entry-id="${relay.id}"]`,
+    );
+    expect(assignedRow?.getAttribute("data-assigned-to-current")).toBe("true");
+    expect(
+      assignedRow?.querySelector("[data-assigned-dot]")?.className,
+    ).toMatch(/bg-success/);
+    expect(
+      assignedRow?.querySelector("[data-assigned-status]")?.textContent,
+    ).toBe("Assigned to Claude Code");
+    first.unmount();
+
+    const second = render(<PoolRail currentApp="codex" />, {
+      wrapper: setup().wrapper,
+    });
+    await screen.findByText("Relay");
+    const unassignedRow = second.container.querySelector(
+      `[data-pool-entry-id="${relay.id}"]`,
+    );
+    expect(unassignedRow?.getAttribute("data-assigned-to-current")).toBe(
+      "false",
+    );
+    expect(
+      unassignedRow?.querySelector("[data-assigned-dot]")?.className,
+    ).not.toMatch(/bg-success/);
+    expect(
+      unassignedRow?.querySelector("[data-assigned-status]")?.textContent,
+    ).toBe("Not assigned to Codex");
   });
 
   it("指派一键给左栏当前选中的 agent，不弹选择列表（D-16）", async () => {
@@ -374,7 +426,7 @@ describe("PoolRail：池自己的视图（D-14）", () => {
     );
   });
 
-  it("收回只列真的持有者，点了对那一家收回", async () => {
+  it("收回一键对左栏当前选中的 agent，不弹选择列表（D-17）", async () => {
     const user = userEvent.setup();
     apiMocks.listEntries.mockResolvedValue([relay]);
     apiMocks.allAssignments.mockResolvedValue([
@@ -384,15 +436,58 @@ describe("PoolRail：池自己的视图（D-14）", () => {
     rail();
 
     await screen.findByText("Relay");
-    await user.click(screen.getByRole("button", { name: "Unassign from…" }));
-    const item = await screen.findByRole("menuitem", { name: "Codex" });
-    await user.click(item);
+    // claude 与 codex 都持有，但「收回」的对象就是左栏那一家
+    await user.click(
+      screen.getByRole("button", { name: "Unassign from Claude Code" }),
+    );
     await waitFor(() =>
-      expect(apiMocks.unassign).toHaveBeenCalledWith(relay.id, "codex"),
+      expect(apiMocks.unassign).toHaveBeenCalledWith(relay.id, "claude"),
+    );
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("收回失败时把理由放进弹窗，不再画在 provider 行下面（D-24）", async () => {
+    const user = userEvent.setup();
+    apiMocks.listEntries.mockResolvedValue([relay]);
+    apiMocks.allAssignments.mockResolvedValue([assignment(relay.id, "claude")]);
+    apiMocks.unassign.mockResolvedValue({
+      appId: "claude",
+      state: "failed",
+      reason: "KIMI_DEFAULT_IN_USE",
+      detail: "Kimi Code is using this entry's model",
+    });
+    const { container } = rail();
+
+    await screen.findByText("Relay");
+    await user.click(
+      screen.getByRole("button", { name: "Unassign from Claude Code" }),
+    );
+
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toMatch(/Kimi Code is using this entry's model/);
+    // 旧实现在行里画一个 `[data-outcome]` 的红色 <p>：现在行里一个字节都没有
+    expect(container.querySelector("[data-outcome]")).toBeNull();
+    expect(
+      container.querySelector(`[data-pool-entry-id="${relay.id}"]`)?.textContent,
+    ).not.toMatch(/Kimi Code is using/);
+  });
+
+  it("当前 agent 没有持有时，收回按钮禁用并说明（别的 agent 拿着也一样）", async () => {
+    apiMocks.listEntries.mockResolvedValue([relay]);
+    apiMocks.allAssignments.mockResolvedValue([assignment(relay.id, "codex")]);
+    rail();
+
+    await screen.findByText("Relay");
+    const button = screen.getByRole("button", {
+      name: /Unassign from Claude Code/,
+    });
+    expect(button).toBeDisabled();
+    expect(button.getAttribute("aria-label")).toMatch(
+      /Claude Code does not hold this entry/i,
     );
   });
 
-  it("停用的持有者划掉，也不进「收回」菜单", async () => {
+  it("停用的接线不算持有：行色是未指派，收回也禁用", async () => {
     apiMocks.listEntries.mockResolvedValue([relay]);
     apiMocks.allAssignments.mockResolvedValue([
       { ...assignment(relay.id, "claude"), enabled: false },
@@ -400,11 +495,20 @@ describe("PoolRail：池自己的视图（D-14）", () => {
     const { container } = rail();
 
     await screen.findByText("Relay");
-    const chip = container.querySelector('[data-holder="claude"]');
-    expect(chip).not.toBeNull();
-    expect(chip?.getAttribute("data-holder-enabled")).toBe("false");
-    // 没有"真的持有"的人时，那颗菜单压根不画
-    expect(screen.queryByRole("button", { name: "Unassign from…" })).toBeNull();
+    const row = container.querySelector(
+      `[data-pool-entry-id="${relay.id}"]`,
+    );
+    expect(row?.getAttribute("data-assigned-to-current")).toBe("false");
+    expect(
+      row?.querySelector("[data-assigned-dot]")?.className,
+    ).not.toMatch(/bg-success/);
+    const button = screen.getByRole("button", {
+      name: /Unassign from Claude Code/,
+    });
+    expect(button).toBeDisabled();
+    expect(button.getAttribute("aria-label")).toMatch(
+      /Claude Code does not hold this entry/i,
+    );
   });
 
   it("某家的副本被上游删掉了：那一行说出口，重新投影走的是对那一家的一次 assign（T-70）", async () => {
@@ -421,6 +525,65 @@ describe("PoolRail：池自己的视图（D-14）", () => {
     await waitFor(() =>
       expect(apiMocks.assign).toHaveBeenCalledWith(relay.id, "claude"),
     );
+  });
+
+  it("从来没投影过的那一份不说「被删掉了」——那是在撒谎（T-70 的另一半）", async () => {
+    apiMocks.listEntries.mockResolvedValue([relay]);
+    apiMocks.allAssignments.mockResolvedValue([
+      {
+        ...assignment(relay.id, "claude"),
+        projected: false,
+        everProjected: false,
+      },
+    ]);
+    rail();
+
+    expect(
+      await screen.findByText("Claude Code's copy was never projected"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Claude Code's copy was deleted"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("「没投影出来过」也数进「需要看一眼」——否则会出现「有 0 条需要看一眼」", async () => {
+    apiMocks.listEntries.mockResolvedValue([relay]);
+    apiMocks.allAssignments.mockResolvedValue([
+      {
+        ...assignment(relay.id, "claude"),
+        projected: false,
+        everProjected: false,
+      },
+    ]);
+    rail();
+
+    expect(
+      await screen.findByText("1 entries need a look."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("0 entries need a look."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("行下不再画文字提示：持有者和经本地路由都只留状态色/提示（D-19 / D-21）", async () => {
+    apiMocks.listEntries.mockResolvedValue([relay]);
+    apiMocks.allAssignments.mockResolvedValue([
+      { ...assignment(relay.id, "codex"), routed: true },
+    ]);
+    const { container } = rail();
+
+    await screen.findByText("Relay");
+    expect(container.querySelectorAll("[data-holder]")).toHaveLength(0);
+    expect(
+      screen.queryByText("Codex's copy is served through the local router"),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Attach to the local router" }),
+    ).toBeNull();
+    expect(screen.queryByText("no agent holds this yet")).toBeNull();
+    expect(
+      screen.queryByText(/Neither exit is offered yet/),
+    ).toBeNull();
   });
 
   it("读失败时给一句人话和一次重试", async () => {
@@ -685,6 +848,43 @@ describe("PoolAssignedView 的中栏包层", () => {
 
     expect(await screen.findByTestId("upstream-list")).toBeInTheDocument();
     expect(container.querySelector("[data-pool-count-strip]")).not.toBeNull();
+  });
+
+  it("累加式应用的分组标题被藏掉（已添加 / 可添加），切换式应用不动（D-25）", async () => {
+    apiMocks.listEntries.mockResolvedValue([]);
+    apiMocks.providersForApp.mockResolvedValue([]);
+    const additive = render(
+      <PoolAssignedView appType="mcode" appName="MiniMax Code">
+        <section>
+          <div className="flex items-center gap-1 text-caption font-semibold text-fg-2">
+            <h2>Added · 1</h2>
+          </div>
+        </section>
+      </PoolAssignedView>,
+      { wrapper: setup().wrapper },
+    );
+    const additiveShell = additive.container.querySelector(
+      '[data-pool-assigned-view="mcode"]',
+    );
+    expect(additiveShell?.getAttribute("data-hide-additive-headings")).toBe(
+      "true",
+    );
+    expect(additiveShell?.className).toMatch(/:has\(>h2\)/);
+    additive.unmount();
+
+    const switching = render(
+      <PoolAssignedView appType="claude" appName="Claude Code">
+        <div data-testid="upstream-list">cards</div>
+      </PoolAssignedView>,
+      { wrapper: setup().wrapper },
+    );
+    const switchingShell = switching.container.querySelector(
+      '[data-pool-assigned-view="claude"]',
+    );
+    expect(switchingShell?.getAttribute("data-hide-additive-headings")).toBe(
+      "false",
+    );
+    expect(switchingShell?.className).not.toMatch(/:has\(>h2\)/);
   });
 
   it("计数条给分子与分母，补集默认不画，展开后只承载「指派」这一个动作", async () => {

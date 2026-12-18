@@ -127,17 +127,50 @@ pub fn decide(app: &AppSpec, pool_wire: Wire, app_native: &[Wire]) -> Decision {
 /// | agent | 原生协议 | 证据 |
 /// | --- | --- | --- |
 /// | `claude` | anthropic | 上游写 `ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN`（[provider.rs:995](../provider.rs)） |
+/// | `claude-desktop` | anthropic | 直连模式只接受原生 Anthropic Messages（`claude_desktop_config.rs:474`）；其他三种走 Desktop 自己的本地路由，不归池的路由表 |
 /// | `codex` | openai_responses | 上游生成的 `config.toml` 写死 `wire_api = "responses"`（[provider.rs:1057](../provider.rs)） |
 /// | `gemini` | gemini_native | 上游写 `GOOGLE_GEMINI_BASE_URL` / `GEMINI_API_KEY`（[provider.rs:1097](../provider.rs)） |
+/// | `grokbuild` | openai_responses | 模型表只写 `api_backend = "responses"`（`src/utils/grokBuildConfig.ts:4`） |
+/// | `agy` | gemini_native / openai_chat | 网关 `wireProtocol` 只有 `genai` 与 `openai`（`live/project/agy.rs:26-27`） |
+/// | `opencode` | 全部四种 | `@ai-sdk/openai`（responses）/ `openai-compatible`（chat）/ `anthropic` / `google`（`opencodeProviderPresets.ts:23-29`） |
+/// | `openclaw` | 全部四种 | `api` 枚举 `openai-completions` / `openai-responses` / `anthropic-messages` / `google-generative-ai`（`openclawProviderPresets.ts:132-135`） |
+/// | `hermes` | anthropic / openai_chat / openai_responses | 上游 `api_mode` 枚举 `chat_completions` / `anthropic_messages` / `codex_responses`（[hermesProviderPresets.ts:57](../../../src/config/hermesProviderPresets.ts#L57)）；`bedrock_converse` 没有对应的池协议 |
+/// | `pi` | 全部四种 | `api` 枚举含 `anthropic-messages` / `openai-completions` / `openai-responses` / `google-generative-ai`（`piProviderPresets.ts`） |
+/// | `mcode` | anthropic / openai_chat / openai_responses | `MCODE_API_FORMATS` 只列这三种（`mcodeProviderPresets.ts:11-15`） |
+/// | `kimi` | 全部四种 | `type` 枚举 `openai` / `openai_responses` / `anthropic` / `google-genai`（`kimiProviderPresets.ts:97-102`） |
+/// | `dsh` | anthropic / openai_chat / openai_responses | `api` 只认这三种（`dsh_config.rs:786-789`） |
+/// | `omp` | 全部四种 | `APIS` 含这四种（`omp_config.rs:304` 起） |
+/// | `copilot` | anthropic / openai_chat / openai_responses | `type` `anthropic` 或 `openai` + `wireApi` `completions` / `responses`（`copilotProviderPresets.ts:57-68`） |
+/// | `workbuddy` | openai_chat | 只走 OpenAI Chat Completions，`url` 是完整的 `/chat/completions` 地址（`workbuddyProviderPresets.ts:156-163`） |
+/// | `codebuddy` | openai_chat | 只写 OpenAI Chat Completions 的完整 URL（`codebuddyProviderPresets.ts:9-13`） |
+/// | `zcode` | anthropic / openai_chat / openai_responses | `kind` `anthropic` / `openai-compatible`（chat）/ `openai`（responses）（`zcode_config.rs:554-562`） |
+/// | `qoder` | anthropic / openai_chat / openai_responses | `protocol` 枚举 `openai` / `openai-responses` / `anthropic`（`qoderProviderPresets.ts:33-37`） |
 ///
-/// 其余 16 个 agent 的写入语义尚未逐个核实（DEV-PLAN §4.3 把这里列为最大风险点），
-/// 所以先拒后补：`tests::every_agent_is_either_declared_or_explicitly_unregistered`
-/// 保证"没登记"是一个显式决定，而不是悄悄漏掉的分支。
+/// 19 家已全部登记（D-20）。**没有**路由器的那几家（`route_mode = false`）只接受上表里的协议；
+/// 有路由器位但不在 `router::routable_wires` 登记表里的（claude-desktop / grokbuild / agy）
+/// 非原生协议一律 `Blocked / ROUTER_CANNOT_CONVERT`——不向用户许诺一个不会来的路由器。
+///
+/// 新加第 20 个 agent 时仍然先拒后补：`native_wires` 返回 `None` 就会 `CAPABILITY_UNKNOWN`，
+/// `tests::every_agent_is_either_declared_or_explicitly_unregistered` 逼着人来做决定。
 pub fn native_wires(app_id: &str) -> Option<&'static [Wire]> {
+    const ALL_FOUR: &[Wire] = &[
+        Wire::Anthropic,
+        Wire::OpenAiChat,
+        Wire::OpenAiResponses,
+        Wire::GeminiNative,
+    ];
+    const THREE_NO_GEMINI: &[Wire] = &[Wire::Anthropic, Wire::OpenAiChat, Wire::OpenAiResponses];
     match app_id {
         "claude" => Some(&[Wire::Anthropic]),
+        "claude-desktop" => Some(&[Wire::Anthropic]),
         "codex" => Some(&[Wire::OpenAiResponses]),
         "gemini" => Some(&[Wire::GeminiNative]),
+        "grokbuild" => Some(&[Wire::OpenAiResponses]),
+        "agy" => Some(&[Wire::GeminiNative, Wire::OpenAiChat]),
+        "opencode" | "openclaw" | "pi" | "kimi" | "omp" => Some(ALL_FOUR),
+        "hermes" => Some(THREE_NO_GEMINI),
+        "mcode" | "dsh" | "copilot" | "zcode" | "qoder" => Some(THREE_NO_GEMINI),
+        "workbuddy" | "codebuddy" => Some(&[Wire::OpenAiChat]),
         _ => None,
     }
 }
@@ -281,8 +314,15 @@ mod tests {
 
     #[test]
     fn unregistered_agent_is_refused_not_guessed() {
-        // kimi 在 AppType 里存在，但 native_wires 未登记 → 必须 CAPABILITY_UNKNOWN
-        let d = decide_entry(EntryKind::Shared, &spec(AppType::Kimi), Wire::Anthropic);
+        // 上游明天加的第 20 个 agent 还没登记 → 必须 CAPABILITY_UNKNOWN（不猜）
+        let unknown = AppSpec {
+            id: "hypothetical",
+            additive: true,
+            local_proxy: false,
+            route_mode: false,
+            stack: false,
+        };
+        let d = decide_entry(EntryKind::Shared, &unknown, Wire::Anthropic);
         assert_eq!(d.reason, Some(Reason::CapabilityUnknown));
         assert!(!d.can_assign());
     }
@@ -318,25 +358,8 @@ mod tests {
     /// 上游加第 20 个时这个测试会红，逼着人来做一个决定。
     #[test]
     fn every_agent_is_either_declared_or_explicitly_unregistered() {
-        // 尚未核实的 agent：留空即是"我知道它没登记"的书面记录。
-        const UNREGISTERED: &[&str] = &[
-            "claude-desktop",
-            "grokbuild",
-            "opencode",
-            "openclaw",
-            "hermes",
-            "pi",
-            "mcode",
-            "kimi",
-            "dsh",
-            "agy",
-            "omp",
-            "copilot",
-            "workbuddy",
-            "codebuddy",
-            "zcode",
-            "qoder",
-        ];
+        // 尚未核实的 agent：留空即是"我知道它没登记"的书面记录。D-20 之后 19 家全部登记。
+        const UNREGISTERED: &[&str] = &[];
 
         let mut declared = 0;
         for app in AppType::ALL {
@@ -358,8 +381,109 @@ mod tests {
                 ),
             }
         }
-        assert_eq!(declared, 3, "declared agents must match the evidence table");
+        assert_eq!(declared, 19, "19 家都已登记（D-20）");
         assert_eq!(UNREGISTERED.len() + declared, AppType::ALL.len());
+    }
+
+    /// 只有 OpenAI Chat 的两家（WorkBuddy / CodeBuddy）接 anthropic 上游是拒，不是猜。
+    #[test]
+    fn chat_only_agents_refuse_anthropic_entries() {
+        for app in [AppType::WorkBuddy, AppType::Codebuddy] {
+            let d = decide_entry(EntryKind::Shared, &app.spec(), Wire::Anthropic);
+            assert_eq!(d.outcome, Outcome::Blocked, "{:?} + anthropic", app);
+            assert_eq!(d.reason, Some(Reason::ProtocolUnsupportedNoRouter));
+            assert_eq!(
+                decide_entry(EntryKind::Shared, &app.spec(), Wire::OpenAiChat).outcome,
+                Outcome::Direct
+            );
+        }
+    }
+
+    /// 累加式家族按各自的协议表直连：Pi / OpenCode / OpenClaw / Kimi / Omp 四种都收，
+    /// Mcode / Dsh / Copilot / ZCode / Qoder 不收 gemini_native。
+    #[test]
+    fn additive_families_accept_exactly_their_own_wires() {
+        for app in [
+            AppType::OpenCode,
+            AppType::OpenClaw,
+            AppType::Pi,
+            AppType::Kimi,
+            AppType::Omp,
+        ] {
+            for wire in [
+                Wire::Anthropic,
+                Wire::OpenAiChat,
+                Wire::OpenAiResponses,
+                Wire::GeminiNative,
+            ] {
+                assert_eq!(
+                    decide_entry(EntryKind::Shared, &app.spec(), wire).outcome,
+                    Outcome::Direct,
+                    "{:?} + {wire:?}",
+                    app
+                );
+            }
+        }
+        for app in [
+            AppType::Mcode,
+            AppType::Dsh,
+            AppType::Copilot,
+            AppType::ZCode,
+            AppType::Qoder,
+        ] {
+            let d = decide_entry(EntryKind::Shared, &app.spec(), Wire::GeminiNative);
+            assert_eq!(d.outcome, Outcome::Blocked, "{:?} + gemini_native", app);
+            assert_eq!(d.reason, Some(Reason::ProtocolUnsupportedNoRouter));
+            for wire in [Wire::Anthropic, Wire::OpenAiChat, Wire::OpenAiResponses] {
+                assert_eq!(
+                    decide_entry(EntryKind::Shared, &app.spec(), wire).outcome,
+                    Outcome::Direct,
+                    "{:?} + {wire:?}",
+                    app
+                );
+            }
+        }
+    }
+
+    /// Agy 的网关只有 genai / openai 两种协议；Claude Desktop 与 Grok Build 没有登记在池的
+    /// 路由器表里，所以非原生协议是 RouterCannotConvert，不是 Routed。
+    #[test]
+    fn routed_slots_that_are_not_in_the_router_table_are_blocked() {
+        for (app, native, other) in [
+            (AppType::Agy, Wire::GeminiNative, Wire::Anthropic),
+            (AppType::ClaudeDesktop, Wire::Anthropic, Wire::OpenAiChat),
+            (AppType::GrokBuild, Wire::OpenAiResponses, Wire::Anthropic),
+        ] {
+            assert_eq!(
+                decide_entry(EntryKind::Shared, &app.spec(), native).outcome,
+                Outcome::Direct,
+                "{app:?} native"
+            );
+            let d = decide_entry(EntryKind::Shared, &app.spec(), other);
+            assert_eq!(d.outcome, Outcome::Blocked, "{app:?} + {other:?}");
+            assert_eq!(d.reason, Some(Reason::RouterCannotConvert));
+        }
+        assert_eq!(
+            decide_entry(EntryKind::Shared, &spec(AppType::Agy), Wire::OpenAiChat).outcome,
+            Outcome::Direct
+        );
+    }
+
+    /// Hermes 按自己的 `api_mode` 说三种协议，三种都直连；gemini_native 不在它的枚举里。
+    #[test]
+    fn hermes_declares_three_wires_and_not_gemini() {
+        for wire in [Wire::Anthropic, Wire::OpenAiChat, Wire::OpenAiResponses] {
+            let d = decide_entry(EntryKind::Shared, &spec(AppType::Hermes), wire);
+            assert_eq!(d.outcome, Outcome::Direct, "hermes + {wire:?}");
+            assert!(d.can_assign());
+        }
+        let d = decide_entry(
+            EntryKind::Shared,
+            &spec(AppType::Hermes),
+            Wire::GeminiNative,
+        );
+        assert_eq!(d.outcome, Outcome::Blocked);
+        assert!(!d.can_assign());
     }
 
     #[test]

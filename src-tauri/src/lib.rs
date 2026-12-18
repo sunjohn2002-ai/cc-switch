@@ -1147,6 +1147,20 @@ pub fn run() {
                 }
             }
 
+            // 2.5 Provider 池：每次启动把所有 agent 已有的 provider 收拢进池（去重并集，D-23）。
+            // 只写池自己的表、改前整库备份；源行与生效文件一个字节都不动。
+            match crate::downstream::inventory::auto_collect_on_startup(&app_state.db) {
+                Ok(report) if report.changed_anything() => {
+                    log::info!(
+                        "✓ Provider pool auto-collected: {} new, {} merged into existing entries",
+                        report.created.len(),
+                        report.merged.len()
+                    );
+                }
+                Ok(_) => log::debug!("○ Provider pool: nothing new to collect"),
+                Err(e) => log::warn!("✗ Provider pool auto-collect failed: {e}"),
+            }
+
             // 3. 导入 MCP 服务器配置（表空时触发）
             if app_state.db.is_mcp_table_empty().unwrap_or(false) {
                 log::info!("MCP table empty, importing from live configurations...");
@@ -2083,6 +2097,7 @@ pub fn run() {
             downstream::commands::pool_inventory,
             downstream::commands::pool_scan_providers,
             downstream::commands::pool_adopt_providers,
+            downstream::commands::pool_auto_collect,
         ]);
 
     let app = builder

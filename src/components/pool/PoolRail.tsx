@@ -3,9 +3,10 @@
  *
  * 三条实现纪律值得写在前头：
  *
- * 1. **这一栏与选中的 agent 无关**（DEV-PLAN §11 D-14）。它读的是**全部**接线
- *    （`pool_all_assignments`），不是"当前 agent 那一份"——所以切 agent 时右栏一个像素
- *    都不变。指派与收回都要**显式选 agent**，没有"当前 agent"可以隐含。中栏那条计数条
+ * 1. **这一栏的列表与计数与选中的 agent 无关**（DEV-PLAN §11 D-14）。它读的是**全部**接线
+ *    （`pool_all_assignments`），不是"当前 agent 那一份"——所以切 agent 时条目与计数一个
+ *    像素都不变。**动作**的对象却是当前 agent：指派与收回都一键作用于它（D-16 / D-17），
+ *    而且每一行用一个颜色标出它是否已指派给当前 agent（D-21）。中栏那条计数条
  *    （`PoolAssignedView`）仍然是 per-agent 的，它归中栏，不归这里。
  * 2. **添加与编辑用的是原版整页**（D-15）：`AddProviderDialog` / `EditProviderDialog` 本来
  *    就收 `onSubmit`，所以池一个字不改上游，只把提交换成"解成统一语言 → 写池"
@@ -13,7 +14,7 @@
  * 3. **一切计数与四态都出自 `poolState.derivePoolView`**，组件自己不算数。
  */
 
-import { Suspense, lazy, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -23,6 +24,7 @@ import type { Provider } from "@/types";
 import {
   useAssignPoolEntry,
   usePoolAllAssignments,
+  usePoolAutoCollect,
   usePoolDecide,
   usePoolDraft,
   usePoolEntries,
@@ -32,6 +34,7 @@ import {
 import type { ApplyOutcome, PoolEntry, PoolWire } from "@/types/pool";
 import { PoolEntryGlobalRow } from "./PoolEntryGlobalRow";
 import { PoolImportDialog } from "./PoolImportDialog";
+import { PoolOutcomeDialog } from "./PoolOutcomeDialog";
 import {
   derivePoolView,
   driftedPoolIds,
@@ -56,7 +59,10 @@ const EditProviderDialog = lazy(() =>
   })),
 );
 
-/** 池只有这三门方言的读取器（`pool_translate` 的 `READABLE_APP_IDS`）。 */
+/**
+ * 新建池条目时可选的三门方言（按 wire 各取一家代表）。
+ * D-23 起 19 家都有读取器，但新建表单只借这三家的原版页面；池条目本身与 agent 无关。
+ */
 const DIALECTS: AppId[] = ["claude", "codex", "gemini"];
 
 /** 这条协议用哪门方言的表单与预设（编辑时定；新建时由下面那颗选择器给）。 */
@@ -69,8 +75,8 @@ const DIALECT_FOR_WIRE: Record<PoolWire, AppId> = {
 
 export interface PoolRailProps {
   /**
-   * 左栏当前选中的 agent。「指派」一键给的就是它（D-16）——**列表、持有者、计数仍然与它
-   * 无关**（D-14）：切 agent 时右栏只有那颗按钮的对象变了，别的一个像素都不变。
+   * 左栏当前选中的 agent。「指派」与「收回」一键作用的就是它（D-16 / D-17），行上那个
+   * 已指派 / 未指派的颜色也跟着它变（D-21）——**列表与计数仍然与它无关**（D-14）。
    */
   currentApp: string;
 }
@@ -82,6 +88,12 @@ export function PoolRail({ currentApp }: PoolRailProps) {
 
   // 漂移只来自"刚刚发生的写"：读路径今天不返回漂移（见 poolState.ts 的注释）。
   const [recent, setRecent] = useState<RecentOutcome[]>([]);
+  // 写失败 / 被拒的理由改用弹窗说（D-24）：不再画在池行下面。
+  const [failure, setFailure] = useState<{
+    entryName: string;
+    appName: string;
+    outcome: ApplyOutcome;
+  } | null>(null);
   const [adding, setAdding] = useState(false);
   /** 新建时用哪门方言的预设与表单（池与 agent 无关，所以这是池自己的选择，不是"当前 agent"） */
   const [dialect, setDialect] = useState<AppId>("claude");
@@ -89,6 +101,13 @@ export function PoolRail({ currentApp }: PoolRailProps) {
   const [importing, setImporting] = useState(false);
   // 计数总览一次写入都没有，所以右栏一挂载就问它，不必等任何前置条件
   const { data: inventory } = usePoolInventory();
+
+  // D-23：每次进入池视图都扫一遍全部 agent 已有的 provider，把没进池的补进来
+  // （去重并集；幂等、没事可做时零写入）。启动序列里也跑一次。
+  const { mutate: autoCollect } = usePoolAutoCollect();
+  useEffect(() => {
+    autoCollect();
+  }, [autoCollect]);
 
   const view = useMemo(
     () =>
@@ -110,15 +129,28 @@ export function PoolRail({ currentApp }: PoolRailProps) {
       { poolId, outcomes: [outcome] },
     ]);
 
+  // 写侧的结果：漂移记进 `recent`；失败 / 被拒弹一扇说明理由的窗口
+  // （D-24：理由不画在 provider 行下）。
+  const reportOutcome = (entry: PoolEntry, appType: string, outcome: ApplyOutcome) => {
+    record(entry.id, outcome);
+    if (outcome.state === "failed" || outcome.state === "blocked") {
+      setFailure({
+        entryName: entry.name,
+        appName: APP_DISPLAY_NAME[appType as AppId] ?? appType,
+        outcome,
+      });
+    }
+  };
+
   const onAssign = (entry: PoolEntry, appType: string) =>
     assign.mutate(
       { poolId: entry.id, appType },
-      { onSuccess: (outcome) => record(entry.id, outcome) },
+      { onSuccess: (outcome) => reportOutcome(entry, appType, outcome) },
     );
   const onUnassign = (entry: PoolEntry, appType: string) =>
     unassign.mutate(
       { poolId: entry.id, appType },
-      { onSuccess: (outcome) => record(entry.id, outcome) },
+      { onSuccess: (outcome) => reportOutcome(entry, appType, outcome) },
     );
 
   const pending = assign.isPending || unassign.isPending;
@@ -136,9 +168,15 @@ export function PoolRail({ currentApp }: PoolRailProps) {
   const stateLine = () => {
     const count = view.counts;
     if (view.state === "attention") {
+      // 「没投影出来过」也是要人看一眼的事：算进计数，否则会出现
+      // 「有 0 条需要看一眼」配着 attention 状态的自相矛盾。
+      const look = new Set([
+        ...view.missing.keys(),
+        ...view.notProjected.keys(),
+      ]).size;
       return t("pool.state.attention", {
-        count: view.missing.size + view.driftedIds.size,
-        defaultValue: `${view.missing.size + view.driftedIds.size} entries need a look`,
+        count: look + view.driftedIds.size,
+        defaultValue: `${look + view.driftedIds.size} entries need a look`,
       });
     }
     if (view.state === "held") {
@@ -377,6 +415,16 @@ export function PoolRail({ currentApp }: PoolRailProps) {
         }}
       />
 
+      <PoolOutcomeDialog
+        open={failure !== null}
+        onOpenChange={(next) => {
+          if (!next) setFailure(null);
+        }}
+        entryName={failure?.entryName}
+        appName={failure?.appName}
+        outcome={failure?.outcome ?? null}
+      />
+
       {view.state !== "empty" && entries.data && entries.data.length > 0 && (
         <>
           <p className="text-xs text-fg-3">{stateLine()}</p>
@@ -388,6 +436,7 @@ export function PoolRail({ currentApp }: PoolRailProps) {
                 currentApp={currentApp}
                 holders={view.holders.get(entry.id) ?? []}
                 missing={view.missing.get(entry.id) ?? []}
+                notProjected={view.notProjected.get(entry.id) ?? []}
                 drifted={view.driftedIds.has(entry.id)}
                 pending={pending}
                 onAssign={() => onAssign(entry, currentApp)}
@@ -419,6 +468,7 @@ function PoolRailRow({
   currentApp: string;
   holders: HolderRef[];
   missing: string[];
+  notProjected: string[];
   drifted: boolean;
   pending: boolean;
   onAssign: () => void;

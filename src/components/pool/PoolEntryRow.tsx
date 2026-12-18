@@ -113,9 +113,6 @@ export function PoolEntryRow({
             </span>
           )}
         </div>
-        {drifted && (
-          <p className="mt-1 text-xs text-fg-3">{t("pool.drift.pending")}</p>
-        )}
         {/* 接线在、行没了：不说这句，右栏那个"已指派"就是在撒谎（T-70）。
             重投影是一次写，所以要人点，不自动补——自动补等于替用户决定要这一行。 */}
         {missing && (

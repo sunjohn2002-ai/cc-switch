@@ -224,6 +224,38 @@ describe("derivePoolView（池自己的视图）", () => {
     expect(view.missing.size).toBe(0);
   });
 
+  it("从来没投影过的那一份不算「被删掉了」（T-70 的另一半）", () => {
+    const view = derivePoolView({
+      entries: [entry("a")],
+      assignments: [
+        {
+          ...assign("a", true, "claude"),
+          projected: false,
+          everProjected: false,
+        },
+      ],
+    });
+    expect(view.missing.size).toBe(0);
+    expect(view.notProjected.get("a")).toEqual(["claude"]);
+    // 「行不在」就是一件要人看一眼的事，整栏仍然是 attention
+    expect(view.state).toBe("attention");
+  });
+
+  it("投影过又没了 → 那才是「被删掉了」（T-70）", () => {
+    const view = derivePoolView({
+      entries: [entry("a")],
+      assignments: [
+        {
+          ...assign("a", true, "claude"),
+          projected: false,
+          everProjected: true,
+        },
+      ],
+    });
+    expect(view.missing.get("a")).toEqual(["claude"]);
+    expect(view.notProjected.size).toBe(0);
+  });
+
   it("漂移压过好消息：刚被跳过的那条不能被「有持有者」盖住", () => {
     const view = derivePoolView({
       entries: [entry("a")],
